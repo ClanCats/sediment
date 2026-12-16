@@ -1,0 +1,99 @@
+namespace Sediment;
+
+use std::fs;
+use container::Container;
+use Sediment::Auth::{CatalogOAuth, CatalogTokens};
+use Sediment::Catalog::Catalog;
+use Sediment::Config::SedimentConfig;
+use Sediment::Ingest::{IngestService, Producers, Redactor};
+use Sediment::Pipeline::Engine;
+use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
+use Sediment::Services::{Directory, Keys, Users};
+use Sediment::Tail::TailFeed;
+
+/**
+ * sediment as an extension: it opens the catalog in the data folder, keeps tokens there, and
+ * registers the providers. Under `serve` it starts the engine (recovery first, then the write
+ * path), and stops it when the server drains.
+ */
+public class App : nexus::Extension
+{
+    public function name() : string
+    {
+        return 'sediment';
+    }
+
+    public function providers() : array<nexus::Provider>
+    {
+        array<nexus::Provider> $all = [SystemProvider(), IngestProvider(), QueryProvider(), AdminProvider(), McpProvider(), WebProvider()];
+        return $all;
+    }
+
+    public function services(nexus::Services& $s) : status<nexus::BootError>
+    {
+        $app = nexus::App($s);
+        SedimentConfig $config = $app->get<SedimentConfig>();
+        fs::path $data = fs::path($config->data);
+        Catalog $catalog = guard Catalog::open($data / 'catalog.sqlite') else ($e) {
+            return .error(.extension('sediment', $e));
+        };
+        CatalogTokens $tokens = CatalogTokens($catalog);
+        Directory $directory = Directory($catalog);
+        $s->bind<Catalog>(put: $catalog);
+        $s->bind<CatalogTokens>(put: $tokens);
+        $s->alias<nexus::auth::TokenStore, CatalogTokens>();
+        $s->bind<CatalogOAuth>(put: CatalogOAuth($catalog));
+        $s->alias<nexus::oauth::OAuthStore, CatalogOAuth>();
+        $s->bind<nexus::auth::MemorySessions>(put: nexus::auth::MemorySessions());
+        $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
+        $s->bind<Directory>(put: $directory);
+        $s->bind<Keys>(put: Keys($directory, $tokens));
+        Engine $engine = Engine($config);
+        $s->bind<Engine>(put: $engine);
+        // the live tail hears every accepted group on the journal thread
+        TailFeed $tail = TailFeed($directory, $config->tailBytes);
+        $engine->listen(function[$tail](const array<Sediment::Journal::Record>& $rs) : void {
+            $tail->take($rs);
+        });
+        $s->bind<TailFeed>(put: $tail);
+        $s->bind<IngestService>(put: IngestService($engine, $directory, Producers($catalog), Redactor(), $catalog, $config));
+        // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
+        nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
+        if ($http->maxBody == 8388608 && $config->maxBatch > 0) {
+            $http->maxBody = $config->maxBatch as uint64;
+            $s->replace<nexus::http::HttpConfig>(put: $http);
+        }
+        $app->bind<Users>(shared: function(Container $c) : Users {
+            return Users($c->get<Catalog>(), $c->get<CatalogTokens>(), $c->get<nexus::auth::Passwords>());
+        });
+        foreach ($this->providers() as const &$p) {
+            $app->register($p);
+        }
+        return .ok;
+    }
+
+    public function start(nexus::Kernel $kernel, const nexus::Serve& $options) : status<nexus::BootError>
+    {
+        Engine $engine = $kernel->services->get<Engine>();
+        guard $engine->start() else ($e) {
+            return .error(.extension('sediment', $e));
+        };
+        $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
+        return .ok;
+    }
+
+    public function drain(nexus::Kernel $kernel) : void
+    {
+        $kernel->services->get<TailFeed>()->close();
+        $kernel->services->get<Engine>()->stop();
+    }
+
+    public function commands(nexus::Commands& $cmds) : void
+    {
+        nexus::App::commands($cmds, $this->providers());
+        $cmds->add(Sediment::Commands::UserCreate());
+        $cmds->add(Sediment::Commands::TokenCreate());
+        $cmds->add(Sediment::Commands::CheckCommand());
+        $cmds->add(Sediment::Commands::RebuildCommand());
+    }
+}

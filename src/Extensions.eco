@@ -1,0 +1,30 @@
+namespace Sediment;
+
+/**
+ * Everything sediment is made of, in boot order. `main.eco` runs it; the integration tests boot
+ * the same list.
+ */
+public function extensions() : array<nexus::Extension>
+{
+    array<nexus::Extension> $all = [
+        // the HTTP/1.1 server behind `serve`
+        nexus::http::Extension(),
+
+        // NEXUS_AUTH_KEY from the data folder when it is not set
+        Sediment::Auth::SecretKey(),
+
+        // bearer tokens (`sed_...`) for browsers, users' scripts and producers, kept in the catalog
+        nexus::auth::Extension(Sediment::Services::Users::PREFIX, stores: .provided, guards: [nexus::auth::BuiltinGuard::bearer]),
+
+        // OAuth 2.1 for /mcp: claude.ai and other MCP clients connect with a click; the consent page
+        // is the web UI's, its store the catalog (bound by `App`)
+        nexus::oauth::Extension(consent: '/oauth/consent', stores: .provided),
+
+        // `POST /mcp`: the logs as read-only tools for assistants, behind the same users
+        nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Providers::McpProvider::INSTRUCTIONS),
+
+        // the app: catalog, journal, pipeline, routes
+        Sediment::App(),
+    ];
+    return $all;
+}

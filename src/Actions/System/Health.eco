@@ -1,0 +1,12 @@
+namespace Sediment::Actions::System;
+
+/**
+ * `GET /api/health`: up, for a load balancer or systemd's watchdog. No token needed.
+ */
+public class Health : nexus::Action
+{
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        return .ok(nexus::Response(json: json::object(['ok' => true])));
+    }
+}

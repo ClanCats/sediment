@@ -1,0 +1,34 @@
+namespace Sediment::Providers;
+
+use container::Container;
+use Sediment::Catalog::Catalog;
+use Sediment::Query::Search;
+use Sediment::Services::Directory;
+use Sediment::Tail::TailFeed;
+use Sediment::Tools::{GetTraceTool, ListServicesTool, SearchLogsTool, ServiceStatsTool, TailRecentTool};
+
+/**
+ * The logs as read-only MCP tools at `/mcp`, for Claude and other assistants, behind the same
+ * users and scopes as the web UI (a reader limited to some services sees only those).
+ */
+public class McpProvider : nexus::Provider
+{
+    /**
+     * What the MCP server tells the model in `initialize`.
+     */
+    public const string INSTRUCTIONS = 'sediment keeps the logs of our services. Start with list_services for the service names. search_logs finds stored events by service, time window, least severity, trace, attributes and a substring (newest first, paged with next); narrow windows like from=15m or 2h answer fastest, and a page may say partial when a budget stopped the scan. get_trace shows every event of one request, job or build (its trace id, from any event) oldest first, around a time. tail_recent shows what arrived in the last seconds, before it is searchable. service_stats gives a service\'s daily volume, compression and refusals. Everything is read-only.';
+
+    public function register(nexus::App $app) : void
+    {
+        $app->bindTool<SearchLogsTool>((Container $c) => SearchLogsTool($c->get<Search>(), $c->get<Directory>()))
+            ->offer('search_logs', title: 'Search logs', readOnly: true);
+        $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>()))
+            ->offer('get_trace', title: 'Show a trace', readOnly: true);
+        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<Catalog>()))
+            ->offer('list_services', title: 'List services', readOnly: true);
+        $app->bindTool<ServiceStatsTool>((Container $c) => ServiceStatsTool($c->get<Directory>(), $c->get<Catalog>()))
+            ->offer('service_stats', title: 'Show a service\'s daily numbers', readOnly: true);
+        $app->bindTool<TailRecentTool>((Container $c) => TailRecentTool($c->get<TailFeed>(), $c->get<Directory>()))
+            ->offer('tail_recent', title: 'Show the newest events', readOnly: true);
+    }
+}

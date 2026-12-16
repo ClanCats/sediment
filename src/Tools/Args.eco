@@ -1,0 +1,145 @@
+namespace Sediment::Tools;
+
+/**
+ * Nothing.
+ */
+#[nexus::input]
+public struct NoArgs
+{
+}
+
+/**
+ * A log search.
+ */
+#[nexus::input]
+public struct SearchArgs
+{
+    /**
+     * Service names, comma separated (list_services); every service you may read when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $service = '';
+
+    /**
+     * Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster.
+     */
+    public string $from = '';
+
+    /**
+     * Newest event time (excluded), written like `from`.
+     */
+    public string $to = '';
+
+    /**
+     * The least severity: trace, debug, info, warn, error or fatal.
+     */
+    public string $sev = '';
+
+    /**
+     * Only events of this trace (a request id, job id or build id).
+     */
+    public string $trace = '';
+
+    /**
+     * A substring of the message or of a text attribute; case ignored unless `exact`.
+     */
+    #[nexus::rule: { max: 500 }]
+    public string $q = '';
+
+    public bool $exact = false;
+
+    /**
+     * Attribute filters as an object, `{"user": "42", "path": "/login"}`: each attribute's value written as text must equal the given text.
+     */
+    public json::Value? $attrs = null;
+
+    /**
+     * Events per page, 1 to 500.
+     */
+    public int64 $limit = 50;
+
+    /**
+     * `next` from the previous answer, for the following page.
+     */
+    public string $cursor = '';
+
+    /**
+     * `desc` (newest first, the default) or `asc`.
+     */
+    public string $order = 'desc';
+}
+
+/**
+ * One trace.
+ */
+#[nexus::input]
+public struct TraceArgs
+{
+    /**
+     * The trace id (an event's `trace`).
+     */
+    #[nexus::rule: { notBlank: true, max: 200 }]
+    public string $trace;
+
+    /**
+     * A time the trace ran around: RFC 3339, unix, or an age (`2h`); now when empty.
+     */
+    public string $at = '';
+
+    /**
+     * How far before and after `at` to look: `15m`, `1h`, `1d`. Default 1h.
+     */
+    public string $window = '1h';
+
+    /**
+     * Service names, comma separated; every service you may read when empty.
+     */
+    public string $service = '';
+}
+
+/**
+ * Daily numbers of one service.
+ */
+#[nexus::input]
+public struct StatsArgs
+{
+    /**
+     * The service's name (list_services).
+     */
+    #[nexus::rule: { notBlank: true, max: 64 }]
+    public string $service;
+
+    /**
+     * How many days back, 1 to 90.
+     */
+    public int64 $days = 7;
+}
+
+/**
+ * The newest accepted events.
+ */
+#[nexus::input]
+public struct RecentArgs
+{
+    /**
+     * Service names, comma separated; every service you may read when empty.
+     */
+    public string $service = '';
+
+    /**
+     * The least severity: trace, debug, info, warn, error or fatal.
+     */
+    public string $sev = '';
+
+    /**
+     * A substring of the message or of a text attribute, case ignored.
+     */
+    public string $q = '';
+
+    public string $trace = '';
+
+    /**
+     * How many, 1 to 500.
+     */
+    public int64 $limit = 50;
+}

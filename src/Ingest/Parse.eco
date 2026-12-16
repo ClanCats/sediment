@@ -1,0 +1,230 @@
+namespace Sediment::Ingest;
+
+use Sediment::Codec::{Attr, Clock, Event, Severity, Value};
+
+/**
+ * A batch as a producer sent it, read into events.
+ */
+public struct Parsed
+{
+    public string $producer = '';
+    public int64 $batch = 0;
+    public array<Event> $events = [];
+}
+
+public enum ParseError
+{
+    case badJson(string $why);
+    case notABatch;
+    case badEvent(int64 $index, string $why);
+}
+
+/**
+ * Reads what producers send: a JSON batch (`{"producer", "batch", "events": [...]}` or a bare
+ * array of events), or NDJSON with one event per line, which is exactly what a nexus app writes
+ * with `NEXUS_LOG_FORMAT=json`, so its log can be piped in as it is.
+ *
+ * An event is an object. `t` (or `time`, `timestamp`, `ts`) is when it happened: RFC 3339, or a
+ * number of seconds, milliseconds, microseconds or nanoseconds since 1970 told apart by size;
+ * missing means now. `level` (`lvl`, `severity`, `sev`), `msg` (`message`), `trace` (`trace_id`,
+ * `req`, `request_id`), `instance` (`host`) and `stream` are the known fields; `attrs` is an
+ * object of attributes, and every other field becomes an attribute too.
+ */
+public struct Parse
+{
+    public static function batch(const string& $body) : result<Parsed, ParseError>
+    {
+        json::Value $doc = guard json::parse($body) else ($e) {
+            return .error(.badJson("{$e}"));
+        };
+        Parsed $out = Parsed();
+        json::Value $events = json::arr();
+        if ($doc->isArray()) {
+            $events = $doc;
+        } else if ($doc->isObject()) {
+            json::Value? $list = $doc->get('events');
+            if ($list == null) {
+                return .error(.notABatch);
+            }
+            json::Value $given = guard $list;
+            if (!$given->isArray()) {
+                return .error(.notABatch);
+            }
+            $events = $given;
+            json::Value? $p = $doc->get('producer');
+            if ($p != null) {
+                json::Value $pv = guard $p;
+                $out->producer = $pv->asStr() ?? '';
+            }
+            json::Value? $b = $doc->get('batch');
+            if ($b != null) {
+                json::Value $bv = guard $b;
+                $out->batch = $bv->asInt() ?? 0;
+            }
+        } else {
+            return .error(.notABatch);
+        }
+        int64 $i = 0;
+        foreach ($events->elements() as const &$item) {
+            Event $e = guard Parse::event($item) else ($why) {
+                return .error(.badEvent($i, $why));
+            };
+            $out->events[] = mv $e;
+            $i++;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * One event per line; blank lines are skipped.
+     */
+    public static function lines(const string& $body) : result<Parsed, ParseError>
+    {
+        Parsed $out = Parsed();
+        int64 $i = 0;
+        usize $at = 0;
+        while ($at < $body->size()) {
+            usize $end = $at;
+            while ($end < $body->size() && $body->byte($end) != 10) {
+                $end++;
+            }
+            string $line = string(str::trim(string($body->sub($at, $end - $at))));
+            $at = $end + 1;
+            if ($line->empty()) {
+                continue;
+            }
+            json::Value $doc = guard json::parse($line) else ($e) {
+                return .error(.badEvent($i, "not JSON: {$e}"));
+            };
+            Event $e = guard Parse::event($doc) else ($why) {
+                return .error(.badEvent($i, $why));
+            };
+            $out->events[] = mv $e;
+            $i++;
+        }
+        return .ok($out);
+    }
+
+    public static function event(const json::Value& $doc) : result<Event, string>
+    {
+        if (!$doc->isObject()) {
+            return .error('an event is a JSON object');
+        }
+        Event $e = Event();
+        foreach ($doc->members() as $key => const &$v) {
+            if ($key == 't' || $key == 'time' || $key == 'timestamp' || $key == 'ts') {
+                int64 $t = guard Parse::time($v) else {
+                    return .error("'{$key}' is not a time: give RFC 3339 or a unix number");
+                };
+                $e->t = $t;
+            } else if ($key == 'level' || $key == 'lvl' || $key == 'severity' || $key == 'sev') {
+                string $level = Parse::text($v);
+                Severity? $s = Severity::parse($level);
+                if ($s == null) {
+                    $e->level = $level;
+                }
+                $e->severity = $s ?? Severity::info;
+            } else if ($key == 'msg' || $key == 'message') {
+                $e->message = Parse::text($v);
+            } else if ($key == 'trace' || $key == 'trace_id' || $key == 'req' || $key == 'request_id') {
+                $e->trace = Parse::text($v);
+            } else if ($key == 'instance' || $key == 'host') {
+                $e->instance = Parse::text($v);
+            } else if ($key == 'stream') {
+                $e->stream = Parse::text($v);
+            } else if ($key == 'attrs' && $v->isObject()) {
+                foreach ($v->members() as $k => const &$av) {
+                    $e->attrs[] = Attr($k, Parse::value($av));
+                }
+            } else {
+                $e->attrs[] = Attr($key, Parse::value($v));
+            }
+        }
+        return .ok($e);
+    }
+
+    /**
+     * A JSON value as an attribute value, its type kept.
+     */
+    public static function value(const json::Value& $v) : Value
+    {
+        if ($v->isNull()) {
+            return .none;
+        }
+        if ($v->isBool()) {
+            return .bool($v->asBool() ?? false);
+        }
+        if ($v->isInt()) {
+            return .int($v->asInt() ?? 0);
+        }
+        if ($v->isFloat()) {
+            return .float($v->asFloat() ?? 0.0);
+        }
+        if ($v->isStr()) {
+            return .text($v->asStr() ?? '');
+        }
+        return .json(json::dump($v));
+    }
+
+    /**
+     * A string as it is, anything else as its JSON.
+     */
+    private static function text(const json::Value& $v) : string
+    {
+        if ($v->isStr()) {
+            return $v->asStr() ?? '';
+        }
+        if ($v->isNull()) {
+            return '';
+        }
+        return json::dump($v);
+    }
+
+    public static function time(const json::Value& $v) : int64?
+    {
+        if ($v->isStr()) {
+            return Clock::parse($v->asStr() ?? '');
+        }
+        if ($v->isInt()) {
+            int64 $n = $v->asInt() ?? 0;
+            return Parse::unix($n);
+        }
+        if ($v->isFloat()) {
+            float64 $f = $v->asFloat() ?? 0.0;
+            if ($f > 100000000000.0) {
+                return Parse::unix($f as int64);
+            }
+            return ($f * 1000000000.0) as int64;
+        }
+        return null;
+    }
+
+    /**
+     * A unix number in seconds, milliseconds, microseconds or nanoseconds, told apart by its size
+     * (any of them for a date between 1973 and 5138).
+     */
+    public static function unix(int64 $n) : int64
+    {
+        if ($n > 100000000000000000) {
+            return $n;
+        }
+        if ($n > 100000000000000) {
+            return $n * 1000;
+        }
+        if ($n > 100000000000) {
+            return $n * 1000000;
+        }
+        return $n * 1000000000;
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Ingest::ParseError& $e) : string
+{
+    return match ($e) {
+        .badJson($why) => "the body is not JSON: {$why}",
+        .notABatch => 'the body is neither a batch ({"events": [...]}) nor an array of events',
+        .badEvent($i, $why) => "event {$i}: {$why}",
+    };
+}

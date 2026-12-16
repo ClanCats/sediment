@@ -1,0 +1,125 @@
+namespace Sediment::Auth;
+
+use std::time;
+use Sediment::Catalog::Catalog;
+
+/**
+ * nexus-auth's bearer tokens in the catalog's `tokens` table: the browsers signed in (`web`),
+ * personal tokens for MCP and scripts, and the producers' ingest tokens.
+ */
+#[atomic]
+public class CatalogTokens : nexus::auth::TokenStore
+{
+    private Catalog $catalog;
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    public function find(const string& $id) : result<nexus::auth::StoredToken?, nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($id)];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        bool $row = guard Catalog::next($st) else ($e) {
+            return .error(.server($e));
+        };
+        if (!$row) {
+            return .ok(null);
+        }
+        return .ok(CatalogTokens::stored($st));
+    }
+
+    public function create(const nexus::auth::StoredToken& $token) : status<nexus::Problem>
+    {
+        sqlite::Value $expires = .none;
+        if ($token->expiresAt != null) {
+            time::timestamp $at = guard $token->expiresAt;
+            $expires = .int($at->unix_secs());
+        }
+        array<sqlite::Value> $args = [.text($token->id), .text($token->hash), .text($token->subject), .text($token->name), .text(str::join($token->scopes, ' ')), .int($token->createdAt->unix_secs()), $expires];
+        guard $this->catalog->write('INSERT INTO tokens (id, hash, subject, name, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function remove(const string& $id) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($id)];
+        guard $this->catalog->write('DELETE FROM tokens WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function removeAll(const string& $subject) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($subject)];
+        guard $this->catalog->write('DELETE FROM tokens WHERE subject = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    /**
+     * Removes every token named `$name`, as `web` for the browsers signed in.
+     */
+    public function removeNamed(const string& $name) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($name)];
+        guard $this->catalog->write('DELETE FROM tokens WHERE name = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function prune(time::timestamp $now) : result<uint64, nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.int($now->unix_secs())];
+        guard $this->catalog->write('DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at < ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok(0);
+    }
+
+    /**
+     * Every token with its name, newest first, for the list in the settings.
+     */
+    public function list() : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens ORDER BY created_at DESC', $none) else ($e) {
+            return .error(.server($e));
+        };
+        array<nexus::auth::StoredToken> $out = [];
+        while (true) {
+            bool $row = guard Catalog::next($st) else ($e) {
+                return .error(.server($e));
+            };
+            if (!$row) {
+                break;
+            }
+            $out[] = CatalogTokens::stored($st);
+        }
+        return .ok($out);
+    }
+
+    private static function stored(const sqlite::Statement& $st) : nexus::auth::StoredToken
+    {
+        array<string> $scopes = [];
+        string $raw = $st->text(4) ?? '';
+        if (!$raw->empty()) {
+            $scopes = str::split($raw, ' ')->owned();
+        }
+        time::timestamp? $expires = null;
+        int64? $e = $st->int(6);
+        if ($e != null) {
+            int64 $secs = guard $e;
+            $expires = time::timestamp::from_unix_secs($secs);
+        }
+        return nexus::auth::StoredToken($id: $st->text(0) ?? '', $hash: $st->text(1) ?? '', $subject: $st->text(2) ?? '', $name: $st->text(3) ?? '', $scopes: $scopes, $createdAt: time::timestamp::from_unix_secs($st->int(5) ?? 0), $expiresAt: $expires);
+    }
+}

@@ -1,0 +1,62 @@
+namespace Sediment::Codec;
+
+/**
+ * Codec 1: the block's events as frames one after another, each relative to the one before it,
+ * then the whole payload through zstd. The baseline every other codec is measured against, and
+ * the fallback when another one does not win.
+ */
+public struct RawBlock
+{
+    public const uint8 CODEC = 1;
+
+    /**
+     * The uncompressed payload for `$events`.
+     */
+    public static function encode(const array<Event>& $events) : string
+    {
+        Out $out = Out();
+        $out->bytes->reserve($events->count() * 64);
+        int64 $t = 0;
+        int64 $ingest = 0;
+        uint64 $seq = 0;
+        foreach ($events as const &$e) {
+            Frame::write($out, $e, $t, $ingest, $seq);
+            $t = $e->t;
+            $ingest = $e->ingest;
+            $seq = $e->seq;
+        }
+        return $out->bytes;
+    }
+
+    /**
+     * The `$count` events of uncompressed payload `$raw`; null when it is damaged.
+     */
+    public static function decode(const string& $raw, uint32 $count) : array<Event>?
+    {
+        // a frame takes at least five bytes, so a count past that is damage
+        if (($count as usize) > $raw->size() / 5 + 1) {
+            return null;
+        }
+        array<Event> $out = arr::room<Event>($count as usize);
+        In $in = In($raw);
+        int64 $t = 0;
+        int64 $ingest = 0;
+        uint64 $seq = 0;
+        uint32 $i = 0;
+        while ($i < $count) {
+            Event $e = Frame::read($in, $t, $ingest, $seq);
+            if (!$in->ok()) {
+                return null;
+            }
+            $t = $e->t;
+            $ingest = $e->ingest;
+            $seq = $e->seq;
+            $out[] = mv $e;
+            $i++;
+        }
+        if (!$in->done()) {
+            return null;
+        }
+        return $out;
+    }
+}

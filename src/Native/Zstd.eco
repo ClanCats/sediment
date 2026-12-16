@@ -1,0 +1,91 @@
+namespace Sediment::Native;
+
+internal extern {
+    function sed_zstd_bound(uint64 $n) : uint64;
+    function sed_zstd_compress(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap, int32 $level) : int64;
+    function sed_zstd_decompress(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap) : int64;
+    function sed_zstd_max_level() : int32;
+}
+
+public enum ZstdError
+{
+    /**
+     * zstd would not compress: a level out of range, or no memory.
+     */
+    case refused;
+
+    /**
+     * The bytes are not a valid zstd frame.
+     */
+    case corrupt;
+
+    /**
+     * The frame would decompress to more than the limit the caller set.
+     */
+    case tooBig(uint64 $limit);
+}
+
+/**
+ * zstd through c/zstd.c. Decompressing always takes the most the caller expects, so a damaged or
+ * hostile block can never become a large buffer.
+ */
+public struct Zstd
+{
+    /**
+     * `$raw` as one zstd frame at `$level` (1 to `maxLevel()`; 3 is zstd's own default).
+     */
+    public static function compress(const string& $raw, int32 $level) : result<string, ZstdError>
+    {
+        uint64 $cap = sed_zstd_bound($raw->size() as uint64);
+        string $out = '';
+        $out->reserve($cap as usize);
+        int64 $n = sed_zstd_compress($raw->data(), $raw->size() as uint64, $out->spare(), $cap, $level);
+        if ($n < 0) {
+            return .error(.refused);
+        }
+        $out->commit($n as usize);
+        return .ok($out);
+    }
+
+    /**
+     * The bytes of frame `$frame`, which must come to exactly `$size` bytes: blocks record their
+     * raw size, so anything else is damage.
+     */
+    public static function decompress(const string& $frame, usize $size) : result<string, ZstdError>
+    {
+        string $out = '';
+        // one spare byte, so a frame that claims more than `$size` shows itself as too big
+        $out->reserve($size + 1);
+        int64 $n = sed_zstd_decompress($frame->data(), $frame->size() as uint64, $out->spare(), ($size + 1) as uint64);
+        if ($n == -2) {
+            return .error(.tooBig($size as uint64));
+        }
+        if ($n < 0) {
+            return .error(.corrupt);
+        }
+        if ($n as usize != $size) {
+            if ($n as usize > $size) {
+                return .error(.tooBig($size as uint64));
+            }
+            return .error(.corrupt);
+        }
+        $out->commit($n as usize);
+        return .ok($out);
+    }
+
+    public static function maxLevel() : int32
+    {
+        return sed_zstd_max_level();
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Native::ZstdError& $e) : string
+{
+    return match ($e) {
+        .refused => 'zstd refused to compress',
+        .corrupt => 'not a valid zstd frame',
+        .tooBig($limit) => "the frame decompresses to more than {$limit} bytes",
+    };
+}

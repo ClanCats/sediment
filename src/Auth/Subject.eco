@@ -1,0 +1,41 @@
+namespace Sediment::Auth;
+
+/**
+ * What a token's subject names. People are `u:<id>`, producers `s:<service id>`, so one look at a
+ * credential says which kind of caller it is.
+ */
+public enum Subject
+{
+    case user(int64 $id);
+    case service(int64 $id);
+    case unknown;
+
+    public static function parse(const string& $text) : Subject
+    {
+        if ($text->size() < 3 || $text->byte(1) != 58) {
+            return .unknown;
+        }
+        int64? $n = str::int(string($text->sub(2, $text->size() - 2)));
+        if ($n == null) {
+            return .unknown;
+        }
+        int64 $id = guard $n;
+        if ($text->byte(0) == 117) {
+            return .user($id);
+        }
+        if ($text->byte(0) == 115) {
+            return .service($id);
+        }
+        return .unknown;
+    }
+
+    public static function ofUser(int64 $id) : string
+    {
+        return "u:{$id}";
+    }
+
+    public static function ofService(int64 $id) : string
+    {
+        return "s:{$id}";
+    }
+}

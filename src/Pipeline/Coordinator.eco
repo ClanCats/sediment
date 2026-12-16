@@ -1,0 +1,250 @@
+namespace Sediment::Pipeline;
+
+use std::fs;
+use std::thread;
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
+use Sediment::Journal::{Fault, Files, Journal};
+use Sediment::Native::FileError;
+use Sediment::Store::{Block, BlockHeader, OpenSegment};
+
+/**
+ * Publishes blocks, one at a time and in each service's order: appends the block to the service's
+ * open segment and syncs it, then in one catalog transaction records the block, the segment's new
+ * size and how far the service is published. Only after that are journal files whose every event
+ * is published deleted. A segment is sealed and the next one started at `SEGMENT_BYTES` or
+ * `SEGMENT_AGE`.
+ *
+ * When a block cannot be written, publishing stops for good (and ingestion with it, through the
+ * fault): moving on would publish later events of the service and let the journal behind the lost
+ * block be deleted.
+ */
+#[atomic]
+public class Coordinator
+{
+    private fs::path $data;
+    private Catalog $catalog;
+    private Files $files;
+    private Journal $journal;
+    private Fault $fault;
+    private int64 $segmentBytes;
+    private int64 $segmentAgeNs;
+    private thread::handle? $worker = null;
+    private thread::mutex<map<int64, uint64>> $shared = thread::mutex<map<int64, uint64>>(map<int64, uint64>());
+    private function<void(int64, const BlockHeader&)> $published;
+
+    // only the coordinator thread touches these once it runs
+    private map<int64, uint64> $done = map<int64, uint64>();
+    private map<int64, uint64> $expected = map<int64, uint64>();
+    private map<int64, map<uint64, Encoded>> $waiting = map<int64, map<uint64, Encoded>>();
+    private map<int64, OpenSegment> $open = map<int64, OpenSegment>();
+    private int64 $nextBlock = 1;
+    private int64 $nextSegment = 1;
+
+    public constructor(const fs::path& $data, Catalog $catalog, Files $files, Journal $journal, Fault $fault, int64 $segmentBytes, int64 $segmentAgeNs)
+    {
+        $this->data = $data;
+        $this->catalog = $catalog;
+        $this->files = $files;
+        $this->journal = $journal;
+        $this->fault = $fault;
+        $this->segmentBytes = $segmentBytes;
+        $this->segmentAgeNs = $segmentAgeNs;
+        $this->published = function(int64 $service, const BlockHeader& $h) : void {};
+    }
+
+    /**
+     * What recovery found: how far each service is published, the open segments to append to, and
+     * the next block and segment ids.
+     */
+    public function resume(map<int64, uint64> $progress, map<int64, OpenSegment> $open, int64 $nextBlock, int64 $nextSegment) : void
+    {
+        $this->done = $progress;
+        $this->open = $open;
+        $this->nextBlock = $nextBlock;
+        $this->nextSegment = $nextSegment;
+        thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+        $g->value = $progress;
+    }
+
+    /**
+     * Called on the coordinator thread after every publication, for the tail and the metrics.
+     */
+    public function onPublished(function<void(int64, const BlockHeader&)> $hook) : void
+    {
+        $this->published = $hook;
+    }
+
+    /**
+     * How far each service is published, as of now.
+     */
+    public function progress() : map<int64, uint64>
+    {
+        thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+        return $g->value->clone();
+    }
+
+    public function start(thread::receiver<Encoded> $rx) : status<string>
+    {
+        Coordinator $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self, mv $rx]() : void {
+            $self->loop($rx);
+        }) else ($e) {
+            return .error($e->message());
+        };
+        $this->worker = $h;
+        return .ok;
+    }
+
+    /**
+     * Waits for the thread, which ends once every encoder has closed its queue.
+     */
+    public function join() : void
+    {
+        thread::handle? $w = $this->worker;
+        if ($w != null) {
+            thread::handle $h = guard $w;
+            $h->join();
+        }
+        $this->worker = null;
+    }
+
+    internal function loop(thread::receiver<Encoded> $rx) : void
+    {
+        while (true) {
+            Encoded $e = guard $rx->recv() else {
+                break;
+            };
+            if ($this->fault->tripped()) {
+                continue;
+            }
+            $this->arrive(mv $e);
+        }
+    }
+
+    private function arrive(Encoded $e) : void
+    {
+        int64 $service = $e->service;
+        uint64 $want = 1;
+        if ($this->expected->has($service)) {
+            $want = $this->expected->get($service);
+        }
+        if ($e->ordinal != $want) {
+            if (!$this->waiting->has($service)) {
+                $this->waiting[$service] = map<uint64, Encoded>();
+            }
+            $this->waiting->at($service)[$e->ordinal] = mv $e;
+            return;
+        }
+        $this->publish($e);
+        $want = $want + 1;
+        while ($this->waiting->has($service) && $this->waiting->at($service)->has($want) && !$this->fault->tripped()) {
+            Encoded $next = $this->waiting->at($service)->take($want);
+            $this->publish($next);
+            $want = $want + 1;
+        }
+        $this->expected[$service] = $want;
+    }
+
+    private function publish(Encoded& $e) : void
+    {
+        if ($this->fault->tripped()) {
+            return;
+        }
+        int64 $service = $e->service;
+        int64 $now = Clock::now();
+        OpenSegment $seg = guard $this->segment($service, $now) else ($why) {
+            $this->halt("no segment for service {$service}: {$why}");
+            return;
+        };
+        $e->block->header->id = $this->nextBlock as uint64;
+        string $bytes = $e->block->bytes();
+        int64 $offset = guard $seg->append($bytes) else ($err) {
+            $this->halt("the block could not be written: {$err}");
+            return;
+        };
+        guard $seg->sync() else ($err) {
+            $this->halt("the segment could not be synced: {$err}");
+            return;
+        };
+        if ($this->fault->hit('after-segment')) {
+            return;
+        }
+        const BlockHeader& $h = &$e->block->header;
+        int64 $blockId = $this->nextBlock;
+        int64 $length = $bytes->size() as int64;
+        int64 $segId = $seg->id;
+        int64 $segSize = $seg->size();
+        string $day = Clock::day($h->minIngest);
+        BlockHeader $hc = $e->block->header;
+        Catalog $catalog = $this->catalog;
+        status<string> $r = $catalog->transaction(function[$catalog, $hc, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<string> {
+            array<sqlite::Value> $row = [
+                .int($blockId), .int($segId), .int($offset), .int($length), .int($service),
+                .int($hc->minT), .int($hc->maxT), .int($hc->minIngest), .int($hc->maxIngest),
+                .int($hc->firstSeq as int64), .int($hc->lastSeq as int64), .int($hc->count as int64),
+                .int($hc->sevMask as int64), .int($hc->codec as int64), .int($hc->level as int64),
+                .int($hc->rawLen as int64), .int(($hc->storedLen + $hc->bloomLen) as int64),
+            ];
+            try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+            array<sqlite::Value> $segRow = [.int($segSize), .int($hc->minIngest), .int($hc->maxIngest), .int($segId)];
+            try $catalog->run('UPDATE segments SET bytes = ?, min_ingest = MIN(COALESCE(min_ingest, ?2), ?2), max_ingest = MAX(COALESCE(max_ingest, ?3), ?3) WHERE id = ?4', $segRow);
+            array<sqlite::Value> $prog = [.int($service), .int($hc->lastSeq as int64)];
+            try $catalog->run('INSERT INTO progress (service_id, published_seq) VALUES (?, ?) ON CONFLICT (service_id) DO UPDATE SET published_seq = MAX(published_seq, excluded.published_seq)', $prog);
+            array<sqlite::Value> $stat = [.int($service), .text($day), .int($hc->count as int64), .int($hc->rawLen as int64), .int($length)];
+            try $catalog->run('INSERT INTO stats_daily (service_id, day, events, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $stat);
+            return .ok;
+        });
+        if ($r->failed()) {
+            string $why = match ($r) {
+                .ok => '',
+                .error($x) => $x,
+            };
+            $this->halt("the catalog did not take the block: {$why}");
+            return;
+        }
+        $this->nextBlock = $this->nextBlock + 1;
+        if ($this->fault->hit('after-catalog')) {
+            return;
+        }
+        $this->done[$service] = $h->lastSeq;
+        {
+            thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+            $g->value[$service] = $h->lastSeq;
+        }
+        $this->files->reclaim($this->done, $this->journal->current());
+        $this->published($service, $h);
+    }
+
+    /**
+     * The segment to append service `$service`'s next block to: its open one, unless that one is
+     * full or old, in which case it is sealed and a new one made.
+     */
+    private function segment(int64 $service, int64 $now) : result<OpenSegment, string>
+    {
+        if ($this->open->has($service)) {
+            OpenSegment $seg = $this->open->get($service);
+            if ($seg->size() < $this->segmentBytes && $now - $seg->created < $this->segmentAgeNs) {
+                return .ok($seg);
+            }
+            array<sqlite::Value> $args = [.int($now / 1000000000), .int($seg->id)];
+            try $this->catalog->write('UPDATE segments SET state = \'sealed\', sealed_at = ? WHERE id = ?', $args);
+            $this->open->remove($service);
+        }
+        int64 $id = $this->nextSegment;
+        OpenSegment $made = guard OpenSegment::create($this->data, $service, $id, $now) else ($e) {
+            return .error("{$e}");
+        };
+        array<sqlite::Value> $row = [.int($id), .int($service), .text("{$made->path}"), .text('open'), .int($now / 1000000000), .int($made->size())];
+        try $this->catalog->write('INSERT INTO segments (id, service_id, path, state, created_at, bytes) VALUES (?, ?, ?, ?, ?, ?)', $row);
+        $this->nextSegment = $id + 1;
+        $this->open[$service] = $made;
+        return .ok($made);
+    }
+
+    private function halt(const string& $why) : void
+    {
+        nexus::Logger::process()->error('publishing stopped', ['error' => $why]);
+        $this->fault->trip();
+    }
+}

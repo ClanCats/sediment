@@ -1,0 +1,187 @@
+namespace Sediment::Pipeline;
+
+use std::thread;
+use std::time;
+use Sediment::Codec::Event;
+use Sediment::Journal::Record;
+
+/**
+ * Events of one service waiting to become a block, numbered per service so the coordinator can
+ * put blocks back in order after the encoders ran them in parallel.
+ */
+public struct Job
+{
+    public int64 $service;
+    public uint64 $ordinal;
+    public array<Event> $events;
+    public int64 $rawBytes;
+}
+
+public enum Work
+{
+    case records(array<Record> $rs);
+    case tick;
+}
+
+internal struct Buffer
+{
+    public array<Event> $events = [];
+    public int64 $bytes = 0;
+    public time::instant $opened = time::instant::now();
+}
+
+/**
+ * Collects accepted events per service and cuts a block when a service's buffer reaches the block
+ * size, or has waited the flush age. Blocks go round-robin to the encoders. Closing it cuts every
+ * buffer that is left, so a clean stop leaves nothing for the journal to replay.
+ */
+#[atomic]
+public class Batcher
+{
+    private int64 $blockBytes;
+    private time::duration $flushAge;
+    private array<thread::sender<Job>> $encoders;
+    private thread::sender<Work>? $tx = null;
+    private thread::handle? $worker = null;
+
+    // only the batcher thread touches these
+    private map<int64, Buffer> $buffers = map<int64, Buffer>();
+    private map<int64, uint64> $ordinals = map<int64, uint64>();
+    private usize $turn = 0;
+
+    public constructor(int64 $blockBytes, time::duration $flushAge, array<thread::sender<Job>> $encoders)
+    {
+        $this->blockBytes = $blockBytes;
+        $this->flushAge = $flushAge;
+        $this->encoders = $encoders;
+    }
+
+    public function start() : status<string>
+    {
+        thread::channel<Work> $ch = thread::channel<Work>(4096);
+        thread::sender<Work> $tx = $ch->tx();
+        thread::receiver<Work> $rx = $ch->rx();
+        Batcher $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self, mv $rx]() : void {
+            $self->loop($rx);
+        }) else ($e) {
+            return .error($e->message());
+        };
+        $this->tx = $tx;
+        $this->worker = $h;
+        return .ok;
+    }
+
+    public function push(array<Record> $rs) : void
+    {
+        thread::sender<Work> $s = guard $this->tx else {
+            return;
+        };
+        $s->send(.records(mv $rs));
+    }
+
+    public function tick() : void
+    {
+        thread::sender<Work>? $tx = $this->tx;
+        if ($tx != null) {
+            thread::sender<Work> $s = guard $tx;
+            $s->send(.tick);
+        }
+    }
+
+    /**
+     * Cuts what is left, closes the encoders' queues, and joins.
+     */
+    public function stop() : void
+    {
+        thread::sender<Work>? $tx = $this->tx;
+        if ($tx != null) {
+            thread::sender<Work> $s = guard $tx;
+            $s->close();
+        }
+        $this->tx = null;
+        thread::handle? $w = $this->worker;
+        if ($w != null) {
+            thread::handle $h = guard $w;
+            $h->join();
+        }
+        $this->worker = null;
+    }
+
+    internal function loop(thread::receiver<Work> $rx) : void
+    {
+        while (true) {
+            Work $w = guard $rx->recv() else {
+                break;
+            };
+            match ($w) {
+                .records($rs) => {
+                    foreach ($rs as const &$r) {
+                        $this->add($r);
+                    }
+                },
+                .tick => {
+                    $this->due(false);
+                },
+            };
+        }
+        $this->due(true);
+        foreach ($this->encoders as &$e) {
+            $e->close();
+        }
+    }
+
+    private function add(const Record& $r) : void
+    {
+        if (!$this->buffers->has($r->service)) {
+            $this->buffers[$r->service] = Buffer();
+        }
+        Buffer& $b = $this->buffers->at($r->service);
+        if ($b->events->empty()) {
+            $b->opened = time::instant::now();
+        }
+        foreach ($r->events as const &$e) {
+            $b->events[] = $e;
+            $b->bytes = $b->bytes + ($e->weight() as int64);
+            if ($b->bytes >= $this->blockBytes) {
+                $this->cut($r->service);
+            }
+        }
+    }
+
+    /**
+     * Cuts every buffer that waited long enough, or every buffer at all with `$all`.
+     */
+    private function due(bool $all) : void
+    {
+        time::instant $now = time::instant::now();
+        array<int64> $ready = [];
+        foreach ($this->buffers as $service => const &$b) {
+            if (!$b->events->empty() && ($all || $now - $b->opened >= $this->flushAge)) {
+                $ready[] = $service;
+            }
+        }
+        foreach ($ready as $service) {
+            $this->cut($service);
+        }
+    }
+
+    private function cut(int64 $service) : void
+    {
+        if (!$this->buffers->has($service) || $this->buffers->at($service)->events->empty()) {
+            return;
+        }
+        Buffer $b = $this->buffers->take($service);
+        $this->buffers[$service] = Buffer();
+        uint64 $ordinal = 1;
+        if ($this->ordinals->has($service)) {
+            $ordinal = $this->ordinals->get($service) + 1;
+        }
+        $this->ordinals[$service] = $ordinal;
+        int64 $bytes = $b->bytes;
+        Job $job = Job($service, $ordinal, mv $b->events, $bytes);
+        usize $i = $this->turn % $this->encoders->count();
+        $this->turn++;
+        $this->encoders[$i]->send(mv $job);
+    }
+}

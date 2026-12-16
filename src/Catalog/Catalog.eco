@@ -1,0 +1,263 @@
+namespace Sediment::Catalog;
+
+use std::fs;
+use std::thread;
+
+/**
+ * The SQLite catalog in the data folder: users, services, producers and their batch numbers,
+ * tokens, and where every segment and block is. Message bodies never go in here; the segments are
+ * the archive, and `rebuild-catalog` finds every block again from their headers.
+ *
+ * One `Catalog` is one connection, and SQLite serializes it. A write from one thread while another
+ * holds a transaction open would land inside that transaction, so writes go through `write` (one
+ * statement) or `transaction` (several, with `run` inside), which take the same gate. The journal
+ * and the coordinator open connections of their own, so ingestion never waits behind a query.
+ */
+#[atomic]
+public class Catalog
+{
+    private sqlite::Database $db;
+    private thread::mutex<map<string, sqlite::Statement>> $prepared = thread::mutex<map<string, sqlite::Statement>>(map<string, sqlite::Statement>());
+
+    /**
+     * Held by whoever writes several statements as one transaction, so two never interleave.
+     */
+    private thread::mutex<int32> $gate = thread::mutex<int32>(0);
+
+    private constructor(sqlite::Database $db)
+    {
+        $this->db = $db;
+    }
+
+    public static function open(const fs::path& $file) : result<Catalog, string>
+    {
+        guard fs::mkdir($file->dirname(), recursive: true) else ($e) {
+            return .error("{$file} could not be made: {$e}");
+        };
+        sqlite::Database $db = guard sqlite::Database::open($file) else ($e) {
+            return .error("{$file} did not open: {$e}");
+        };
+        $db->busyTimeout(std::time::duration::secs(10));
+        return Catalog::made($db);
+    }
+
+    public static function memory() : result<Catalog, string>
+    {
+        sqlite::Database $db = guard sqlite::Database::memory() else ($e) {
+            return .error("{$e}");
+        };
+        return Catalog::made($db);
+    }
+
+    private static function made(sqlite::Database $db) : result<Catalog, string>
+    {
+        guard $db->exec(Catalog::SCHEMA) else ($e) {
+            return .error("the catalog schema did not apply: {$e}");
+        };
+        Catalog $c = Catalog($db);
+        string? $v = $c->meta('schema');
+        if ($v == null) {
+            try $c->setMeta('schema', '1');
+        }
+        return .ok($c);
+    }
+
+    /**
+     * synchronous = FULL: a block is only published once its catalog row is on disk, because the
+     * journal behind it is deleted on the strength of that row.
+     */
+    public const string SCHEMA = '
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = FULL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER);
+        CREATE INDEX IF NOT EXISTS tokens_subject ON tokens (subject);
+        CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, doc TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER);
+        CREATE TABLE IF NOT EXISTS oauth_grants (id TEXT PRIMARY KEY, subject TEXT NOT NULL, refresh_hash TEXT NOT NULL, refresh_expires INTEGER NOT NULL, doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL,
+            role TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS services (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+            retention_days INTEGER NOT NULL DEFAULT 0, quota_bytes_day INTEGER NOT NULL DEFAULT 0,
+            redact TEXT NOT NULL DEFAULT \'[]\', created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_services (
+            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            service_id INTEGER NOT NULL REFERENCES services (id) ON DELETE CASCADE,
+            PRIMARY KEY (user_id, service_id));
+        CREATE TABLE IF NOT EXISTS producers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, service_id INTEGER NOT NULL REFERENCES services (id),
+            key TEXT NOT NULL, last_seen INTEGER NOT NULL, UNIQUE (service_id, key));
+        CREATE TABLE IF NOT EXISTS dedup (
+            producer_id INTEGER NOT NULL, batch INTEGER NOT NULL, first_seq INTEGER NOT NULL,
+            last_seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (producer_id, batch));
+        CREATE INDEX IF NOT EXISTS dedup_at ON dedup (at);
+        CREATE TABLE IF NOT EXISTS segments (
+            id INTEGER PRIMARY KEY, service_id INTEGER NOT NULL, path TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL, created_at INTEGER NOT NULL, sealed_at INTEGER,
+            bytes INTEGER NOT NULL DEFAULT 0, min_ingest INTEGER, max_ingest INTEGER);
+        CREATE INDEX IF NOT EXISTS segments_service ON segments (service_id, state);
+        CREATE TABLE IF NOT EXISTS blocks (
+            id INTEGER PRIMARY KEY, segment_id INTEGER NOT NULL, offset INTEGER NOT NULL, length INTEGER NOT NULL,
+            service_id INTEGER NOT NULL, min_t INTEGER NOT NULL, max_t INTEGER NOT NULL,
+            min_ingest INTEGER NOT NULL, max_ingest INTEGER NOT NULL, first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL,
+            count INTEGER NOT NULL, sev_mask INTEGER NOT NULL, codec INTEGER NOT NULL, level INTEGER NOT NULL,
+            raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL, bloom BLOB);
+        CREATE INDEX IF NOT EXISTS blocks_service_max ON blocks (service_id, max_t);
+        CREATE INDEX IF NOT EXISTS blocks_service_seq ON blocks (service_id, last_seq);
+        CREATE INDEX IF NOT EXISTS blocks_segment ON blocks (segment_id);
+        CREATE TABLE IF NOT EXISTS progress (service_id INTEGER PRIMARY KEY, published_seq INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS stats_daily (
+            service_id INTEGER NOT NULL, day TEXT NOT NULL, events INTEGER NOT NULL DEFAULT 0,
+            raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
+            rejected INTEGER NOT NULL DEFAULT 0, redactions INTEGER NOT NULL DEFAULT 0,
+            expired_bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (service_id, day));
+    ';
+
+    // ---- plumbing --------------------------------------------------------------------------------
+
+    /**
+     * Runs `$sql` with `$args` for what it does; the statement is prepared once and kept.
+     */
+    public function run(const string& $sql, const array<sqlite::Value>& $args) : status<string>
+    {
+        thread::locked<map<string, sqlite::Statement>> $held = $this->prepared->lock();
+        if (!$held->value->has($sql)) {
+            sqlite::Statement $made = guard $this->db->prepare($sql) else ($e) {
+                return .error("{$e}");
+            };
+            $held->value[$sql] = $made;
+        }
+        sqlite::Statement $st = $held->value[$sql];
+        guard $st->bind($args) else ($e) {
+            return .error("{$e}");
+        };
+        guard $st->run() else ($e) {
+            return .error("{$e}");
+        };
+        return .ok;
+    }
+
+    /**
+     * Runs one writing statement outside any transaction, behind the gate.
+     */
+    public function write(const string& $sql, const array<sqlite::Value>& $args) : status<string>
+    {
+        thread::locked<int32> $held = $this->gate->lock();
+        return $this->run($sql, $args);
+    }
+
+    /**
+     * Like `write`, and answers how many rows the statement changed, read under the same gate.
+     */
+    public function changed(const string& $sql, const array<sqlite::Value>& $args) : result<int64, string>
+    {
+        thread::locked<int32> $held = $this->gate->lock();
+        try $this->run($sql, $args);
+        return .ok($this->db->changes() as int64);
+    }
+
+    /**
+     * `$sql` prepared with `$args` bound, ready to step on this thread.
+     */
+    public function select(const string& $sql, const array<sqlite::Value>& $args) : result<sqlite::Statement, string>
+    {
+        sqlite::Statement $st = guard $this->db->prepare($sql) else ($e) {
+            return .error("{$e}");
+        };
+        guard $st->bind($args) else ($e) {
+            return .error("{$e}");
+        };
+        return .ok($st);
+    }
+
+    public static function next(sqlite::Statement& $st) : result<bool, string>
+    {
+        bool $more = guard $st->step() else ($e) {
+            return .error("{$e}");
+        };
+        return .ok($more);
+    }
+
+    /**
+     * The first column of the first row of `$sql`, as an integer; null for no row or a null.
+     */
+    public function scalar(const string& $sql, const array<sqlite::Value>& $args) : result<int64?, string>
+    {
+        sqlite::Statement $st = try $this->select($sql, $args);
+        bool $row = try Catalog::next($st);
+        if (!$row) {
+            return .ok(null);
+        }
+        return .ok($st->int(0));
+    }
+
+    public function lastId() : int64
+    {
+        return $this->db->lastInsertId();
+    }
+
+    public function changes() : int64
+    {
+        return $this->db->changes() as int64;
+    }
+
+    /**
+     * Runs `$work` inside one transaction (BEGIN IMMEDIATE ... COMMIT), rolled back when it
+     * fails. Transactions never nest and never interleave.
+     */
+    public function transaction(function<status<string>()> $work) : status<string>
+    {
+        thread::locked<int32> $held = $this->gate->lock();
+        guard $this->db->exec('BEGIN IMMEDIATE') else ($e) {
+            return .error("{$e}");
+        };
+        status<string> $r = $work();
+        if ($r->failed()) {
+            $this->db->exec('ROLLBACK');
+            return $r;
+        }
+        guard $this->db->exec('COMMIT') else ($e) {
+            $this->db->exec('ROLLBACK');
+            return .error("{$e}");
+        };
+        return .ok;
+    }
+
+    /**
+     * A consistent copy of the catalog at `$file`, while it is in use.
+     */
+    public function backup(const fs::path& $file) : status<string>
+    {
+        array<sqlite::Value> $args = [.text("{$file}")];
+        sqlite::Statement $st = try $this->select('VACUUM INTO ?', $args);
+        guard $st->run() else ($e) {
+            return .error("{$e}");
+        };
+        return .ok;
+    }
+
+    // ---- meta ------------------------------------------------------------------------------------
+
+    public function meta(const string& $key) : string?
+    {
+        array<sqlite::Value> $args = [.text($key)];
+        sqlite::Statement $st = guard $this->select('SELECT value FROM meta WHERE key = ?', $args) else {
+            return null;
+        };
+        bool $row = guard Catalog::next($st) else {
+            return null;
+        };
+        if (!$row) {
+            return null;
+        }
+        return $st->text(0);
+    }
+
+    public function setMeta(const string& $key, const string& $value) : status<string>
+    {
+        array<sqlite::Value> $args = [.text($key), .text($value)];
+        return $this->write('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', $args);
+    }
+}

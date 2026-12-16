@@ -1,0 +1,88 @@
+namespace Sediment::Actions::Admin;
+
+use std::fs;
+use Sediment::Catalog::Catalog;
+use Sediment::Config::SedimentConfig;
+use Sediment::Journal::Journal;
+use Sediment::Native::Space;
+use Sediment::Pipeline::Engine;
+use Sediment::Tail::TailFeed;
+
+/**
+ * `GET /api/admin/stats`: the server's own state: whether the write path runs, the journal's
+ * queue, what is stored, the disk, open tails and the main settings.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class Stats : nexus::Action
+{
+    private Engine $engine;
+    private Catalog $catalog;
+    private TailFeed $tail;
+    private SedimentConfig $config;
+
+    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, SedimentConfig $config)
+    {
+        $this->engine = $engine;
+        $this->catalog = $catalog;
+        $this->tail = $tail;
+        $this->config = $config;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        json::Value $o = json::object();
+        $o['running'] = $this->engine->running();
+        $o['fault'] = $this->engine->fault()->tripped();
+        int64 $depth = 0;
+        Journal? $j = $this->engine->journal();
+        if ($j != null) {
+            Journal $jn = guard $j;
+            $depth = $jn->depth();
+        }
+        $o['journal_queue'] = $depth;
+        $o['journal_queue_limit'] = $this->config->journalQueue;
+        array<sqlite::Value> $none = [];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT COUNT(*), COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + 96), 0), MAX(last_seq) FROM blocks', $none) else ($e) {
+            return .error(.server($e));
+        };
+        Catalog::next($st);
+        int64 $raw = $st->int(2) ?? 0;
+        int64 $stored = $st->int(3) ?? 0;
+        $o['blocks'] = $st->int(0) ?? 0;
+        $o['events'] = $st->int(1) ?? 0;
+        $o['raw_bytes'] = $raw;
+        $o['stored_bytes'] = $stored;
+        if ($stored > 0) {
+            $o['ratio'] = ($raw as float64) / ($stored as float64);
+        } else {
+            $o['ratio'] = json::Value::nil();
+        }
+        $o['published_seq'] = $st->int(4) ?? 0;
+        int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments', $none)->or(null);
+        $o['segments'] = $segments ?? 0;
+        int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
+        $o['damaged_segments'] = $damaged ?? 0;
+        fs::path $data = fs::path($this->config->data);
+        match (Space::of($data)) {
+            .ok($sp) => {
+                $o['disk_free'] = $sp->free;
+                $o['disk_total'] = $sp->total;
+            },
+            .error($e) => {
+                $o['disk_error'] = "{$e}";
+            },
+        }
+        $o['tails'] = $this->tail->count();
+        json::Value $settings = json::object();
+        $settings['data'] = $this->config->data;
+        $settings['block_bytes'] = $this->config->blockBytes;
+        $settings['flush_age_ms'] = $this->config->flushAge->as_millis() as int64;
+        $settings['level'] = $this->config->level;
+        $settings['retention_days'] = $this->config->retentionDays;
+        $settings['max_event'] = $this->config->maxEvent;
+        $settings['max_batch'] = $this->config->maxBatch;
+        $settings['tail_bytes'] = $this->config->tailBytes;
+        $o['settings'] = $settings;
+        return .ok(nexus::Response(json: $o));
+    }
+}

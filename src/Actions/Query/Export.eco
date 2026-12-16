@@ -1,0 +1,77 @@
+namespace Sediment::Actions::Query;
+
+use Sediment::Middleware::Caller;
+use Sediment::Query::{Cursor, Hit, Page, Params, Query, Render, Search};
+use Sediment::Services::{Directory, Service};
+
+/**
+ * `GET /api/export`: every event matching the parameters, streamed page by page, oldest first
+ * unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`.
+ * Nothing is held in memory beyond one page.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class Export : nexus::Action
+{
+    private Search $search;
+    private Directory $directory;
+
+    public constructor(Search $search, Directory $directory)
+    {
+        $this->search = $search;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        Query $q = guard Params::query($payload->request->query, $this->directory) else ($why) {
+            return .error(.badRequest($why));
+        };
+        $q->newest = ($payload->request->query->get('order') ?? 'asc') == 'desc';
+        $q->limit = 1000;
+        bool $text = ($payload->request->query->get('format') ?? 'ndjson') == 'text';
+        Search $search = $this->search;
+        Directory $directory = $this->directory;
+        array<int64> $visible = $c->visible;
+        string $type = 'application/x-ndjson';
+        if ($text) {
+            $type = 'text/plain; charset=utf-8';
+        }
+        nexus::Response $r = nexus::Response(stream: function[$search, $directory, $visible, $q, $text](nexus::Writer $w) : void {
+            Query $page = $q;
+            map<int64, string> $names = map<int64, string>();
+            while ($w->open()) {
+                Page $p = guard $search->run($page, $visible) else ($why) {
+                    string $err = json::dump(json::object(['error' => $why]));
+                    $err->append("\n");
+                    $w->write($err);
+                    return;
+                };
+                foreach ($p->hits as const &$h) {
+                    if (!$names->has($h->service)) {
+                        Service? $s = $directory->byId($h->service);
+                        string $name = "{$h->service}";
+                        if ($s != null) {
+                            Service $sv = guard $s;
+                            $name = $sv->name;
+                        }
+                        $names[$h->service] = $name;
+                    }
+                    if ($text) {
+                        $w->write(Render::line($h, $names->get($h->service)));
+                    } else {
+                        string $line = json::dump(Render::event($h, $names->get($h->service)));
+                        $line->append("\n");
+                        $w->write($line);
+                    }
+                }
+                $w->flush();
+                if ($p->next == null) {
+                    return;
+                }
+                $page->cursor = $p->next;
+            }
+        }, type: $type);
+        return .ok($r);
+    }
+}

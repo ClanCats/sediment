@@ -1,0 +1,68 @@
+namespace Sediment::Actions::Tail;
+
+use Sediment::Middleware::Caller;
+use Sediment::Query::{Params, Query};
+use Sediment::Services::Directory;
+use Sediment::Tail::{Filter, TailFeed};
+
+/**
+ * `GET /api/tail`: accepted events as they come (server-sent events, one `log` event each, its id
+ * the seq). Filters as `/api/events` takes them: `service`, `sev`, `trace`, `q`, `exact`,
+ * `attr.k=v`; times are ignored. `Last-Event-ID` (or `after`) resumes; without one, `backlog`
+ * (default 100, at most 1000) of the newest wanted events come first.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class Tail : nexus::Action
+{
+    private TailFeed $feed;
+    private Directory $directory;
+
+    public constructor(TailFeed $feed, Directory $directory)
+    {
+        $this->feed = $feed;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        Filter $f = guard Tail::filter($payload->request->query, $this->directory, $c) else ($p) {
+            return .error($p);
+        };
+        string $after = $payload->request->header('Last-Event-ID') ?? $payload->request->query->get('after') ?? '';
+        int64 $seq = str::int($after) ?? 0;
+        int64 $backlog = str::int($payload->request->query->get('backlog') ?? '') ?? 100;
+        if ($backlog < 0) {
+            $backlog = 0;
+        }
+        if ($backlog > 1000) {
+            $backlog = 1000;
+        }
+        return .ok($this->feed->stream($f, $seq as uint64, $backlog));
+    }
+
+    /**
+     * A tail filter from query parameters: the services asked for (all visible ones when none),
+     * each of which the caller must see.
+     */
+    public static function filter(const nexus::Query& $params, Directory $directory, const Caller& $c) : result<Filter, nexus::Problem>
+    {
+        Query $q = guard Params::query($params, $directory) else ($why) {
+            return .error(.badRequest($why));
+        };
+        $q->from = 0;
+        $q->to = 0;
+        array<int64> $services = [];
+        if ($q->services->empty()) {
+            $services = $c->visible;
+        } else {
+            foreach ($q->services as $s) {
+                if (!$c->sees($s)) {
+                    return .error(.forbidden('you may not read one of these services'));
+                }
+                $services[] = $s;
+            }
+        }
+        return .ok(Filter($q, $services));
+    }
+}

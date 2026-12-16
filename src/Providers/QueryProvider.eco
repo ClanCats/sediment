@@ -1,0 +1,41 @@
+namespace Sediment::Providers;
+
+use container::Container;
+use Sediment::Actions::Auth::{Login, Me};
+use Sediment::Actions::Query::{Events, Export};
+use Sediment::Actions::Services::ListServices;
+use Sediment::Actions::Tail::Tail;
+use Sediment::Tail::TailFeed;
+use Sediment::Catalog::Catalog;
+use Sediment::Config::SedimentConfig;
+use Sediment::Middleware::{RequireAdmin, RequireUser};
+use Sediment::Query::Search;
+use Sediment::Services::{Directory, Users};
+
+/**
+ * Signing in, and reading logs.
+ */
+public class QueryProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bind<RequireUser>(shared: (Container $c) => RequireUser($c->get<nexus::auth::Guards>(), $c->get<Users>(), $c->get<Directory>()));
+        $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
+        $app->bind<Search>(shared: function(Container $c) : Search {
+            SedimentConfig $config = $c->get<SedimentConfig>();
+            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->workers);
+        });
+        $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>()))
+            ->route([.post], '/api/auth/login');
+        $app->bindAction<Me>((Container $c) => Me())
+            ->route([.get], '/api/me');
+        $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>()))
+            ->route([.get], '/api/events');
+        $app->bindAction<Export>((Container $c) => Export($c->get<Search>(), $c->get<Directory>()))
+            ->route([.get], '/api/export');
+        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<Catalog>()))
+            ->route([.get], '/api/services');
+        $app->bindAction<Tail>((Container $c) => Tail($c->get<TailFeed>(), $c->get<Directory>()))
+            ->route([.get], '/api/tail');
+    }
+}

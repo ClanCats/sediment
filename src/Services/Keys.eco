@@ -1,0 +1,39 @@
+namespace Sediment::Services;
+
+use std::time;
+use Sediment::Auth::{CatalogTokens, Subject};
+
+/**
+ * Ingest tokens: each one names exactly one service and carries only the `ingest` scope, so a
+ * producer can send logs as its own service and do nothing else.
+ */
+#[atomic]
+public class Keys
+{
+    public const string SCOPE = 'ingest';
+
+    private Directory $directory;
+    private CatalogTokens $tokens;
+
+    public constructor(Directory $directory, CatalogTokens $tokens)
+    {
+        $this->directory = $directory;
+        $this->tokens = $tokens;
+    }
+
+    /**
+     * A new ingest token for service `$service` (made when it does not exist), named `$name`; the
+     * text is shown only now.
+     */
+    public function issue(const string& $service, const string& $name) : result<string, nexus::Problem>
+    {
+        Service $s = guard $this->directory->ensure($service) else ($e) {
+            return .error(.invalid([nexus::FieldError('service', 'name', "{$e}")]));
+        };
+        $t = nexus::auth::Token(fresh: Users::PREFIX);
+        array<string> $scopes = [Keys::SCOPE];
+        $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofService($s->id), $name: $name, $scopes: $scopes, $createdAt: time::timestamp::now());
+        try $this->tokens->create($stored);
+        return .ok($t->text());
+    }
+}

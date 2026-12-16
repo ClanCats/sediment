@@ -1,0 +1,220 @@
+namespace Sediment::Codec;
+
+use std::time;
+
+/**
+ * Timestamps as sediment keeps them: int64 unix nanoseconds. Reads RFC 3339 the way producers
+ * write it, and writes it back in UTC.
+ */
+public struct Clock
+{
+    public static function now() : int64
+    {
+        return time::timestamp::now()->unix_nanos();
+    }
+
+    /**
+     * `2026-12-16T10:00:00Z`, `2026-12-16 10:00:00.123+01:00` and the like, as unix nanoseconds;
+     * null for anything else. More than nine digits of fraction are cut, not rounded.
+     */
+    public static function parse(const string& $s) : int64?
+    {
+        if ($s->size() < 19) {
+            return null;
+        }
+        int64 $y = Clock::digits($s, 0, 4);
+        int64 $mo = Clock::digits($s, 5, 2);
+        int64 $d = Clock::digits($s, 8, 2);
+        int64 $h = Clock::digits($s, 11, 2);
+        int64 $mi = Clock::digits($s, 14, 2);
+        int64 $se = Clock::digits($s, 17, 2);
+        if ($y < 0 || $mo < 1 || $mo > 12 || $d < 1 || $d > 31 || $h < 0 || $h > 23 || $mi < 0 || $mi > 59 || $se < 0 || $se > 60) {
+            return null;
+        }
+        uint8 $sep = $s->byte(10);
+        if ($s->byte(4) != 45 || $s->byte(7) != 45 || ($sep != 84 && $sep != 116 && $sep != 32) || $s->byte(13) != 58 || $s->byte(16) != 58) {
+            return null;
+        }
+        usize $at = 19;
+        int64 $frac = 0;
+        if ($at < $s->size() && $s->byte($at) == 46) {
+            $at++;
+            int64 $scale = 100000000;
+            usize $start = $at;
+            while ($at < $s->size() && $s->byte($at) >= 48 && $s->byte($at) <= 57) {
+                if ($scale > 0) {
+                    $frac = $frac + (($s->byte($at) - 48) as int64) * $scale;
+                    $scale = $scale / 10;
+                }
+                $at++;
+            }
+            if ($at == $start) {
+                return null;
+            }
+        }
+        int64 $offset = 0;
+        if ($at >= $s->size()) {
+            // no zone: taken as UTC
+        } else if ($s->byte($at) == 90 || $s->byte($at) == 122) {
+            $at++;
+        } else if ($s->byte($at) == 43 || $s->byte($at) == 45) {
+            int64 $sign = 1;
+            if ($s->byte($at) == 45) {
+                $sign = -1;
+            }
+            int64 $oh = Clock::digits($s, $at + 1, 2);
+            usize $m = $at + 3;
+            if ($m < $s->size() && $s->byte($m) == 58) {
+                $m++;
+            }
+            int64 $om = Clock::digits($s, $m, 2);
+            if ($oh < 0 || $om < 0) {
+                return null;
+            }
+            $offset = $sign * ($oh * 3600 + $om * 60);
+            $at = $m + 2;
+        } else {
+            return null;
+        }
+        if ($at != $s->size()) {
+            return null;
+        }
+        int64 $days = Clock::daysFromCivil($y, $mo, $d);
+        int64 $secs = $days * 86400 + $h * 3600 + $mi * 60 + $se - $offset;
+        return $secs * 1000000000 + $frac;
+    }
+
+    /**
+     * `$ns` as RFC 3339 in UTC, with milliseconds, microseconds or nanoseconds only when needed.
+     */
+    public static function format(int64 $ns) : string
+    {
+        int64 $secs = $ns / 1000000000;
+        int64 $frac = $ns % 1000000000;
+        if ($frac < 0) {
+            $frac = $frac + 1000000000;
+            $secs = $secs - 1;
+        }
+        int64 $days = $secs / 86400;
+        int64 $rest = $secs % 86400;
+        if ($rest < 0) {
+            $rest = $rest + 86400;
+            $days = $days - 1;
+        }
+        Civil $c = Clock::civilFromDays($days);
+        string $out = '';
+        $out->append(Clock::pad($c->year, 4));
+        $out->append('-');
+        $out->append(Clock::pad($c->month, 2));
+        $out->append('-');
+        $out->append(Clock::pad($c->day, 2));
+        $out->append('T');
+        $out->append(Clock::pad($rest / 3600, 2));
+        $out->append(':');
+        $out->append(Clock::pad(($rest % 3600) / 60, 2));
+        $out->append(':');
+        $out->append(Clock::pad($rest % 60, 2));
+        if ($frac != 0) {
+            $out->append('.');
+            if ($frac % 1000000 == 0) {
+                $out->append(Clock::pad($frac / 1000000, 3));
+            } else if ($frac % 1000 == 0) {
+                $out->append(Clock::pad($frac / 1000, 6));
+            } else {
+                $out->append(Clock::pad($frac, 9));
+            }
+        }
+        $out->append('Z');
+        return $out;
+    }
+
+    /**
+     * The UTC day of `$ns` as `YYYY-MM-DD`, for daily statistics.
+     */
+    public static function day(int64 $ns) : string
+    {
+        string $full = Clock::format($ns);
+        return string($full->sub(0, 10));
+    }
+
+    public static function daysFromCivil(int64 $year, int64 $month, int64 $day) : int64
+    {
+        int64 $y = $year;
+        if ($month <= 2) {
+            $y = $y - 1;
+        }
+        int64 $era = $y / 400;
+        if ($y < 0) {
+            $era = ($y - 399) / 400;
+        }
+        int64 $yoe = $y - $era * 400;
+        int64 $mp = $month - 3;
+        if ($month <= 2) {
+            $mp = $month + 9;
+        }
+        int64 $doy = (153 * $mp + 2) / 5 + $day - 1;
+        int64 $doe = $yoe * 365 + $yoe / 4 - $yoe / 100 + $doy;
+        return $era * 146097 + $doe - 719468;
+    }
+
+    public static function civilFromDays(int64 $days) : Civil
+    {
+        int64 $z = $days + 719468;
+        int64 $era = $z / 146097;
+        if ($z < 0) {
+            $era = ($z - 146096) / 146097;
+        }
+        int64 $doe = $z - $era * 146097;
+        int64 $yoe = ($doe - $doe / 1460 + $doe / 36524 - $doe / 146096) / 365;
+        int64 $y = $yoe + $era * 400;
+        int64 $doy = $doe - (365 * $yoe + $yoe / 4 - $yoe / 100);
+        int64 $mp = (5 * $doy + 2) / 153;
+        int64 $d = $doy - (153 * $mp + 2) / 5 + 1;
+        int64 $m = $mp + 3;
+        if ($mp >= 10) {
+            $m = $mp - 9;
+        }
+        if ($m <= 2) {
+            $y = $y + 1;
+        }
+        return Civil($y, $m, $d);
+    }
+
+    private static function digits(const string& $s, usize $at, usize $n) : int64
+    {
+        if ($at + $n > $s->size()) {
+            return -1;
+        }
+        int64 $v = 0;
+        usize $i = 0;
+        while ($i < $n) {
+            uint8 $c = $s->byte($at + $i);
+            if ($c < 48 || $c > 57) {
+                return -1;
+            }
+            $v = $v * 10 + (($c - 48) as int64);
+            $i++;
+        }
+        return $v;
+    }
+
+    private static function pad(int64 $v, usize $width) : string
+    {
+        string $s = "{$v}";
+        string $out = '';
+        usize $n = $s->size();
+        while ($n < $width) {
+            $out->append('0');
+            $n++;
+        }
+        $out->append($s);
+        return $out;
+    }
+}
+
+public struct Civil
+{
+    public int64 $year;
+    public int64 $month;
+    public int64 $day;
+}

@@ -1,0 +1,87 @@
+namespace Sediment::Tools;
+
+use Sediment::Actions::Query::Events;
+use Sediment::Middleware::Caller;
+use Sediment::Query::{Page, Params, Query, Search};
+use Sediment::Services::Directory;
+
+/**
+ * Searches stored logs by service, time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class SearchLogsTool : nexus::mcp::Tool
+{
+    private Search $search;
+    private Directory $directory;
+
+    public constructor(Search $search, Directory $directory)
+    {
+        $this->search = $search;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, SearchArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        nexus::Query $p = nexus::Query();
+        SearchLogsTool::put($p, 'service', $in->service);
+        SearchLogsTool::put($p, 'from', $in->from);
+        SearchLogsTool::put($p, 'to', $in->to);
+        SearchLogsTool::put($p, 'sev', $in->sev);
+        SearchLogsTool::put($p, 'trace', $in->trace);
+        SearchLogsTool::put($p, 'q', $in->q);
+        SearchLogsTool::put($p, 'cursor', $in->cursor);
+        SearchLogsTool::put($p, 'order', $in->order);
+        if ($in->exact) {
+            $p->add('exact', '1');
+        }
+        if ($in->attrs != null) {
+            json::Value $attrs = guard $in->attrs;
+            if (!$attrs->isObject()) {
+                return .error(.badRequest('attrs is an object of attribute names and values'));
+            }
+            foreach ($attrs->keys() as const &$k) {
+                json::Value $v = $attrs[$k];
+                string $text = $v->asStr() ?? json::dump($v);
+                $p->add("attr.{$k}", $text);
+            }
+        }
+        int64 $limit = SearchLogsTool::clamp($in->limit, 500);
+        $p->add('limit', "{$limit}");
+        return SearchLogsTool::run($p, $this->search, $this->directory, $c);
+    }
+
+    public static function run(const nexus::Query& $p, Search $search, Directory $directory, const Caller& $c) : result<nexus::Response, nexus::Problem>
+    {
+        Query $q = guard Params::query($p, $directory) else ($why) {
+            return .error(.badRequest($why));
+        };
+        foreach ($q->services as $s) {
+            if (!$c->sees($s)) {
+                return .error(.forbidden('you may not read one of these services'));
+            }
+        }
+        Page $page = guard $search->run($q, $c->visible) else ($why) {
+            return .error(.server($why));
+        };
+        return .ok(nexus::Response(json: Events::page($page, $directory)));
+    }
+
+    public static function put(nexus::Query& $p, const string& $name, const string& $value) : void
+    {
+        if (!$value->empty()) {
+            $p->add($name, $value);
+        }
+    }
+
+    public static function clamp(int64 $n, int64 $most) : int64
+    {
+        if ($n < 1) {
+            return 1;
+        }
+        if ($n > $most) {
+            return $most;
+        }
+        return $n;
+    }
+}

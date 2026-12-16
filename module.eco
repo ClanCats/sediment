@@ -1,0 +1,68 @@
+/*
+ * sediment: a compression-first log server, on nexus.
+ *
+ * Producers push batches over HTTP (`POST /api/ingest`); a batch is acknowledged once it is in the
+ * fsynced journal. A pipeline then packs the events of each service into zstd blocks, appends them
+ * to that service's segment files, and publishes them in an SQLite catalog, which is what queries,
+ * the live tail, retention and compaction work from. Everything lives in `SEDIMENT_DATA`.
+ *
+ *   SEDIMENT_DATA=var echoc run -- user:create --email you@example.com --admin
+ *   SEDIMENT_DATA=var echoc run -- token:create --service billing
+ *   SEDIMENT_DATA=var echoc run -- serve
+ *
+ * The plan, every decision, the formats and the status: docs/plan.md.
+ */
+
+#[module: "sediment"]
+#[version: "0.1.0"]
+#[epm::echoc: ">=0.18.0"]
+#[epm::license: "MIT"]
+#[epm::description: "A compression-first log server"]
+
+#[requires: "echopack/nexus" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/http" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/app" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/auth" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/mcp" { version: "^0.1.4" }]
+// OAuth 2.1 for /mcp, so MCP clients connect with a click; clients and grants kept in the catalog
+#[requires: "echopack/nexus/modules/oauth" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/work" { version: "^0.1.4" }]
+// nexus-app builds on these; sediment keeps its own catalog
+#[requires: "echopack/nexus/modules/carbon" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/rest" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/realtime" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/files" { version: "^0.1.4" }]
+#[requires: "echopack/carbon" { version: "^0.2.2" }]
+#[requires: "echolang/libsqlite" { version: "^0.1.1" }]
+#[requires: "echopack/container" { version: "^0.1.0" }]
+#[requires: "echopack/calendar" { version: "^0.1.2" }]
+#[requires: "echolang/libjson" { version: "^0.3.0" }]
+#[requires: "echolang/libcrypto" { version: "^0.3.3" }]
+#[requires: "echolang/libhttp" { version: "^0.2.11" }]
+#[requires: "echolang/libtcp" { version: "^0.2.3" }]
+
+// zstd for the blocks; pread, fdatasync, directory sync, free space and crc32c for the files
+#[cc: sources "c/*.c"]
+#[link: lib "zstd"]
+#[if: os == darwin]
+#[link: search "/opt/homebrew/lib"]
+#[cc: include "/opt/homebrew/include"]
+#[end]
+
+#[hook: before_build { run: "nexus", args: ["gen"] }]
+
+#[sources: "src/**/*.eco"]
+#[if: !NEXUS_NOGEN]
+#[sources: ".nexus/*.eco"]
+#[end]
+
+#[target: exe { name: "sediment", entry: "src/main.eco" }]
+
+#[target: test] {
+    #[sources: "tests/**/*.eco"]
+    #[requires: "echopack/nexus/modules/testing" { version: "^0.1.4" }]
+}
+
+// `echoc test --target unit` needs nothing but the compiler and libzstd
+#[target: test { name: "unit", groups: ["unit"] }]
+#[target: test { name: "integration", groups: ["integration"] }]

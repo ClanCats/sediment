@@ -1,0 +1,189 @@
+namespace Sediment::Services;
+
+use std::thread;
+use std::time;
+use Sediment::Catalog::Catalog;
+
+/**
+ * A source of logs, named once and referred to by its id everywhere else: in tokens, journal
+ * records, segments and blocks.
+ */
+public struct Service
+{
+    public int64 $id;
+    public string $name;
+
+    /**
+     * Days its events are kept; zero means `SEDIMENT_RETENTION_DAYS`.
+     */
+    public int64 $retentionDays = 0;
+
+    /**
+     * Raw bytes a day it may send; zero means no quota.
+     */
+    public int64 $quotaBytesDay = 0;
+
+    /**
+     * Its redaction rules as JSON: `[{"pattern": "...", "replace": "..."}]`.
+     */
+    public string $redact = '[]';
+
+    public int64 $createdAt = 0;
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'name' => $this->name,
+            'retention_days' => $this->retentionDays,
+            'quota_bytes_day' => $this->quotaBytesDay,
+            'redact' => json::parse($this->redact)->or(json::arr()),
+            'created_at' => $this->createdAt,
+        ]);
+    }
+}
+
+public enum DirectoryError
+{
+    case badName(string $name);
+    case notFound(string $name);
+    case catalog(string $why);
+}
+
+/**
+ * The services, kept in the catalog and cached in memory, because ingestion asks for one on
+ * every batch.
+ */
+#[atomic]
+public class Directory
+{
+    private Catalog $catalog;
+    private thread::mutex<map<int64, Service>> $cache = thread::mutex<map<int64, Service>>(map<int64, Service>());
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    /**
+     * Whether `$name` may name a service: 1 to 64 of a-z, 0-9, dot, dash and underscore, starting
+     * with a letter or digit.
+     */
+    public static function valid(const string& $name) : bool
+    {
+        if ($name->empty() || $name->size() > 64) {
+            return false;
+        }
+        usize $i = 0;
+        while ($i < $name->size()) {
+            uint8 $c = $name->byte($i);
+            bool $alnum = ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57);
+            if (!$alnum && ($i == 0 || ($c != 46 && $c != 45 && $c != 95))) {
+                return false;
+            }
+            $i++;
+        }
+        return true;
+    }
+
+    /**
+     * Service `$name`, made when it does not exist yet.
+     */
+    public function ensure(const string& $name) : result<Service, DirectoryError>
+    {
+        if (!Directory::valid($name)) {
+            return .error(.badName($name));
+        }
+        Service? $have = $this->named($name);
+        if ($have != null) {
+            Service $known = guard $have;
+            return .ok($known);
+        }
+        array<sqlite::Value> $args = [.text($name), .int(time::timestamp::now()->unix_secs())];
+        guard $this->catalog->write('INSERT INTO services (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING', $args) else ($e) {
+            return .error(.catalog($e));
+        };
+        Service $made = guard $this->named($name) else {
+            return .error(.notFound($name));
+        };
+        return .ok($made);
+    }
+
+    public function byId(int64 $id) : Service?
+    {
+        {
+            thread::locked<map<int64, Service>> $held = $this->cache->lock();
+            if ($held->value->has($id)) {
+                return $held->value[$id];
+            }
+        }
+        array<sqlite::Value> $args = [.int($id)];
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE id = ?', $args);
+    }
+
+    public function named(const string& $name) : Service?
+    {
+        array<sqlite::Value> $args = [.text($name)];
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE name = ?', $args);
+    }
+
+    public function all() : result<array<Service>, string>
+    {
+        array<sqlite::Value> $none = [];
+        sqlite::Statement $st = try $this->catalog->select('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services ORDER BY name', $none);
+        array<Service> $out = [];
+        while (true) {
+            bool $row = try Catalog::next($st);
+            if (!$row) {
+                break;
+            }
+            $out[] = Directory::row($st);
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Changes a service's retention, quota and redaction rules.
+     */
+    public function update(const Service& $s) : status<string>
+    {
+        array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->id)];
+        try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ? WHERE id = ?', $args);
+        thread::locked<map<int64, Service>> $held = $this->cache->lock();
+        $held->value->remove($s->id);
+        return .ok;
+    }
+
+    private function load(const string& $sql, const array<sqlite::Value>& $args) : Service?
+    {
+        sqlite::Statement $st = guard $this->catalog->select($sql, $args) else {
+            return null;
+        };
+        bool $row = guard Catalog::next($st) else {
+            return null;
+        };
+        if (!$row) {
+            return null;
+        }
+        Service $s = Directory::row($st);
+        thread::locked<map<int64, Service>> $held = $this->cache->lock();
+        $held->value[$s->id] = $s;
+        return $s;
+    }
+
+    private static function row(const sqlite::Statement& $st) : Service
+    {
+        return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Services::DirectoryError& $e) : string
+{
+    return match ($e) {
+        .badName($n) => "'{$n}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'",
+        .notFound($n) => "there is no service '{$n}'",
+        .catalog($why) => "the catalog failed: {$why}",
+    };
+}

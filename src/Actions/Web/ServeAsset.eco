@@ -1,0 +1,12 @@
+namespace Sediment::Actions::Web;
+
+/**
+ * A file of the web UI, under `/assets/`.
+ */
+public class ServeAsset : nexus::Action
+{
+    public function handle(nexus::Payload& $payload, string $rest) : nexus::Response
+    {
+        return Sediment::Web::Static::serve($payload, "assets/{$rest}");
+    }
+}

@@ -1,0 +1,214 @@
+namespace Sediment::Native;
+
+use std::fs;
+
+internal extern {
+    function sed_open(ptr<const uint8> $path, int32 $mode) : int32;
+    function sed_close(int32 $fd) : int32;
+    function sed_write_all(int32 $fd, ptr<const uint8> $buf, uint64 $n) : int32;
+    function sed_pread(int32 $fd, ptr<uint8> $buf, uint64 $n, int64 $offset) : int64;
+    function sed_datasync(int32 $fd) : int32;
+    function sed_dirsync(ptr<const uint8> $path) : int32;
+    function sed_truncate(int32 $fd, int64 $length) : int32;
+    function sed_size(int32 $fd) : int64;
+    function sed_free_bytes(ptr<const uint8> $path, ptr<int64> $total) : int64;
+    function sed_lock(ptr<const uint8> $path) : int32;
+    function sed_strerror(int32 $e, ptr<uint8> $buf, uint64 $cap) : int32;
+}
+
+/**
+ * What a file call failed with: the call and the system's reason.
+ */
+public struct FileError
+{
+    public string $call;
+    public string $path;
+    public int32 $errno;
+
+    public const function message() : string
+    {
+        string $reason = '';
+        $reason->reserve(128);
+        int32 $n = sed_strerror($this->errno, $reason->spare(), 128);
+        $reason->commit($n as usize);
+        return "{$this->call} {$this->path}: {$reason}";
+    }
+}
+
+public enum FileMode
+{
+    case read;
+    case append;
+    case readWrite;
+}
+
+/**
+ * A raw file descriptor for the journal and the segments: appends that go straight to the kernel
+ * (no buffer of ours to forget), positioned reads, and a sync that means the disk. Closed when the
+ * last reference goes.
+ */
+public class File
+{
+    public const string $path;
+    private int32 $fd;
+
+    private constructor(const string& $path, int32 $fd)
+    {
+        $this->path = $path;
+        $this->fd = $fd;
+    }
+
+    destructor()
+    {
+        if ($this->fd >= 0) {
+            sed_close($this->fd);
+        }
+    }
+
+    public static function open(const fs::path& $path, FileMode $mode) : result<File, FileError>
+    {
+        string $p = "{$path}";
+        int32 $m = match ($mode) {
+            .read => 0,
+            .append => 1,
+            .readWrite => 2,
+        };
+        int32 $fd = sed_open($p->cstr(), $m);
+        if ($fd < 0) {
+            return .error(FileError('open', $p, 0 - $fd));
+        }
+        return .ok(File($p, $fd));
+    }
+
+    /**
+     * Writes all of `$bytes` at the end of the file (append mode) or at the descriptor's offset.
+     */
+    public function write(const string& $bytes) : status<FileError>
+    {
+        int32 $r = sed_write_all($this->fd, $bytes->data(), $bytes->size() as uint64);
+        if ($r < 0) {
+            return .error(FileError('write', $this->path, 0 - $r));
+        }
+        return .ok;
+    }
+
+    /**
+     * Up to `$n` bytes from `$offset`; fewer only where the file ends.
+     */
+    public const function read(int64 $offset, usize $n) : result<string, FileError>
+    {
+        string $out = '';
+        if ($n == 0) {
+            return .ok($out);
+        }
+        $out->reserve($n);
+        int64 $got = sed_pread($this->fd, $out->spare(), $n as uint64, $offset);
+        if ($got < 0) {
+            return .error(FileError('read', $this->path, (0 - $got) as int32));
+        }
+        $out->commit($got as usize);
+        return .ok($out);
+    }
+
+    /**
+     * The file's data on the disk, past every cache.
+     */
+    public function sync() : status<FileError>
+    {
+        int32 $r = sed_datasync($this->fd);
+        if ($r < 0) {
+            return .error(FileError('sync', $this->path, 0 - $r));
+        }
+        return .ok;
+    }
+
+    public function truncate(int64 $length) : status<FileError>
+    {
+        int32 $r = sed_truncate($this->fd, $length);
+        if ($r < 0) {
+            return .error(FileError('truncate', $this->path, 0 - $r));
+        }
+        return .ok;
+    }
+
+    public const function size() : result<int64, FileError>
+    {
+        int64 $r = sed_size($this->fd);
+        if ($r < 0) {
+            return .error(FileError('stat', $this->path, (0 - $r) as int32));
+        }
+        return .ok($r);
+    }
+
+    /**
+     * Syncs directory `$dir`, so a file made or removed in it is still (or no longer) there after
+     * a crash.
+     */
+    public static function syncDir(const fs::path& $dir) : status<FileError>
+    {
+        string $p = "{$dir}";
+        int32 $r = sed_dirsync($p->cstr());
+        if ($r < 0) {
+            return .error(FileError('sync', $p, 0 - $r));
+        }
+        return .ok;
+    }
+}
+
+/**
+ * An exclusive lock on a file, held until the last reference goes, so two servers never share one
+ * data folder.
+ */
+public class Lock
+{
+    private int32 $fd;
+
+    private constructor(int32 $fd)
+    {
+        $this->fd = $fd;
+    }
+
+    destructor()
+    {
+        if ($this->fd >= 0) {
+            sed_close($this->fd);
+        }
+    }
+
+    public static function take(const fs::path& $path) : result<Lock, FileError>
+    {
+        string $p = "{$path}";
+        int32 $fd = sed_lock($p->cstr());
+        if ($fd < 0) {
+            return .error(FileError('lock', $p, 0 - $fd));
+        }
+        return .ok(Lock($fd));
+    }
+}
+
+/**
+ * Free and total bytes of the file system that holds a path.
+ */
+public struct Space
+{
+    public int64 $free;
+    public int64 $total;
+
+    public static function of(const fs::path& $path) : result<Space, FileError>
+    {
+        string $p = "{$path}";
+        int64 $total = 0;
+        int64 $free = sed_free_bytes($p->cstr(), &$total);
+        if ($free < 0) {
+            return .error(FileError('statvfs', $p, (0 - $free) as int32));
+        }
+        return .ok(Space($free, $total));
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Native::FileError& $e) : string
+{
+    return $e->message();
+}

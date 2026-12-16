@@ -1,0 +1,64 @@
+namespace Sediment::Commands;
+
+use std::io;
+use Sediment::Services::{Keys, User, Users};
+
+/**
+ * `token:create`: an ingest token for a producer (`--service`), or a personal token for a user's
+ * MCP client or script (`--user`). Neither expires; the text is shown only once.
+ */
+public class TokenCreate : nexus::Command
+{
+    public const function name() : string
+    {
+        return 'token:create';
+    }
+
+    public const function summary() : string
+    {
+        return 'make an ingest token for --service, or a personal token for --user; never expires';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(value: 'service', '<name>', 'the service the producer sends as (made when new)');
+        $out[] = nexus::CommandOption(value: 'user', '<email>', 'the user a personal token signs in as');
+        $out[] = nexus::CommandOption(value: 'name', '<name>', 'what the token is for, like billing-prod or claude-code', 'cli');
+        return $out;
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        $kernel = guard $in->kernel() else {
+            return 1;
+        };
+        string $service = $in->value('service');
+        string $email = $in->value('user');
+        if ($service->empty() == $email->empty()) {
+            io::eprintln('give either --service or --user');
+            return 2;
+        }
+        nexus::Payload $payload = $kernel->background('command', 'token:create');
+        result<string, nexus::Problem> $made = .error(.server('nothing made'));
+        if (!$service->empty()) {
+            $made = $payload->get<Keys>()->issue($service, $in->value('name'));
+        } else {
+            Users $users = $payload->get<Users>();
+            User? $u = $users->byEmail($email);
+            if ($u == null) {
+                nexus::Kernel::finish($payload);
+                io::eprintln("there is no user {$email}");
+                return 1;
+            }
+            User $who = guard $u;
+            $made = $users->token($who->id, $in->value('name'));
+        }
+        nexus::Kernel::finish($payload);
+        string $token = guard $made else ($p) {
+            return nexus::Console::report($in->out, $p, $in->mode);
+        };
+        io::println($token);
+        return 0;
+    }
+}

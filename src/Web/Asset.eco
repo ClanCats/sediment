@@ -1,0 +1,14 @@
+namespace Sediment::Web;
+
+/**
+ * One file of the embedded web UI: its path, content type, bytes, gzipped bytes (empty when
+ * gzip saves nothing) and entity tag.
+ */
+public struct Asset
+{
+    public string $path;
+    public string $type;
+    public string::view $body;
+    public string::view $gzip;
+    public string $etag;
+}

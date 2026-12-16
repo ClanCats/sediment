@@ -1,0 +1,507 @@
+import { useState } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
+import { errorText } from '@/lib/api'
+import { bytes, count, ratio, stamp } from '@/lib/format'
+import { useMe } from '@/lib/me'
+import { useCreateKey, useCreateService, useCreateUser, useDeleteUser, useKeys, useRevokeKey, useServices, useStats, useUpdateService, useUpdateUser, useUsers } from '@/lib/queries'
+import type { Service, User } from '@/lib/types'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Empty, Failure, Field, LineTabs, Loading, Page, SettingRow, Toolbar } from '@/components/kit/frame'
+import { KeyValue, type Pair } from '@/components/kit/KeyValue'
+import { Led } from '@/components/kit/status'
+import { Secret } from '@/components/kit/Secret'
+
+type Section = 'users' | 'keys' | 'services' | 'server'
+
+/**
+ * What admins manage: who may read, which producers may send, how each service is kept and
+ * redacted, and how the server is doing.
+ */
+export function Admin() {
+  const { section = 'users' } = useParams()
+  const go = useNavigate()
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Toolbar title="Admin" />
+      <div className="flex-none px-6 max-md:px-4">
+        <LineTabs<Section>
+          value={section as Section}
+          onChange={(s) => go(`/admin/${s}`)}
+          tabs={[
+            { id: 'users', label: 'Users' },
+            { id: 'keys', label: 'Ingest tokens' },
+            { id: 'services', label: 'Services' },
+            { id: 'server', label: 'Server' },
+          ]}
+        />
+      </div>
+      <Page>
+        {section === 'users' && <UsersTab />}
+        {section === 'keys' && <KeysTab />}
+        {section === 'services' && <ServicesTab />}
+        {section === 'server' && <ServerTab />}
+      </Page>
+    </div>
+  )
+}
+
+const th = 'py-2 pr-4 font-normal'
+const head = 'border-b border-border text-left font-mono text-[10.5px] tracking-wider text-faint uppercase'
+
+// ---- users --------------------------------------------------------------------------------------
+
+function UsersTab() {
+  const users = useUsers()
+  const me = useMe()
+  const [editing, setEditing] = useState<User | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<User | null>(null)
+  const remove = useDeleteUser()
+  return (
+    <>
+      <div className="mb-4 flex items-center justify-between">
+        <p className="text-[12.5px] text-muted-foreground">Admins see every service and manage sediment. Readers read logs: of every service, or only of the services they are limited to.</p>
+        <Button size="sm" onClick={() => setEditing('new')}>
+          <Plus size={13} /> Add user
+        </Button>
+      </div>
+      {users.isLoading && <Loading what="users" />}
+      {users.isError && <Failure error={users.error} retry={() => users.refetch()} />}
+      {users.data && (
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr className={head}>
+              <th className={th}>Email</th>
+              <th className={th}>Role</th>
+              <th className={th}>Reads</th>
+              <th className={th}>Since</th>
+              <th className="w-[72px]" />
+            </tr>
+          </thead>
+          <tbody>
+            {users.data.map((u) => (
+              <tr key={u.id} className="group border-b border-rule">
+                <td className="py-2 pr-4 text-foreground">{u.email}</td>
+                <td className="py-2 pr-4 font-mono text-[12px]">{u.role}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{u.role === 'admin' || u.service_names.length === 0 ? 'every service' : u.service_names.join(', ')}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{stamp(u.created_at)}</td>
+                <td className="py-1 text-right">
+                  <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Edit ${u.email}`} onClick={() => setEditing(u)}>
+                    <PencilSimple size={13} />
+                  </Button>
+                  {u.id !== me.id && (
+                    <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Delete ${u.email}`} onClick={() => setDeleting(u)}>
+                      <Trash size={13} />
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editing && <UserDialog user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleting?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>They are signed out everywhere, and their personal tokens and connected apps stop working. Their logs stay.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => deleting && remove.mutate(deleting.id)}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const services = useServices()
+  const create = useCreateUser()
+  const update = useUpdateUser()
+  const [email, setEmail] = useState(user?.email ?? '')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState<string>(user?.role ?? 'reader')
+  const [scoped, setScoped] = useState<string[]>(user?.service_names ?? [])
+  const [error, setError] = useState('')
+  const busy = create.isPending || update.isPending
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    try {
+      if (user) await update.mutateAsync({ id: user.id, role, services: role === 'admin' ? [] : scoped, ...(password ? { password } : {}) })
+      else await create.mutateAsync({ email, password, role, services: role === 'admin' ? [] : scoped })
+      onClose()
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-[440px]">
+        <form onSubmit={save} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>{user ? `Edit ${user.email}` : 'Add a user'}</DialogTitle>
+            <DialogDescription>{user ? 'A new password signs them out everywhere.' : 'They sign in with this email and password.'}</DialogDescription>
+          </DialogHeader>
+          {!user && (
+            <Field label="Email">
+              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+            </Field>
+          )}
+          <Field label={user ? 'New password' : 'Password'} hint={user ? 'Leave empty to keep the current one.' : 'At least 12 characters.'}>
+            <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required={!user} />
+          </Field>
+          <Field label="Role">
+            <Select value={role} onValueChange={setRole}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="reader">Reader: reads logs</SelectItem>
+                <SelectItem value="admin">Admin: everything</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {role === 'reader' && (
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-foreground">Limited to</span>
+              <div className="max-h-[180px] overflow-y-auto rounded-xs border border-border p-1">
+                {(services.data ?? []).map((s) => (
+                  <label key={s.id} className="flex h-7 cursor-pointer items-center gap-2 rounded-xs px-2 text-[12.5px] hover:bg-accent">
+                    <Checkbox checked={scoped.includes(s.name)} onCheckedChange={() => setScoped(scoped.includes(s.name) ? scoped.filter((x) => x !== s.name) : [...scoped, s.name])} />
+                    <span className="font-mono text-[12px]">{s.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-[12px] text-muted-foreground">None ticked: every service.</p>
+            </div>
+          )}
+          {error && <p className="text-[12px] text-negative">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {user ? 'Save' : 'Add user'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ---- ingest tokens ------------------------------------------------------------------------------
+
+function KeysTab() {
+  const keys = useKeys()
+  const services = useServices()
+  const create = useCreateKey()
+  const revoke = useRevokeKey()
+  const [open, setOpen] = useState(false)
+  const [service, setService] = useState('')
+  const [name, setName] = useState('')
+  const [made, setMade] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [revoking, setRevoking] = useState<string | null>(null)
+
+  async function issue(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    try {
+      const r = await create.mutateAsync({ service: service.trim(), name: name.trim() })
+      setMade(r.token)
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+  const close = () => {
+    setOpen(false)
+    setMade(null)
+    setService('')
+    setName('')
+    setError('')
+  }
+
+  return (
+    <>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <p className="text-[12.5px] text-muted-foreground">
+          A producer sends logs with an ingest token: each names exactly one service and can do nothing else. Send with <code className="font-mono text-[12px]">Authorization: Bearer &lt;token&gt;</code> to <code className="font-mono text-[12px]">POST /api/ingest</code>.
+        </p>
+        <Button size="sm" className="flex-none" onClick={() => setOpen(true)}>
+          <Plus size={13} /> New token
+        </Button>
+      </div>
+      {keys.isLoading && <Loading what="tokens" />}
+      {keys.isError && <Failure error={keys.error} retry={() => keys.refetch()} />}
+      {keys.data?.length === 0 && <Empty title="No ingest tokens yet">Make one for each app or machine that sends logs.</Empty>}
+      {!!keys.data?.length && (
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr className={head}>
+              <th className={th}>Service</th>
+              <th className={th}>Name</th>
+              <th className={th}>Id</th>
+              <th className={th}>Made</th>
+              <th className="w-[40px]" />
+            </tr>
+          </thead>
+          <tbody>
+            {keys.data.map((k) => (
+              <tr key={k.id} className="group border-b border-rule">
+                <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{k.service}</td>
+                <td className="py-2 pr-4">{k.name}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{k.id}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{stamp(k.created_at)}</td>
+                <td className="py-1 text-right">
+                  <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Revoke ${k.name}`} onClick={() => setRevoking(k.id)}>
+                    <Trash size={13} />
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <Dialog open={open} onOpenChange={(o) => !o && close()}>
+        <DialogContent className="max-w-[460px]">
+          {made ? (
+            <div className="space-y-4">
+              <DialogHeader>
+                <DialogTitle>Token for {service}</DialogTitle>
+              </DialogHeader>
+              <Secret value={made} />
+              <DialogFooter>
+                <Button onClick={close}>Done</Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={issue} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle>New ingest token</DialogTitle>
+                <DialogDescription>A service that does not exist yet is made with it.</DialogDescription>
+              </DialogHeader>
+              <Field label="Service" hint="a-z, 0-9, '.', '-' and '_'">
+                <Input list="sediment-services" className="font-mono" value={service} onChange={(e) => setService(e.target.value)} required autoFocus placeholder="billing" />
+                <datalist id="sediment-services">
+                  {(services.data ?? []).map((s) => (
+                    <option key={s.id} value={s.name} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label="Name" hint="Where it is used, so you know what to revoke.">
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="billing on prod-1" />
+              </Field>
+              {error && <p className="text-[12px] text-negative">{error}</p>}
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={close}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={create.isPending}>
+                  Make token
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke this token?</AlertDialogTitle>
+            <AlertDialogDescription>The producer using it gets 401 from its next batch. What it sent before stays.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => revoking && revoke.mutate(revoking)}>
+              Revoke
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+// ---- services -----------------------------------------------------------------------------------
+
+function ServicesTab() {
+  const services = useServices()
+  const create = useCreateService()
+  const [editing, setEditing] = useState<Service | null>(null)
+  const [name, setName] = useState('')
+  return (
+    <>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <p className="text-[12.5px] text-muted-foreground">How long each service's logs are kept, how much it may send a day, and what is masked before anything is stored.</p>
+        <form
+          className="flex flex-none items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (name.trim()) create.mutate(name.trim(), { onSuccess: () => setName('') })
+          }}
+        >
+          <Input className="h-7 w-[180px] font-mono text-[12px]" placeholder="new-service" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button size="sm" type="submit" disabled={!name.trim() || create.isPending}>
+            <Plus size={13} /> Add
+          </Button>
+        </form>
+      </div>
+      {services.isLoading && <Loading what="services" />}
+      {services.isError && <Failure error={services.error} retry={() => services.refetch()} />}
+      {!!services.data?.length && (
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr className={head}>
+              <th className={th}>Service</th>
+              <th className={th}>Kept</th>
+              <th className={th}>Quota a day</th>
+              <th className={th}>Redaction</th>
+              <th className="w-[40px]" />
+            </tr>
+          </thead>
+          <tbody>
+            {services.data.map((s) => (
+              <tr key={s.id} className="group border-b border-rule">
+                <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{s.name}</td>
+                <td className="py-2 pr-4 font-mono text-[12px]">{s.retention_days ? `${s.retention_days} days` : 'server default'}</td>
+                <td className="py-2 pr-4 font-mono text-[12px]">{s.quota_bytes_day ? bytes(s.quota_bytes_day) : 'none'}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.redact.length ? `${s.redact.length} rule${s.redact.length > 1 ? 's' : ''}` : 'none'}</td>
+                <td className="py-1 text-right">
+                  <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}>
+                    <PencilSimple size={13} />
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editing && <ServiceDialog service={editing} onClose={() => setEditing(null)} />}
+    </>
+  )
+}
+
+function ServiceDialog({ service, onClose }: { service: Service; onClose: () => void }) {
+  const update = useUpdateService()
+  const [days, setDays] = useState(String(service.retention_days || ''))
+  const [quotaMb, setQuotaMb] = useState(service.quota_bytes_day ? String(Math.round(service.quota_bytes_day / 1048576)) : '')
+  const [rules, setRules] = useState<Pair[]>(service.redact.map((r) => ({ name: r.pattern, value: r.replace ?? '[redacted]' })))
+  const [error, setError] = useState('')
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    try {
+      await update.mutateAsync({
+        name: service.name,
+        retention_days: Number(days) || 0,
+        quota_bytes_day: Math.round((Number(quotaMb) || 0) * 1048576),
+        redact: rules.filter((r) => r.name.trim()).map((r) => ({ pattern: r.name, replace: r.value })),
+      })
+      onClose()
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-[560px]">
+        <form onSubmit={save} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle className="font-mono">{service.name}</DialogTitle>
+            <DialogDescription>Changes apply to what arrives from now on.</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Keep for (days)" hint="Empty: the server default.">
+              <Input type="number" min={0} className="font-mono" value={days} onChange={(e) => setDays(e.target.value)} />
+            </Field>
+            <Field label="Quota a day (MB)" hint="Empty: no quota.">
+              <Input type="number" min={0} className="font-mono" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} />
+            </Field>
+          </div>
+          <div>
+            <span className="mb-1 block text-[12px] font-medium text-foreground">Redaction rules</span>
+            <p className="mb-2 text-[12px] text-muted-foreground">Each match in a message or text attribute is replaced before the batch is written, so only the masked form is ever stored. POSIX extended regular expressions.</p>
+            <KeyValue value={rules} onChange={setRules} namePlaceholder="card=[0-9]+" valuePlaceholder="card=***" />
+          </div>
+          {error && <p className="text-[12px] text-negative">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={update.isPending}>
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ---- server -------------------------------------------------------------------------------------
+
+function ServerTab() {
+  const stats = useStats()
+  if (stats.isLoading) return <Loading what="the server's state" />
+  if (stats.isError) return <Failure error={stats.error} retry={() => stats.refetch()} />
+  const s = stats.data!
+  const used = s.disk_total && s.disk_free !== undefined ? 1 - s.disk_free / s.disk_total : null
+  return (
+    <>
+      <SettingRow title="Write path" help="Accepting batches, cutting blocks, writing segments. A fault stops it so nothing is published out of order; ingestion answers 503 until a restart.">
+        <div className="space-y-1 font-mono text-[12.5px]">
+          <Led kind={s.fault ? 'failed' : s.running ? 'ready' : 'off'} label={s.fault ? 'stopped by a fault' : s.running ? 'running' : 'not running'} />
+          <p className="text-muted-foreground">
+            journal queue {count(s.journal_queue)} / {count(s.journal_queue_limit)} · published up to seq {count(s.published_seq)} · {count(s.tails)} live tail{s.tails === 1 ? '' : 's'}
+          </p>
+        </div>
+      </SettingRow>
+      <SettingRow title="Stored" help="Every block on disk, headers included.">
+        <p className="font-mono text-[12.5px]">
+          {count(s.events)} events · {bytes(s.raw_bytes)} sent · {bytes(s.stored_bytes)} stored · {ratio(s.ratio)} · {count(s.blocks)} blocks in {count(s.segments)} segments
+        </p>
+        {s.damaged_segments > 0 && <p className="mt-1 text-[12.5px] text-negative">{s.damaged_segments} damaged segment(s): run sediment check.</p>}
+      </SettingRow>
+      <SettingRow title="Disk" help="The file system of the data folder.">
+        {s.disk_error ? (
+          <p className="text-[12.5px] text-negative">{s.disk_error}</p>
+        ) : (
+          <div className="max-w-[420px]">
+            <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full" style={{ width: `${Math.round((used ?? 0) * 100)}%`, background: (used ?? 0) > 0.9 ? 'var(--negative)' : (used ?? 0) > 0.8 ? 'var(--warning)' : 'var(--primary)' }} />
+            </div>
+            <p className="font-mono text-[12.5px] text-muted-foreground">
+              {bytes(s.disk_free)} free of {bytes(s.disk_total)} ({Math.round((used ?? 0) * 100)}% used)
+            </p>
+          </div>
+        )}
+      </SettingRow>
+      <SettingRow title="Settings" help="From SEDIMENT_* in the environment or .env.">
+        <dl className="font-mono text-[12px]">
+          {Object.entries(s.settings).map(([k, v]) => (
+            <div key={k} className="flex gap-3 border-b border-rule py-1">
+              <dt className="w-[140px] flex-none text-faint">{k}</dt>
+              <dd className="text-foreground">{String(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      </SettingRow>
+    </>
+  )
+}

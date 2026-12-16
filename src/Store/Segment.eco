@@ -1,0 +1,250 @@
+namespace Sediment::Store;
+
+use std::fs;
+use Sediment::Codec::{In, Out};
+use Sediment::Native::{Crc, File, FileError};
+
+/**
+ * The 36 bytes a segment file starts with.
+ *
+ *   magic 'SEDSEG01' | version u16 | 0 u16 | service u32 | id u64 | created i64 (unix ns) | crc u32
+ */
+public struct SegmentHeader
+{
+    public const string MAGIC = 'SEDSEG01';
+    public const usize SIZE = 36;
+    public const uint16 VERSION = 1;
+
+    public uint32 $service;
+    public uint64 $id;
+    public int64 $created;
+
+    public const function encode() : string
+    {
+        Out $o = Out();
+        $o->raw(SegmentHeader::MAGIC);
+        $o->u16(SegmentHeader::VERSION);
+        $o->u16(0);
+        $o->u32($this->service);
+        $o->u64($this->id);
+        $o->i64($this->created);
+        $o->u32(Crc::of($o->bytes));
+        return $o->bytes;
+    }
+
+    public static function decode(const string& $bytes) : SegmentHeader?
+    {
+        if ($bytes->size() < SegmentHeader::SIZE || string($bytes->sub(0, 8)) != SegmentHeader::MAGIC) {
+            return null;
+        }
+        In $in = In($bytes, 8, SegmentHeader::SIZE - 8);
+        uint16 $version = $in->u16();
+        $in->u16();
+        uint32 $service = $in->u32();
+        uint64 $id = $in->u64();
+        int64 $created = $in->i64();
+        uint32 $crc = $in->u32();
+        if (!$in->ok() || $version != SegmentHeader::VERSION || $crc != Crc::of(string($bytes->sub(0, SegmentHeader::SIZE - 4)))) {
+            return null;
+        }
+        return SegmentHeader($service, $id, $created);
+    }
+}
+
+/**
+ * Where a segment file lives: `segments/<service id>/<segment id>.seg` under the data folder.
+ */
+public struct SegmentPaths
+{
+    public static function dir(const fs::path& $data, int64 $service) : fs::path
+    {
+        return $data / 'segments' / "{$service}";
+    }
+
+    public static function file(const fs::path& $data, int64 $service, int64 $id) : fs::path
+    {
+        return SegmentPaths::dir($data, $service) / "{$id}.seg";
+    }
+}
+
+/**
+ * The segment a service's blocks are appended to now. Published blocks in it are never changed;
+ * the file only grows, and shrinks only when recovery cuts a block the catalog never published.
+ */
+public class OpenSegment
+{
+    public const int64 $id;
+    public const int64 $service;
+    public const fs::path $path;
+    public const int64 $created;
+    private File $file;
+    private int64 $size;
+
+    private constructor(int64 $id, int64 $service, const fs::path& $path, int64 $created, File $file, int64 $size)
+    {
+        $this->id = $id;
+        $this->service = $service;
+        $this->path = $path;
+        $this->created = $created;
+        $this->file = $file;
+        $this->size = $size;
+    }
+
+    /**
+     * A new segment file with its header on disk, and its name in the directory on disk too.
+     */
+    public static function create(const fs::path& $data, int64 $service, int64 $id, int64 $created) : result<OpenSegment, FileError>
+    {
+        fs::path $dir = SegmentPaths::dir($data, $service);
+        fs::mkdir($dir, recursive: true);
+        fs::path $path = SegmentPaths::file($data, $service, $id);
+        File $f = try File::open($path, .append);
+        string $head = SegmentHeader($service as uint32, $id as uint64, $created)->encode();
+        try $f->truncate(0);
+        try $f->write($head);
+        try $f->sync();
+        try File::syncDir($dir);
+        try File::syncDir($dir->dirname());
+        return .ok(OpenSegment($id, $service, $path, $created, $f, $head->size() as int64));
+    }
+
+    /**
+     * An existing segment, opened to append after its first `$size` bytes (recovery cut anything
+     * after them).
+     */
+    public static function reopen(const fs::path& $path, int64 $id, int64 $service, int64 $created, int64 $size) : result<OpenSegment, FileError>
+    {
+        File $f = try File::open($path, .append);
+        return .ok(OpenSegment($id, $service, $path, $created, $f, $size));
+    }
+
+    public const function size() : int64
+    {
+        return $this->size;
+    }
+
+    /**
+     * Appends `$bytes` (one whole block) and answers the offset it starts at. Not durable until
+     * `sync`.
+     */
+    public function append(const string& $bytes) : result<int64, FileError>
+    {
+        int64 $at = $this->size;
+        guard $this->file->write($bytes) else ($e) {
+            // a partial write leaves a torn tail: cut it so the next block starts clean
+            result<File, FileError> $rw = File::open($this->path, .readWrite);
+            match ($rw) {
+                .ok($cut) => {
+                    $cut->truncate($at);
+                },
+                .error($ignored) => {},
+            };
+            return .error($e);
+        };
+        $this->size = $this->size + ($bytes->size() as int64);
+        return .ok($at);
+    }
+
+    public function sync() : status<FileError>
+    {
+        return $this->file->sync();
+    }
+}
+
+/**
+ * Reads blocks back from segment files.
+ */
+public struct SegmentReader
+{
+    /**
+     * The block of `$length` bytes at `$offset` in `$file`, checked: its header, its lengths and
+     * its payload checksum.
+     */
+    public static function block(const File& $file, int64 $offset, int64 $length) : result<Block, string>
+    {
+        if ($length < BlockHeader::SIZE as int64 || $length > 1073741824) {
+            return .error("a block of {$length} bytes at {$offset} cannot be right");
+        }
+        string $bytes = guard $file->read($offset, $length as usize) else ($e) {
+            return .error("{$e}");
+        };
+        if ($bytes->size() as int64 != $length) {
+            return .error("{$file->path} ends inside the block at {$offset}");
+        }
+        BlockHeader $h = guard BlockHeader::decode($bytes) else {
+            return .error("{$file->path} has no valid block header at {$offset}");
+        };
+        if ($h->length() != $length) {
+            return .error("the block at {$offset} in {$file->path} is {$h->length()} bytes, the catalog says {$length}");
+        }
+        string $payload = string($bytes->sub(BlockHeader::SIZE, $h->storedLen as usize));
+        string $bloom = string($bytes->sub(BlockHeader::SIZE + ($h->storedLen as usize), $h->bloomLen as usize));
+        if (Crc::more(Crc::of($payload), $bloom) != $h->payloadCrc) {
+            return .error("the block at {$offset} in {$file->path} fails its checksum");
+        }
+        return .ok(Block($h, $payload, $bloom));
+    }
+
+    /**
+     * Walks `$path` from its header, block by block, until the file ends or a block does not
+     * check out. Every block before that point is complete and intact; `end` is where it stops.
+     * With `$verify` the payloads are checksummed too, not just the headers.
+     */
+    public static function scan(const fs::path& $path, bool $verify) : result<Scan, string>
+    {
+        File $f = guard File::open($path, .read) else ($e) {
+            return .error("{$e}");
+        };
+        int64 $size = guard $f->size() else ($e) {
+            return .error("{$e}");
+        };
+        string $head = guard $f->read(0, SegmentHeader::SIZE) else ($e) {
+            return .error("{$e}");
+        };
+        SegmentHeader $h = guard SegmentHeader::decode($head) else {
+            return .error("{$path} is not a sediment segment");
+        };
+        Scan $out = Scan($h, [], SegmentHeader::SIZE as int64, $size);
+        int64 $at = SegmentHeader::SIZE as int64;
+        while ($at + (BlockHeader::SIZE as int64) <= $size) {
+            string $bh = guard $f->read($at, BlockHeader::SIZE) else {
+                break;
+            };
+            BlockHeader $b = guard BlockHeader::decode($bh) else {
+                break;
+            };
+            if ($at + $b->length() > $size) {
+                break;
+            }
+            if ($verify) {
+                result<Block, string> $checked = SegmentReader::block($f, $at, $b->length());
+                if ($checked->failed()) {
+                    break;
+                }
+            }
+            $out->blocks[] = Located($at, $b);
+            $at = $at + $b->length();
+        }
+        $out->end = $at;
+        return .ok($out);
+    }
+}
+
+public struct Located
+{
+    public int64 $offset;
+    public BlockHeader $header;
+}
+
+public struct Scan
+{
+    public SegmentHeader $header;
+    public array<Located> $blocks;
+
+    /**
+     * Where the last intact block ends.
+     */
+    public int64 $end;
+
+    public int64 $size;
+}

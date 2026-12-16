@@ -1,0 +1,107 @@
+/**
+ * The C shims: zstd round trips and refuses damage and bombs, crc32c matches the standard vectors,
+ * and files append, read back at an offset, sync and truncate.
+ */
+
+use std::fs;
+use ecotest::expect;
+use Sediment::Native::{Crc, File, FileMode, Space, Zstd, ZstdError};
+
+internal function repetitive(usize $lines) : string
+{
+    string $s = '';
+    usize $i = 0;
+    while ($i < $lines) {
+        $s->append("2026-12-16T10:00:00Z INFO request handled path=/api/items/{$i} status=200\n");
+        $i++;
+    }
+    return $s;
+}
+
+#[group: "unit"]
+test zstd_round_trips_and_shrinks_repetitive_logs
+{
+    string $raw = repetitive(2000);
+    string $packed = Zstd::compress($raw, 3)->or('');
+    expect($packed->empty())->no();
+    expect($packed->size() * 10 < $raw->size())->yes();
+    expect(Zstd::decompress($packed, $raw->size())->or('') == $raw)->yes();
+}
+
+#[group: "unit"]
+test zstd_round_trips_empty_input
+{
+    string $packed = Zstd::compress('', 3)->or('x');
+    expect(Zstd::decompress($packed, 0)->or('x'))->is('');
+}
+
+#[group: "unit"]
+test zstd_refuses_a_frame_bigger_than_its_recorded_size
+{
+    string $raw = repetitive(100);
+    string $packed = Zstd::compress($raw, 3)->or('');
+    result<string, ZstdError> $r = Zstd::decompress($packed, 100);
+    bool $tooBig = match ($r) {
+        .ok($v) => false,
+        .error($e) => match ($e) {
+            .tooBig($limit) => $limit == 100,
+            else => false,
+        },
+    };
+    expect($tooBig)->yes();
+}
+
+#[group: "unit"]
+test zstd_refuses_damaged_frames
+{
+    string $raw = repetitive(100);
+    string $packed = Zstd::compress($raw, 3)->or('');
+    expect(Zstd::decompress('not zstd at all', 10)->failed())->yes();
+    string $cut = string($packed->sub(0, $packed->size() / 2));
+    expect(Zstd::decompress($cut, $raw->size())->failed())->yes();
+}
+
+#[group: "unit"]
+test crc32c_matches_the_standard_vectors
+{
+    expect(Crc::of('123456789'))->is(0xE3069283 as uint32);
+    expect(Crc::of(''))->is(0 as uint32);
+    // continuing over pieces is the same as one pass
+    expect(Crc::more(Crc::of('1234'), '56789'))->is(0xE3069283 as uint32);
+    string $long = repetitive(50);
+    string $a = string($long->sub(0, 1001));
+    string $b = string($long->sub(1001, $long->size() - 1001));
+    expect(Crc::more(Crc::of($a), $b))->is(Crc::of($long));
+}
+
+#[group: "unit"]
+test files_append_read_at_offsets_sync_and_truncate
+{
+    fs::path $dir = std::env::tmp() / 'sediment-native-test';
+    fs::mkdir($dir, recursive: true);
+    fs::path $p = $dir / 'a.bin';
+    fs::remove($p);
+    File $w = guard File::open($p, .append) else ($e) {
+        die("{$e}");
+    };
+    expect($w->write('hello ')->failed())->no();
+    expect($w->write('world')->failed())->no();
+    expect($w->sync()->failed())->no();
+    expect(File::syncDir($dir)->failed())->no();
+    File $r = guard File::open($p, .read) else ($e) {
+        die("{$e}");
+    };
+    expect($r->read(6, 5)->or(''))->is('world');
+    expect($r->read(8, 100)->or(''))->is('rld');
+    expect($r->size()->or(0))->is(11 as int64);
+    File $rw = guard File::open($p, .readWrite) else ($e) {
+        die("{$e}");
+    };
+    expect($rw->truncate(5)->failed())->no();
+    expect($r->read(0, 100)->or(''))->is('hello');
+    expect(File::open($dir / 'missing.bin', .read)->failed())->yes();
+    Space $s = guard Space::of($dir) else ($e) {
+        die("{$e}");
+    };
+    expect($s->total > 0 && $s->free > 0)->yes();
+}

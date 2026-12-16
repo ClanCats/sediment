@@ -1,0 +1,59 @@
+namespace Sediment::Commands;
+
+use std::io;
+use Sediment::Services::{Directory, Role, Service, User, Users};
+
+/**
+ * `user:create`: add someone who reads logs, as an admin or as a reader limited to some services.
+ */
+public class UserCreate : nexus::Command
+{
+    public const function name() : string
+    {
+        return 'user:create';
+    }
+
+    public const function summary() : string
+    {
+        return 'add a user: an admin, or a reader of every service or only of --scope ones';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(value: 'email', '<email>', 'what they sign in with');
+        $out[] = nexus::CommandOption(value: 'password', '<password>', '10 to 200 bytes');
+        $out[] = nexus::CommandOption(flag: 'admin', 'manages users, services and retention, and sees everything');
+        $out[] = nexus::CommandOption(list: 'scope', '<service>', 'limit a reader to this service (repeat for more)');
+        return $out;
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        $kernel = guard $in->kernel() else {
+            return 1;
+        };
+        nexus::Payload $payload = $kernel->background('command', 'user:create');
+        Role $role = Role::reader;
+        if ($in->flag('admin')) {
+            $role = Role::admin;
+        }
+        array<int64> $services = [];
+        Directory $directory = $payload->get<Directory>();
+        foreach ($in->list('scope') as const &$name) {
+            Service $s = guard $directory->ensure($name) else ($e) {
+                nexus::Kernel::finish($payload);
+                io::eprintln("{$e}");
+                return 1;
+            };
+            $services[] = $s->id;
+        }
+        result<User, nexus::Problem> $made = $payload->get<Users>()->create($in->value('email'), $in->value('password'), $role, $services);
+        nexus::Kernel::finish($payload);
+        User $u = guard $made else ($p) {
+            return nexus::Console::report($in->out, $p, $in->mode);
+        };
+        io::println("user {$u->id}: {$u->email} ({$u->role->value()})");
+        return 0;
+    }
+}

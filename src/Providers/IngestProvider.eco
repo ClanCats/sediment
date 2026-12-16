@@ -1,0 +1,19 @@
+namespace Sediment::Providers;
+
+use container::Container;
+use Sediment::Actions::Ingest::Ingest;
+use Sediment::Ingest::IngestService;
+use Sediment::Middleware::RequireProducer;
+
+/**
+ * Where producers send logs.
+ */
+public class IngestProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bind<RequireProducer>(shared: (Container $c) => RequireProducer($c->get<nexus::auth::Guards>()));
+        $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>()))
+            ->route([.post], '/api/ingest');
+    }
+}

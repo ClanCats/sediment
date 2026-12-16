@@ -1,0 +1,82 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Ingest::Redactor;
+use Sediment::Inputs::{NewService, ServiceChange};
+use Sediment::Services::{Directory, Service};
+
+/**
+ * `POST /api/admin/services`: makes a service (an ingest token for an unknown one makes it too).
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateService : nexus::Action
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewService> $in) : result<nexus::Response, nexus::Problem>
+    {
+        if ($this->directory->named($in->value->name) != null) {
+            return .error(.conflict("there is a service {$in->value->name} already"));
+        }
+        Service $s = guard $this->directory->ensure($in->value->name) else ($e) {
+            return .error(.invalid([nexus::FieldError('name', 'name', "{$e}")]));
+        };
+        return .ok(nexus::Response(json: $s->toJson(), status: 201));
+    }
+}
+
+/**
+ * `PATCH /api/admin/services/{name}`: retention, quota and redaction rules. Rules are compiled
+ * before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply
+ * to batches accepted from now on.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateService : nexus::Action
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Service $s = guard $this->directory->named($name) else {
+            return .error(.notFound("service {$name}"));
+        };
+        if ($in->value->retentionDays != null) {
+            int64 $days = guard $in->value->retentionDays;
+            if ($days < 0 || $days > 36500) {
+                return .error(.invalid([nexus::FieldError('retention_days', 'range', 'retention is 0 (the default) to 36500 days')]));
+            }
+            $s->retentionDays = $days;
+        }
+        if ($in->value->quotaBytesDay != null) {
+            int64 $quota = guard $in->value->quotaBytesDay;
+            if ($quota < 0) {
+                return .error(.invalid([nexus::FieldError('quota_bytes_day', 'range', 'a quota is 0 (none) or more bytes')]));
+            }
+            $s->quotaBytesDay = $quota;
+        }
+        if ($in->value->redact != null) {
+            json::Value $rules = guard $in->value->redact;
+            string $text = json::dump($rules);
+            guard Redactor::compile($text) else ($why) {
+                return .error(.invalid([nexus::FieldError('redact', 'pattern', $why)]));
+            };
+            $s->redact = $text;
+        }
+        guard $this->directory->update($s) else ($e) {
+            return .error(.server($e));
+        };
+        Service $now = guard $this->directory->byId($s->id) else {
+            return .error(.server('the service did not read back'));
+        };
+        return .ok(nexus::Response(json: $now->toJson()));
+    }
+}

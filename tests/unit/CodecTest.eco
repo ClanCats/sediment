@@ -1,0 +1,153 @@
+/**
+ * The byte codec and event frames: integers, varints and strings round trip, frames bring every
+ * field back exactly, and damaged input makes the reader bad instead of reading out of bounds.
+ */
+
+use ecotest::expect;
+use Sediment::Codec::{Attr, Event, Frame, In, Out, Severity, Value, unzigzag, zigzag};
+
+internal function sample(uint64 $seq) : Event
+{
+    Event $e = Event();
+    $e->t = 1797400000123456789;
+    $e->ingest = 1797400000200000000;
+    $e->seq = $seq;
+    $e->severity = Severity::warn;
+    $e->instance = 'web-1';
+    $e->stream = 'stderr';
+    $e->trace = '3f9a1c0e8b7d2a41';
+    $e->message = "slow query\n  at Repo::find\n  at Action::handle";
+    $e->attrs[] = Attr('ms', .int(1834));
+    $e->attrs[] = Attr('ratio', .float(0.25));
+    $e->attrs[] = Attr('cached', .bool(false));
+    $e->attrs[] = Attr('user', .text('42'));
+    $e->attrs[] = Attr('gone', .none);
+    $e->attrs[] = Attr('ctx', .json('{"a":[1,2]}'));
+    return $e;
+}
+
+internal function same(const Event& $a, const Event& $b) : bool
+{
+    if ($a->t != $b->t || $a->ingest != $b->ingest || $a->seq != $b->seq || $a->severity != $b->severity) {
+        return false;
+    }
+    if ($a->level != $b->level || $a->instance != $b->instance || $a->stream != $b->stream || $a->trace != $b->trace || $a->message != $b->message) {
+        return false;
+    }
+    if ($a->attrs->count() != $b->attrs->count()) {
+        return false;
+    }
+    usize $i = 0;
+    while ($i < $a->attrs->count()) {
+        if ($a->attrs[$i]->key != $b->attrs[$i]->key) {
+            return false;
+        }
+        Out $x = Out();
+        Out $y = Out();
+        Frame::value($x, $a->attrs[$i]->value);
+        Frame::value($y, $b->attrs[$i]->value);
+        if ($x->bytes != $y->bytes) {
+            return false;
+        }
+        $i++;
+    }
+    return true;
+}
+
+#[group: "unit"]
+test integers_and_varints_round_trip
+{
+    Out $o = Out();
+    $o->u8(200);
+    $o->u16(65000);
+    $o->u32(4000000000);
+    $o->u64(18000000000000000000);
+    $o->i64(-5);
+    $o->f64(-1.5);
+    $o->uvar(0);
+    $o->uvar(127);
+    $o->uvar(128);
+    $o->uvar(18446744073709551615);
+    $o->svar(-1);
+    $o->svar(-9223372036854775807);
+    $o->blob('héllo');
+    In $i = In($o->bytes);
+    expect($i->u8())->is(200 as uint8);
+    expect($i->u16())->is(65000 as uint16);
+    expect($i->u32())->is(4000000000 as uint32);
+    expect($i->u64())->is(18000000000000000000 as uint64);
+    expect($i->i64())->is(-5 as int64);
+    expect($i->f64() == -1.5)->yes();
+    expect($i->uvar())->is(0 as uint64);
+    expect($i->uvar())->is(127 as uint64);
+    expect($i->uvar())->is(128 as uint64);
+    expect($i->uvar())->is(18446744073709551615 as uint64);
+    expect($i->svar())->is(-1 as int64);
+    expect($i->svar())->is(-9223372036854775807 as int64);
+    expect($i->blob())->is('héllo');
+    expect($i->ok() && $i->done())->yes();
+}
+
+#[group: "unit"]
+test zigzag_keeps_small_negatives_small
+{
+    expect(zigzag(0))->is(0 as uint64);
+    expect(zigzag(-1))->is(1 as uint64);
+    expect(zigzag(1))->is(2 as uint64);
+    expect(unzigzag(zigzag(-123456789)))->is(-123456789 as int64);
+}
+
+#[group: "unit"]
+test a_frame_brings_every_field_back
+{
+    Event $e = sample(1000);
+    Event $plain = Event();
+    $plain->t = 5;
+    $plain->seq = 1001;
+    $plain->message = '';
+    $plain->level = 'NOTICE-ish';
+    Out $o = Out();
+    Frame::write($o, $e, 1797400000000000000, 1797400000000000000, 990);
+    Frame::write($o, $plain, 1797400000000000000, 1797400000000000000, 990);
+    In $i = In($o->bytes);
+    Event $back = Frame::read($i, 1797400000000000000, 1797400000000000000, 990);
+    Event $back2 = Frame::read($i, 1797400000000000000, 1797400000000000000, 990);
+    expect($i->ok() && $i->done())->yes();
+    expect(same($e, $back))->yes();
+    expect(same($plain, $back2))->yes();
+}
+
+#[group: "unit"]
+test damaged_frames_make_the_reader_bad_at_every_cut
+{
+    Out $o = Out();
+    Frame::write($o, sample(7), 0, 0, 0);
+    usize $cut = 0;
+    while ($cut < $o->bytes->size()) {
+        In $i = In(string($o->bytes->sub(0, $cut)));
+        Frame::read($i, 0, 0, 0);
+        expect($i->ok())->no();
+        $cut++;
+    }
+}
+
+#[group: "unit"]
+test a_huge_length_is_refused_without_allocating
+{
+    Out $o = Out();
+    $o->uvar(18446744073709551615);
+    $o->raw('abc');
+    In $i = In($o->bytes);
+    expect($i->blob())->is('');
+    expect($i->ok())->no();
+}
+
+#[group: "unit"]
+test severities_parse_with_aliases
+{
+    expect((Severity::parse('WARNING') ?? Severity::trace) == Severity::warn)->yes();
+    expect((Severity::parse('err') ?? Severity::trace) == Severity::error)->yes();
+    expect((Severity::parse('critical') ?? Severity::trace) == Severity::fatal)->yes();
+    expect(Severity::parse('verbose') == null)->yes();
+    expect(Severity::error->bit())->is(16 as uint8);
+}

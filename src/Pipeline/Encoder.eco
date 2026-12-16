@@ -1,0 +1,86 @@
+namespace Sediment::Pipeline;
+
+use std::thread;
+use Sediment::Codec::{Event, RawBlock};
+use Sediment::Native::Zstd;
+use Sediment::Store::{Block, BlockHeader};
+
+/**
+ * A block ready to be written, still in its service's order by `ordinal`.
+ */
+public struct Encoded
+{
+    public int64 $service;
+    public uint64 $ordinal;
+    public Block $block;
+}
+
+/**
+ * Turns a job's events into a block: the header's ranges and severity mask, the raw payload, and
+ * zstd over it. Several run at once, each on a thread of its own.
+ */
+public struct Encoder
+{
+    public static function encode(const Job& $job, int32 $level) : Encoded
+    {
+        BlockHeader $h = BlockHeader();
+        $h->codec = RawBlock::CODEC;
+        $h->level = $level as uint8;
+        $h->count = $job->events->count() as uint32;
+        $h->service = $job->service as uint32;
+        bool $first = true;
+        foreach ($job->events as const &$e) {
+            if ($first) {
+                $h->firstSeq = $e->seq;
+                $h->minT = $e->t;
+                $h->maxT = $e->t;
+                $h->minIngest = $e->ingest;
+                $h->maxIngest = $e->ingest;
+                $first = false;
+            }
+            $h->lastSeq = $e->seq;
+            if ($e->t < $h->minT) { $h->minT = $e->t; }
+            if ($e->t > $h->maxT) { $h->maxT = $e->t; }
+            if ($e->ingest < $h->minIngest) { $h->minIngest = $e->ingest; }
+            if ($e->ingest > $h->maxIngest) { $h->maxIngest = $e->ingest; }
+            $h->sevMask = $h->sevMask | $e->severity->bit();
+        }
+        string $raw = RawBlock::encode($job->events);
+        $h->rawLen = $raw->size() as uint32;
+        string $payload = '';
+        match (Zstd::compress($raw, $level)) {
+            .ok($packed) => {
+                if ($packed->size() < $raw->size()) {
+                    $payload = $packed;
+                } else {
+                    // tiny or random blocks: zstd's frame costs more than it saves
+                    $h->codec = 0;
+                    $payload = $raw;
+                }
+            },
+            .error($e) => {
+                // zstd refusing means no memory or a bad level: keep the bytes as they are
+                $h->codec = 0;
+                $payload = $raw;
+            },
+        };
+        Block $b = Block($h, $payload);
+        $b->seal();
+        return Encoded($job->service, $job->ordinal, $b);
+    }
+
+    /**
+     * An encoder thread: jobs from `$rx` until it closes, blocks to `$out`.
+     */
+    public static function spawn(thread::receiver<Job> $rx, thread::sender<Encoded> $out, int32 $level) : result<thread::handle, thread::error>
+    {
+        return thread::spawn(function[mv $rx, $out, $level]() : void {
+            while (true) {
+                Job $job = guard $rx->recv() else {
+                    break;
+                };
+                $out->send(Encoder::encode($job, $level));
+            }
+        });
+    }
+}

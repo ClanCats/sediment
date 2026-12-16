@@ -1,0 +1,16 @@
+namespace Sediment::Providers;
+
+use container::Container;
+use Sediment::Actions::System::Health;
+
+/**
+ * Health and the server's own state.
+ */
+public class SystemProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bindAction<Health>((Container $c) => Health())
+            ->route([.get], '/api/health');
+    }
+}

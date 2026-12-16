@@ -1,0 +1,97 @@
+namespace Sediment::Ingest;
+
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::{Clock, Event};
+use Sediment::Config::SedimentConfig;
+use Sediment::Journal::{Ack, Journal, Record, Refusal};
+use Sediment::Pipeline::Engine;
+use Sediment::Services::{Directory, Service};
+
+public struct Accepted
+{
+    public int64 $count;
+    public uint64 $first;
+    public uint64 $last;
+    public bool $duplicate;
+    public int64 $redactions;
+}
+
+public enum IngestError
+{
+    case tooLarge(int64 $index, int64 $size, int64 $limit);
+    case bad(string $why);
+    case busy;
+    case down;
+    case failed(string $why);
+}
+
+/**
+ * Takes a parsed batch for a service: checks every event's size (refusing, never truncating),
+ * redacts with the service's rules, resolves the producer, and hands the batch to the journal,
+ * answering once it is durable.
+ */
+#[atomic]
+public class IngestService
+{
+    private Engine $engine;
+    private Directory $directory;
+    private Producers $producers;
+    private Redactor $redactor;
+    private Catalog $catalog;
+    private int64 $maxEvent;
+
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Catalog $catalog, const SedimentConfig& $config)
+    {
+        $this->engine = $engine;
+        $this->directory = $directory;
+        $this->producers = $producers;
+        $this->redactor = $redactor;
+        $this->catalog = $catalog;
+        $this->maxEvent = $config->maxEvent;
+    }
+
+    public function accept(int64 $serviceId, Parsed $batch) : result<Accepted, IngestError>
+    {
+        Service $service = guard $this->directory->byId($serviceId) else {
+            return .error(.bad('the token names a service that no longer exists'));
+        };
+        int64 $i = 0;
+        foreach ($batch->events as const &$e) {
+            int64 $size = $e->weight() as int64;
+            if ($size > $this->maxEvent) {
+                return .error(.tooLarge($i, $size, $this->maxEvent));
+            }
+            $i++;
+        }
+        if ($batch->events->empty()) {
+            return .ok(Accepted(0, 0, 0, false, 0));
+        }
+        if ($batch->producer->empty() != ($batch->batch <= 0)) {
+            return .error(.bad('give both a producer and a batch number, or neither'));
+        }
+        int64 $producer = guard $this->producers->id($serviceId, $batch->producer) else ($why) {
+            return .error(.bad($why));
+        };
+        array<Event> $events = mv $batch->events;
+        int64 $redactions = $this->redactor->apply($serviceId, $service->redact, $events);
+        int64 $count = $events->count() as int64;
+        Journal $journal = guard $this->engine->journal() else {
+            return .error(.down);
+        };
+        Record $r = Record($serviceId, $producer, $batch->batch, 0, mv $events);
+        Ack $ack = guard $journal->submit($r) else ($refusal) {
+            return match ($refusal) {
+                .busy => .error(.busy),
+                .down => .error(.down),
+            };
+        };
+        if (!$ack->error->empty()) {
+            return .error(.failed($ack->error));
+        }
+        if ($redactions > 0) {
+            array<sqlite::Value> $args = [.int($serviceId), .text(Clock::day(Clock::now())), .int($redactions)];
+            $this->catalog->write('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args);
+        }
+        return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
+    }
+}

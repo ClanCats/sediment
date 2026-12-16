@@ -1,0 +1,37 @@
+namespace Sediment::Store;
+
+use std::fs;
+use Sediment::Codec::{Event, RawBlock};
+use Sediment::Native::{File, Zstd};
+
+/**
+ * A block's events back from disk, whatever its codec: checked, decompressed to exactly its
+ * recorded raw size, decoded.
+ */
+public struct Blocks
+{
+    public static function events(const File& $file, int64 $offset, int64 $length) : result<array<Event>, string>
+    {
+        Block $b = try SegmentReader::block($file, $offset, $length);
+        return Blocks::decode($b);
+    }
+
+    public static function decode(const Block& $b) : result<array<Event>, string>
+    {
+        string $raw = '';
+        if ($b->header->codec == 0) {
+            $raw = $b->payload;
+        } else if ($b->header->codec == RawBlock::CODEC) {
+            string $unpacked = guard Zstd::decompress($b->payload, $b->header->rawLen as usize) else ($e) {
+                return .error("block {$b->header->id}: {$e}");
+            };
+            $raw = $unpacked;
+        } else {
+            return .error("block {$b->header->id} has codec {$b->header->codec}, which this sediment does not know");
+        }
+        array<Event> $events = guard RawBlock::decode($raw, $b->header->count) else {
+            return .error("block {$b->header->id} does not decode");
+        };
+        return .ok($events);
+    }
+}

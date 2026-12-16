@@ -1,0 +1,156 @@
+namespace Sediment::Journal;
+
+use std::fs;
+use std::thread;
+use Sediment::Native::File;
+
+/**
+ * A journal file and, per service, the last seq it holds.
+ */
+public struct Mark
+{
+    public int64 $index;
+    public fs::path $path;
+    public map<int64, uint64> $last = map<int64, uint64>();
+}
+
+/**
+ * Which journal files exist and what they hold, so a file is deleted the moment every event in it
+ * is in a published block, and not a moment before. The journal writes to the newest one; the
+ * coordinator calls `reclaim` after each publication.
+ */
+#[atomic]
+public class Files
+{
+    private fs::path $dir;
+    private thread::mutex<array<Mark>> $marks = thread::mutex<array<Mark>>(array<Mark>());
+
+    public constructor(const fs::path& $dir)
+    {
+        $this->dir = $dir;
+    }
+
+    public static function name(int64 $index) : string
+    {
+        string $n = "{$index}";
+        string $out = '';
+        usize $i = $n->size();
+        while ($i < 16) {
+            $out->append('0');
+            $i++;
+        }
+        $out->append($n);
+        $out->append('.wal');
+        return $out;
+    }
+
+    public function path(int64 $index) : fs::path
+    {
+        return $this->dir / Files::name($index);
+    }
+
+    /**
+     * The journal files in the folder, oldest first, by their index.
+     */
+    public static function list(const fs::path& $dir) : array<int64>
+    {
+        array<int64> $out = [];
+        fs::dir $d = guard fs::opendir($dir) else {
+            return $out;
+        };
+        foreach ($d as const &$entry) {
+            string $name = "{$entry->name()}";
+            if (!$name->ends('.wal') || $name->size() != 20) {
+                continue;
+            }
+            int64? $n = str::int(string($name->sub(0, 16)));
+            if ($n != null) {
+                int64 $index = guard $n;
+                $out[] = $index;
+            }
+        }
+        $out->sort();
+        return $out;
+    }
+
+    public function open(int64 $index) : void
+    {
+        thread::locked<array<Mark>> $held = $this->marks->lock();
+        foreach ($held->value as const &$m) {
+            if ($m->index == $index) {
+                return;
+            }
+        }
+        $held->value[] = Mark($index, $this->path($index));
+    }
+
+    /**
+     * Notes that file `$index` holds service `$service`'s events up to `$seq`.
+     */
+    public function note(int64 $index, int64 $service, uint64 $seq) : void
+    {
+        thread::locked<array<Mark>> $held = $this->marks->lock();
+        foreach ($held->value as &$m) {
+            if ($m->index == $index) {
+                uint64 $had = Files::seqOf($m->last, $service);
+                if ($seq > $had) {
+                    $m->last[$service] = $seq;
+                }
+                return;
+            }
+        }
+        Mark $m = Mark($index, $this->path($index));
+        $m->last[$service] = $seq;
+        $held->value[] = mv $m;
+    }
+
+    /**
+     * Deletes the oldest files whose every event is published (`$published` per service), up to
+     * the file the journal writes to now (`$current`), which stays. Answers how many went.
+     */
+    public function reclaim(const map<int64, uint64>& $published, int64 $current) : int32
+    {
+        int32 $gone = 0;
+        thread::locked<array<Mark>> $held = $this->marks->lock();
+        while (!$held->value->empty()) {
+            const Mark& $m = $held->value[0];
+            if ($m->index >= $current) {
+                break;
+            }
+            bool $covered = true;
+            foreach ($m->last as $service => $seq) {
+                if (Files::seqOf($published, $service) < $seq) {
+                    $covered = false;
+                    break;
+                }
+            }
+            if (!$covered) {
+                break;
+            }
+            fs::remove($m->path);
+            $held->value->remove(0);
+            $gone++;
+        }
+        if ($gone > 0) {
+            File::syncDir($this->dir);
+        }
+        return $gone;
+    }
+
+    /**
+     * The seq `$m` holds for `$service`; zero for none.
+     */
+    public static function seqOf(const map<int64, uint64>& $m, int64 $service) : uint64
+    {
+        if (!$m->has($service)) {
+            return 0;
+        }
+        return $m->get($service);
+    }
+
+    public function count() : usize
+    {
+        thread::locked<array<Mark>> $held = $this->marks->lock();
+        return $held->value->count();
+    }
+}

@@ -1,0 +1,85 @@
+namespace Sediment::Native;
+
+extern struct RegexT;
+
+internal extern {
+    function sed_regex_compile(ptr<const uint8> $re, ptr<uint8> $err, uint64 $errlen) : ptr<RegexT>;
+    function sed_regex_find(ptr<RegexT> $r, ptr<const uint8> $text, uint64 $n, uint64 $from, ptr<uint64> $start, ptr<uint64> $end) : int32;
+    function sed_regex_free(ptr<RegexT> $r) : void;
+    function strlen as c_strlen(ptr<const uint8> $s) : usize;
+}
+
+/**
+ * A POSIX extended regular expression (`grep -E`), for redaction rules.
+ */
+public class Regex
+{
+    private ptr<RegexT> $re;
+
+    private constructor(ptr<RegexT> $re)
+    {
+        $this->re = $re;
+    }
+
+    destructor()
+    {
+        if ($this->re != null) {
+            sed_regex_free($this->re);
+        }
+    }
+
+    /**
+     * `$source` compiled; the reason it is no pattern when it is not.
+     */
+    public static function compile(const string& $source) : result<Regex, string>
+    {
+        string $src = $source->clone();
+        string $err = '';
+        $err->reserve(256);
+        ptr<RegexT> $r = sed_regex_compile($src->cstr(), $err->spare(), 256);
+        if ($r == null) {
+            $err->commit(c_strlen($err->spare()));
+            return .error($err);
+        }
+        return .ok(Regex($r));
+    }
+
+    /**
+     * `$text` with every match replaced by `$with`, and how many there were. An empty match moves
+     * on by one byte, so a pattern that matches nothing never loops.
+     */
+    public const function replace(const string& $text, const string& $with) : Replaced
+    {
+        string $out = '';
+        usize $from = 0;
+        int64 $count = 0;
+        usize $copied = 0;
+        while ($from <= $text->size()) {
+            uint64 $s = 0;
+            uint64 $e = 0;
+            if (sed_regex_find($this->re, $text->data(), $text->size() as uint64, $from as uint64, &$s, &$e) == 0) {
+                break;
+            }
+            if ($e == $s) {
+                $from = ($e as usize) + 1;
+                continue;
+            }
+            $out->append(string($text->sub($copied, ($s as usize) - $copied)));
+            $out->append($with);
+            $copied = $e as usize;
+            $from = $e as usize;
+            $count++;
+        }
+        if ($count == 0) {
+            return Replaced($text, 0);
+        }
+        $out->append(string($text->sub($copied, $text->size() - $copied)));
+        return Replaced($out, $count);
+    }
+}
+
+public struct Replaced
+{
+    public string $text;
+    public int64 $count;
+}

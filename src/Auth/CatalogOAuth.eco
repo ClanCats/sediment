@@ -1,0 +1,249 @@
+namespace Sediment::Auth;
+
+use std::time;
+use Sediment::Catalog::Catalog;
+
+/**
+ * nexus-oauth's store. Clients and grants are kept in the catalog's `oauth_clients` and
+ * `oauth_grants`, so a connected assistant stays connected across restarts and deploys. Pending consent requests (ten minutes) and codes (one minute) live in
+ * memory: a restart costs at most one retry of a connection under way.
+ */
+#[atomic]
+public class CatalogOAuth : nexus::oauth::OAuthStore
+{
+    private Catalog $catalog;
+    private nexus::oauth::MemoryOAuth $brief = nexus::oauth::MemoryOAuth();
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    // ---- clients ---------------------------------------------------------------------------------
+
+    public function client(const string& $id) : result<nexus::oauth::Client?, nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($id)];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT doc, created_at, used_at FROM oauth_clients WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        bool $row = guard Catalog::next($st) else ($e) {
+            return .error(.server($e));
+        };
+        if (!$row) {
+            return .ok(null);
+        }
+        json::Value $doc = guard json::parse($st->text(0) ?? '{}') else {
+            return .ok(null);
+        };
+        array<string> $redirects = [];
+        foreach (($doc->get('redirects')?->asArray() ?? array<json::Value>()) as const &$r) {
+            $redirects[] = $r->asStr() ?? '';
+        }
+        nexus::oauth::Client $c = nexus::oauth::Client($id: $id, $name: ($doc->get('name')?->asStr() ?? ''), $redirects: $redirects);
+        $c->createdAt = time::timestamp::from_unix_millis($st->int(1) ?? 0);
+        int64? $used = $st->int(2);
+        if ($used != null) {
+            int64 $ms = guard $used;
+            $c->usedAt = time::timestamp::from_unix_millis($ms);
+        }
+        return .ok($c);
+    }
+
+    public function register(const nexus::oauth::Client& $c) : status<nexus::Problem>
+    {
+        json::Value $doc = json::object();
+        $doc['name'] = $c->name;
+        json::Value $redirects = json::arr();
+        foreach ($c->redirects as const &$r) {
+            $redirects[] = $r;
+        }
+        $doc['redirects'] = $redirects;
+        array<sqlite::Value> $args = [.text($c->id), .text(json::dump($doc)), .int($c->createdAt->unix_millis())];
+        guard $this->catalog->write('INSERT INTO oauth_clients (id, doc, created_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function touch(const string& $id, time::timestamp $at) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.int($at->unix_millis()), .text($id)];
+        guard $this->catalog->write('UPDATE oauth_clients SET used_at = ? WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function clients() : result<uint64, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT COUNT(*) FROM oauth_clients', $none) else ($e) {
+            return .error(.server($e));
+        };
+        bool $row = guard Catalog::next($st) else ($e) {
+            return .error(.server($e));
+        };
+        if (!$row) {
+            return .ok(0);
+        }
+        return .ok(($st->int(0) ?? 0) as uint64);
+    }
+
+    public function sweep(time::timestamp $before) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.int($before->unix_millis())];
+        guard $this->catalog->write('DELETE FROM oauth_clients WHERE used_at IS NULL AND created_at < ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    // ---- requests and codes, in memory -----------------------------------------------------------
+
+    public function ask(const nexus::oauth::AuthRequest& $r) : status<nexus::Problem>
+    {
+        return $this->brief->ask($r);
+    }
+
+    public function request(const string& $id) : result<nexus::oauth::AuthRequest?, nexus::Problem>
+    {
+        return $this->brief->request($id);
+    }
+
+    public function answer(const string& $id) : result<nexus::oauth::AuthRequest?, nexus::Problem>
+    {
+        return $this->brief->answer($id);
+    }
+
+    public function keep(const nexus::oauth::Code& $c) : status<nexus::Problem>
+    {
+        return $this->brief->keep($c);
+    }
+
+    public function take(const string& $hash, const string& $grant) : result<nexus::oauth::Code?, nexus::Problem>
+    {
+        return $this->brief->take($hash, $grant);
+    }
+
+    // ---- grants ----------------------------------------------------------------------------------
+
+    public function grant(const string& $id) : result<nexus::oauth::Grant?, nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($id)];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT doc FROM oauth_grants WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        bool $row = guard Catalog::next($st) else ($e) {
+            return .error(.server($e));
+        };
+        if (!$row) {
+            return .ok(null);
+        }
+        return .ok(CatalogOAuth::grantOf($st->text(0) ?? '{}'));
+    }
+
+    public function open(const nexus::oauth::Grant& $g) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($g->id), .text($g->subject), .text($g->refreshHash), .int($g->refreshExpiresAt->unix_millis()), .text(CatalogOAuth::docOf($g))];
+        guard $this->catalog->write('INSERT INTO oauth_grants (id, subject, refresh_hash, refresh_expires, doc) VALUES (?, ?, ?, ?, ?)', $args) else ($e) {
+            if ($e->contains('UNIQUE')) {
+                return .error(.conflict('a grant with this id exists'));
+            }
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function rotate(const nexus::oauth::Grant& $g, const string& $was) : result<nexus::oauth::Rotation, nexus::Problem>
+    {
+        // one statement under the write gate, so two refreshes of the same grant never both win
+        array<sqlite::Value> $args = [.text($g->refreshHash), .int($g->refreshExpiresAt->unix_millis()), .text(CatalogOAuth::docOf($g)), .text($g->id), .text($was)];
+        int64 $n = guard $this->catalog->changed('UPDATE oauth_grants SET refresh_hash = ?, refresh_expires = ?, doc = ? WHERE id = ? AND refresh_hash = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        if ($n > 0) {
+            return .ok(.won);
+        }
+        return .ok(.lost);
+    }
+
+    public function drop(const string& $id) : status<nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($id)];
+        guard $this->catalog->write('DELETE FROM oauth_grants WHERE id = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok;
+    }
+
+    public function dropAll(const string& $subject) : result<uint64, nexus::Problem>
+    {
+        array<nexus::oauth::Grant> $all = try $this->grants($subject);
+        array<sqlite::Value> $args = [.text($subject)];
+        guard $this->catalog->write('DELETE FROM oauth_grants WHERE subject = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok($all->count() as uint64);
+    }
+
+    public function grants(const string& $subject) : result<array<nexus::oauth::Grant>, nexus::Problem>
+    {
+        array<sqlite::Value> $args = [.text($subject)];
+        sqlite::Statement $st = guard $this->catalog->select('SELECT doc FROM oauth_grants WHERE subject = ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        array<nexus::oauth::Grant> $out = [];
+        while (true) {
+            bool $row = guard Catalog::next($st) else ($e) {
+                return .error(.server($e));
+            };
+            if (!$row) {
+                break;
+            }
+            $out[] = CatalogOAuth::grantOf($st->text(0) ?? '{}');
+        }
+        return .ok($out);
+    }
+
+    public function prune(time::timestamp $now) : result<uint64, nexus::Problem>
+    {
+        uint64 $brief = try $this->brief->prune($now);
+        array<sqlite::Value> $args = [.int($now->unix_millis())];
+        guard $this->catalog->write('DELETE FROM oauth_grants WHERE refresh_expires < ?', $args) else ($e) {
+            return .error(.server($e));
+        };
+        return .ok($brief);
+    }
+
+    private static function docOf(const nexus::oauth::Grant& $g) : string
+    {
+        json::Value $o = json::object();
+        $o['id'] = $g->id;
+        $o['client'] = $g->client;
+        $o['subject'] = $g->subject;
+        $o['scope'] = $g->scope;
+        $o['resource'] = $g->resource;
+        $o['access_hash'] = $g->accessHash;
+        $o['access_expires'] = $g->accessExpiresAt->unix_millis();
+        $o['refresh_hash'] = $g->refreshHash;
+        $o['refresh_expires'] = $g->refreshExpiresAt->unix_millis();
+        $o['previous_hash'] = $g->previousHash;
+        $o['created'] = $g->createdAt->unix_millis();
+        $o['used'] = $g->usedAt->unix_millis();
+        return json::dump($o);
+    }
+
+    private static function grantOf(const string& $text) : nexus::oauth::Grant
+    {
+        json::Value $o = json::parse($text)->or(json::object());
+        return nexus::oauth::Grant(
+            $id: ($o->get('id')?->asStr() ?? ''), $client: ($o->get('client')?->asStr() ?? ''), $subject: ($o->get('subject')?->asStr() ?? ''),
+            $scope: ($o->get('scope')?->asStr() ?? ''), $resource: ($o->get('resource')?->asStr() ?? ''),
+            $accessHash: ($o->get('access_hash')?->asStr() ?? ''), $accessExpiresAt: time::timestamp::from_unix_millis(($o->get('access_expires')?->asInt() ?? 0)),
+            $refreshHash: ($o->get('refresh_hash')?->asStr() ?? ''), $refreshExpiresAt: time::timestamp::from_unix_millis(($o->get('refresh_expires')?->asInt() ?? 0)),
+            $previousHash: ($o->get('previous_hash')?->asStr() ?? ''),
+            $createdAt: time::timestamp::from_unix_millis(($o->get('created')?->asInt() ?? 0)), $usedAt: time::timestamp::from_unix_millis(($o->get('used')?->asInt() ?? 0))
+        );
+    }
+}

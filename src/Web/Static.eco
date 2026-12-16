@@ -1,0 +1,67 @@
+namespace Sediment::Web;
+
+/**
+ * Serves the embedded web UI: `index.html` at `/` and its hashed files under `/assets/`, cached
+ * for a year; the index is asked for every time. The UI routes itself after a `#`.
+ */
+public struct Static
+{
+    public const string POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+    public static function serve(nexus::Payload& $payload, const string& $path) : nexus::Response
+    {
+        if ($path->empty() || $path == 'index.html') {
+            return Static::index($payload);
+        }
+        if ($path->contains('..')) {
+            return $payload->fail(.notFound($payload->request->path));
+        }
+        Asset $a = guard Assets::find($path) else {
+            return $payload->fail(.notFound($payload->request->path));
+        };
+        if (($payload->request->header('If-None-Match') ?? '') == $a->etag) {
+            $r = nexus::Response(304);
+            $r->header('ETag', $a->etag);
+            return $r;
+        }
+        string $accepts = $payload->request->header('Accept-Encoding') ?? '';
+        bool $gzip = !$a->gzip->empty() && $accepts->contains('gzip');
+        string $bytes;
+        if ($gzip) {
+            $bytes = string($a->gzip);
+        } else {
+            $bytes = string($a->body);
+        }
+        $r = nexus::Response(200, mv $bytes, type: $a->type);
+        if ($gzip) {
+            $r->header('Content-Encoding', 'gzip');
+        }
+        $r->header('Vary', 'Accept-Encoding');
+        $r->header('ETag', $a->etag);
+        $r->header('Cache-Control', 'public, max-age=31536000, immutable');
+        Static::secure($r);
+        return $r;
+    }
+
+    public static function index(nexus::Payload& $payload) : nexus::Response
+    {
+        string $html = "<!doctype html><meta charset=\"utf-8\"><title>sediment</title><p>The web UI is not built: run <code>scripts/web.sh</code>, then build sediment again. The API is under /api.</p>";
+        Asset? $found = Assets::find('index.html');
+        if ($found != null) {
+            Asset $a = guard $found;
+            $html = string($a->body);
+        }
+        $r = nexus::Response(html: $html);
+        $r->header('Cache-Control', 'no-cache');
+        Static::secure($r);
+        return $r;
+    }
+
+    public static function secure(nexus::Response& $r) : void
+    {
+        $r->header('Content-Security-Policy', Static::POLICY);
+        $r->header('X-Frame-Options', 'DENY');
+        $r->header('X-Content-Type-Options', 'nosniff');
+        $r->header('Referrer-Policy', 'no-referrer');
+    }
+}

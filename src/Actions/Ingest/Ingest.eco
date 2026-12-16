@@ -1,0 +1,73 @@
+namespace Sediment::Actions::Ingest;
+
+use Sediment::Ingest::{Accepted, IngestError, IngestService, Parse, Parsed};
+use Sediment::Middleware::Producer;
+
+/**
+ * `POST /api/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
+ * "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line,
+ * producer and batch in `X-Sediment-Producer` and `X-Sediment-Batch`). The answer comes once the
+ * batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireProducer"]]
+public class Ingest : nexus::Action
+{
+    private IngestService $ingest;
+
+    public constructor(IngestService $ingest)
+    {
+        $this->ingest = $ingest;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        Producer $who = try $payload->state<Producer>();
+        string $type = str::lower($payload->request->contentType());
+        result<Parsed, Sediment::Ingest::ParseError> $parsed = .ok(Parsed());
+        if ($type->contains('ndjson') || $type->contains('text/plain') || $type->contains('jsonlines')) {
+            $parsed = Parse::lines($payload->request->body);
+        } else {
+            $parsed = Parse::batch($payload->request->body);
+        }
+        Parsed $batch = guard $parsed else ($e) {
+            return .ok(Ingest::refuse(400, "{$e}"));
+        };
+        string? $producer = $payload->request->header('X-Sediment-Producer');
+        if ($producer != null) {
+            string $p = guard $producer;
+            $batch->producer = $p;
+        }
+        string? $number = $payload->request->header('X-Sediment-Batch');
+        if ($number != null) {
+            string $n = guard $number;
+            $batch->batch = str::int($n) ?? 0;
+        }
+        Accepted $a = guard $this->ingest->accept($who->service, mv $batch) else ($e) {
+            return .ok(match ($e) {
+                .tooLarge($index, $size, $limit) => nexus::Response(json: json::object(['error' => "event {$index} is {$size} bytes, more than the {$limit} taken; nothing was stored", 'index' => $index, 'limit' => $limit]), status: 413),
+                .bad($why) => Ingest::refuse(400, $why),
+                .busy => Ingest::later(1, 'too many batches are waiting; retry shortly'),
+                .down => Ingest::later(5, 'ingestion is not running'),
+                .failed($why) => Ingest::refuse(500, $why),
+            });
+        };
+        return .ok(nexus::Response(json: json::object([
+            'accepted' => $a->count,
+            'first_seq' => $a->first as int64,
+            'last_seq' => $a->last as int64,
+            'duplicate' => $a->duplicate,
+        ])));
+    }
+
+    private static function refuse(int32 $status, const string& $why) : nexus::Response
+    {
+        return nexus::Response(json: json::object(['error' => $why]), status: $status);
+    }
+
+    private static function later(int64 $secs, const string& $why) : nexus::Response
+    {
+        nexus::Response $r = nexus::Response(json: json::object(['error' => $why]), status: 503);
+        $r->header('Retry-After', "{$secs}");
+        return $r;
+    }
+}

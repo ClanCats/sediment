@@ -1,0 +1,29 @@
+namespace Sediment::Tools;
+
+use Sediment::Actions::Services::ListServices;
+use Sediment::Catalog::Catalog;
+use Sediment::Middleware::Caller;
+use Sediment::Services::Directory;
+
+/**
+ * The services you may read, with how many events each stored, raw and stored bytes, the compression ratio, retention and the newest event's time. Service names are what the other tools take.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListServicesTool : nexus::mcp::Tool
+{
+    private Directory $directory;
+    private Catalog $catalog;
+
+    public constructor(Directory $directory, Catalog $catalog)
+    {
+        $this->directory = $directory;
+        $this->catalog = $catalog;
+    }
+
+    public function handle(nexus::Payload& $payload, NoArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        json::Value $out = try ListServices::list($this->directory, $this->catalog, $c);
+        return .ok(nexus::Response(json: json::object(['services' => $out])));
+    }
+}

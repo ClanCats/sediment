@@ -1,0 +1,24 @@
+namespace Sediment::Native;
+
+internal extern {
+    function sed_crc32c(uint32 $crc, ptr<const uint8> $buf, uint64 $n) : uint32;
+}
+
+/**
+ * crc32c (Castagnoli), the checksum on every journal record and block.
+ */
+public struct Crc
+{
+    public static function of(const string& $bytes) : uint32
+    {
+        return sed_crc32c(0, $bytes->data(), $bytes->size() as uint64);
+    }
+
+    /**
+     * Continues `$crc` over `$bytes`, for a checksum over several pieces.
+     */
+    public static function more(uint32 $crc, const string& $bytes) : uint32
+    {
+        return sed_crc32c($crc, $bytes->data(), $bytes->size() as uint64);
+    }
+}

@@ -1,0 +1,94 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new service.
+ */
+#[nexus::input]
+public struct NewService
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    public string $name;
+}
+
+/**
+ * Changes to a service; only what is given changes.
+ */
+#[nexus::input]
+public struct ServiceChange
+{
+    /**
+     * Days its events are kept; 0 for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send; 0 for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * Redaction rules, `[{"pattern": "...", "replace": "..."}]`, POSIX extended regular expressions.
+     */
+    public json::Value? $redact = null;
+}
+
+/**
+ * A new user.
+ */
+#[nexus::input]
+public struct NewUser
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 320 }]
+    public string $email;
+
+    #[nexus::rule: { notBlank: true, max: 200 }]
+    public string $password;
+
+    /**
+     * `admin` or `reader`.
+     */
+    public string $role = 'reader';
+
+    /**
+     * Service names a reader is limited to; empty for every service.
+     */
+    public array<string> $services = [];
+}
+
+/**
+ * Changes to a user; only what is given changes.
+ */
+#[nexus::input]
+public struct UserChange
+{
+    public string? $role = null;
+    public array<string>? $services = null;
+
+    #[nexus::rule: { max: 200 }]
+    public string? $password = null;
+}
+
+/**
+ * A new ingest token.
+ */
+#[nexus::input]
+public struct NewKey
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    public string $service;
+
+    #[nexus::rule: { trim: true, max: 100 }]
+    public string $name = '';
+}
+
+/**
+ * A new personal token.
+ */
+#[nexus::input]
+public struct NewToken
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string $name;
+}

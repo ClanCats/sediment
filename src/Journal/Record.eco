@@ -1,0 +1,152 @@
+namespace Sediment::Journal;
+
+use std::fs;
+use Sediment::Codec::{Event, Frame, In, Out};
+use Sediment::Native::{Crc, File};
+
+/**
+ * One accepted batch as the journal keeps it: its service, the producer and batch number it came
+ * with (zero when the producer gave none), when it was accepted, and its events with their seqs.
+ */
+public struct Record
+{
+    public int64 $service;
+    public int64 $producer = 0;
+    public int64 $batch = 0;
+    public int64 $ingest = 0;
+    public array<Event> $events = [];
+
+    public const function firstSeq() : uint64
+    {
+        if ($this->events->empty()) {
+            return 0;
+        }
+        return $this->events[0]->seq;
+    }
+
+    public const function lastSeq() : uint64
+    {
+        if ($this->events->empty()) {
+            return 0;
+        }
+        return $this->events[$this->events->count() - 1]->seq;
+    }
+
+    /**
+     * The record on disk.
+     *
+     *   magic u32 'SJRN' | len u32 | crc u32 (of the len bytes after it)
+     *   first_seq u64 | service u32 | count u32 | producer u64 | batch u64 | ingest i64 | frames
+     */
+    public const function encode() : string
+    {
+        Out $body = Out();
+        $body->u64($this->firstSeq());
+        $body->u32($this->service as uint32);
+        $body->u32($this->events->count() as uint32);
+        $body->u64($this->producer as uint64);
+        $body->u64($this->batch as uint64);
+        $body->i64($this->ingest);
+        int64 $t = 0;
+        uint64 $seq = $this->firstSeq();
+        foreach ($this->events as const &$e) {
+            Frame::write($body, $e, $t, $this->ingest, $seq);
+            $t = $e->t;
+            $seq = $e->seq;
+        }
+        Out $o = Out();
+        $o->bytes->reserve($body->size() + 12);
+        $o->u32(Record::MAGIC);
+        $o->u32($body->size() as uint32);
+        $o->u32(Crc::of($body->bytes));
+        $o->raw($body->bytes);
+        return $o->bytes;
+    }
+
+    public const uint32 MAGIC = 0x4E524A53;
+    public const usize PREFIX = 12;
+
+    /**
+     * The record whose body is `$body` (already checksummed); null when it does not decode.
+     */
+    public static function decode(const string& $body) : Record?
+    {
+        In $in = In($body);
+        uint64 $first = $in->u64();
+        int64 $service = $in->u32() as int64;
+        uint32 $count = $in->u32();
+        int64 $producer = $in->u64() as int64;
+        int64 $batch = $in->u64() as int64;
+        int64 $ingest = $in->i64();
+        if (!$in->ok() || ($count as usize) > $in->left() / 5 + 1) {
+            return null;
+        }
+        Record $r = Record($service, $producer, $batch, $ingest, arr::room<Event>($count as usize));
+        int64 $t = 0;
+        uint64 $seq = $first;
+        uint32 $i = 0;
+        while ($i < $count) {
+            Event $e = Frame::read($in, $t, $ingest, $seq);
+            if (!$in->ok()) {
+                return null;
+            }
+            $t = $e->t;
+            $seq = $e->seq;
+            $r->events[] = mv $e;
+            $i++;
+        }
+        if (!$in->done()) {
+            return null;
+        }
+        return $r;
+    }
+}
+
+/**
+ * A journal file read from its start: every intact record, and where the last one ends. A torn
+ * or damaged record ends the read; nothing after it can be trusted.
+ */
+public struct JournalRead
+{
+    public array<Record> $records = [];
+    public int64 $end = 0;
+    public int64 $size = 0;
+
+    public static function of(const fs::path& $path) : result<JournalRead, string>
+    {
+        File $f = guard File::open($path, .read) else ($e) {
+            return .error("{$e}");
+        };
+        int64 $size = guard $f->size() else ($e) {
+            return .error("{$e}");
+        };
+        JournalRead $out = JournalRead();
+        $out->size = $size;
+        int64 $at = 0;
+        while ($at + (Record::PREFIX as int64) <= $size) {
+            string $prefix = guard $f->read($at, Record::PREFIX) else {
+                break;
+            };
+            In $p = In($prefix);
+            uint32 $magic = $p->u32();
+            uint32 $len = $p->u32();
+            uint32 $crc = $p->u32();
+            if (!$p->ok() || $magic != Record::MAGIC || ($at + (Record::PREFIX as int64) + ($len as int64)) > $size) {
+                break;
+            }
+            string $body = guard $f->read($at + (Record::PREFIX as int64), $len as usize) else {
+                break;
+            };
+            if (Crc::of($body) != $crc) {
+                break;
+            }
+            Record $r = guard Record::decode($body) else {
+                break;
+            };
+            $out->records[] = mv $r;
+            $at = $at + (Record::PREFIX as int64) + ($len as int64);
+        }
+        $out->end = $at;
+        return .ok($out);
+    }
+}

@@ -1,0 +1,85 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { ApiError, token } from '@/lib/api'
+import { MeContext } from '@/lib/me'
+import { keys, useMeQuery } from '@/lib/queries'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Failure, Loading } from '@/components/kit/frame'
+import { Boundary } from '@/components/kit/Boundary'
+import { Shell } from '@/shell/Shell'
+import { Login } from '@/screens/Login'
+import { Consent } from '@/screens/Consent'
+import { Explore } from '@/screens/Explore'
+import { Services } from '@/screens/Services'
+import { Admin } from '@/screens/Admin'
+import { Settings } from '@/screens/Settings'
+
+export function App() {
+  const qc = useQueryClient()
+  const [signedIn, setSignedIn] = useState(!!token())
+  const me = useMeQuery(signedIn)
+
+  useEffect(() => {
+    const out = () => {
+      setSignedIn(false)
+      qc.clear()
+    }
+    window.addEventListener('sediment:signed-out', out)
+    return () => window.removeEventListener('sediment:signed-out', out)
+  }, [qc])
+
+  const expired = me.error instanceof ApiError && (me.error.status === 401 || me.error.status === 403)
+  if (!signedIn || expired) {
+    return (
+      <Login
+        onIn={() => {
+          qc.removeQueries({ queryKey: keys.me })
+          setSignedIn(true)
+        }}
+      />
+    )
+  }
+  if (me.isError) return <Failure error={me.error} retry={() => me.refetch()} className="m-6" />
+  // an OAuth client sent the browser here to ask (served at that path, outside the hash routes)
+  if (location.pathname === '/oauth/consent') return <Consent />
+  if (!me.data) return <Loading what="sediment" className="p-6" />
+  const admin = me.data.role === 'admin'
+  return (
+    <MeContext.Provider value={me.data}>
+      <TooltipProvider delayDuration={300}>
+        <HashRouter>
+          <Shell>
+            <Screens>
+              <Routes>
+                <Route path="/" element={<Navigate to="/explore" replace />} />
+                <Route path="/explore" element={<Explore />} />
+                <Route path="/services" element={<Services />} />
+                {admin && <Route path="/admin/:section?" element={<Admin />} />}
+                <Route path="/settings" element={<Settings />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Screens>
+          </Shell>
+        </HashRouter>
+      </TooltipProvider>
+    </MeContext.Provider>
+  )
+}
+
+// each route gets a fresh try after an error
+function Screens({ children }: { children: ReactNode }) {
+  const at = useLocation()
+  return <Boundary reset={at.pathname}>{children}</Boundary>
+}
+
+function NotFound() {
+  return (
+    <div className="p-6 text-[13px] text-muted-foreground">
+      <p className="mb-2">Nothing here.</p>
+      <Link to="/explore" className="text-foreground underline underline-offset-2">
+        Go to Explore
+      </Link>
+    </div>
+  )
+}

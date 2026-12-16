@@ -1,0 +1,455 @@
+namespace Sediment::Pipeline;
+
+use std::fs;
+use std::thread;
+use std::time;
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Event;
+use Sediment::Config::SedimentConfig;
+use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
+use Sediment::Native::{File, Lock};
+use Sediment::Store::{BlockHeader, OpenSegment, SegmentHeader, SegmentPaths};
+
+/**
+ * What recovery found and fixed before anything runs.
+ */
+public struct Recovered
+{
+    public map<int64, uint64> $progress = map<int64, uint64>();
+    public map<int64, OpenSegment> $open = map<int64, OpenSegment>();
+    public int64 $nextBlock = 1;
+    public int64 $nextSegment = 1;
+    public uint64 $nextSeq = 1;
+    public int64 $nextJournal = 1;
+    public array<Record> $replay = [];
+    public int64 $replayed = 0;
+    public int64 $cut = 0;
+    public array<string> $problems = [];
+}
+
+/**
+ * The write path, as one thing to start and stop: the journal, the batcher, the encoders and the
+ * coordinator, plus a ticker that makes the batcher flush old buffers. `start` first recovers:
+ * it cuts segment tails the catalog never published, removes segment files that were never
+ * registered, and hands every journaled event that is not in a published block to the batcher
+ * again, before a single new batch is taken.
+ *
+ * `serve` starts it (`App::start`); commands never do, so a `token:create` beside a running server
+ * touches no file the server writes. A lock file makes sure only one engine runs per data folder.
+ */
+#[atomic]
+public class Engine
+{
+    private SedimentConfig $config;
+    private fs::path $data;
+    private Fault $fault;
+    private Lock? $lock = null;
+    private Journal? $journal = null;
+    private Batcher? $batcher = null;
+    private Coordinator? $coordinator = null;
+    private array<thread::handle> $encoders = [];
+    private Ticker? $ticker = null;
+    private thread::mutex<bool> $running = thread::mutex<bool>(false);
+    private array<function<void(const array<Record>&)>> $listeners = [];
+    private array<function<void(int64, const BlockHeader&)>> $publishedHooks = [];
+    private uint64 $began = 0;
+
+    public constructor(const SedimentConfig& $config)
+    {
+        $this->config = $config;
+        $this->data = fs::path($config->data);
+        $this->fault = Fault($config->fault);
+    }
+
+    /**
+     * `$listener` hears every accepted group of records, on the journal thread, before the
+     * pipeline sees them: the live tail. Add listeners before `start`.
+     */
+    public function listen(function<void(const array<Record>&)> $listener) : void
+    {
+        $this->listeners[] = $listener;
+    }
+
+    /**
+     * `$hook` hears every published block, on the coordinator thread. Add hooks before `start`.
+     */
+    public function onPublished(function<void(int64, const BlockHeader&)> $hook) : void
+    {
+        $this->publishedHooks[] = $hook;
+    }
+
+    public function running() : bool
+    {
+        thread::locked<bool> $g = $this->running->lock();
+        return $g->value && !$this->fault->tripped();
+    }
+
+    /**
+     * The first seq this run assigns; everything before it was accepted by an earlier run.
+     */
+    public function began() : uint64
+    {
+        return $this->began;
+    }
+
+    public function fault() : Fault
+    {
+        return $this->fault;
+    }
+
+    /**
+     * The journal batches are submitted to; null until started.
+     */
+    public function journal() : Journal?
+    {
+        return $this->journal;
+    }
+
+    /**
+     * How far each service is published.
+     */
+    public function progress() : map<int64, uint64>
+    {
+        Coordinator? $c = $this->coordinator;
+        if ($c == null) {
+            return map<int64, uint64>();
+        }
+        Coordinator $co = guard $c;
+        return $co->progress();
+    }
+
+    public function start() : status<string>
+    {
+        if ($this->running()) {
+            return .ok;
+        }
+        fs::mkdir($this->data, recursive: true);
+        Lock $lock = guard Lock::take($this->data / 'LOCK') else ($e) {
+            return .error("another sediment is using {$this->data} ({$e})");
+        };
+        $this->lock = $lock;
+        Catalog $publishing = try Catalog::open($this->data / 'catalog.sqlite');
+        Catalog $journaling = try Catalog::open($this->data / 'catalog.sqlite');
+        Files $files = Files($this->data / 'journal');
+        Recovered $r = try Engine::recover($this->data, $publishing, $files);
+        nexus::Logger::process()->info('recovered', ['replayed' => $r->replayed, 'cut_bytes' => $r->cut, 'next_seq' => $r->nextSeq as int64, 'journal_files' => $files->count() as int64]);
+        foreach ($r->problems as const &$p) {
+            nexus::Logger::process()->error('recovery found a problem', ['problem' => $p]);
+        }
+
+        int64 $workers = $this->config->workers;
+        if ($workers <= 0) {
+            $workers = (thread::concurrency() / 2) as int64;
+            if ($workers < 1) {
+                $workers = 1;
+            }
+        }
+        int32 $level = $this->config->level as int32;
+
+        Journal $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes);
+        Coordinator $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64);
+        $coordinator->resume($r->progress, $r->open, $r->nextBlock, $r->nextSegment);
+        array<function<void(int64, const BlockHeader&)>> $hooks = $this->publishedHooks;
+        $coordinator->onPublished(function[$hooks](int64 $service, const BlockHeader& $h) : void {
+            foreach ($hooks as const &$hook) {
+                $hook($service, $h);
+            }
+        });
+
+        thread::channel<Encoded> $done = thread::channel<Encoded>(256);
+        thread::sender<Encoded> $doneTx = $done->tx();
+        thread::receiver<Encoded> $doneRx = $done->rx();
+        array<thread::sender<Job>> $jobs = [];
+        int64 $i = 0;
+        while ($i < $workers) {
+            thread::channel<Job> $ch = thread::channel<Job>(64);
+            thread::receiver<Job> $rx = $ch->rx();
+            $jobs[] = $ch->tx();
+            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level) else ($e) {
+                return .error($e->message());
+            };
+            $this->encoders[] = $h;
+            $i++;
+        }
+        // the encoders' copies of `$doneTx` hold the coordinator's queue open; this one drops
+        // when start returns (close() would close it for every copy)
+        try $coordinator->start(mv $doneRx);
+
+        Batcher $batcher = Batcher($this->config->blockBytes, $this->config->flushAge, $jobs);
+        try $batcher->start();
+        array<Record> $replay = [];
+        foreach ($r->replay as const &$rec) {
+            $replay[] = $rec;
+        }
+        $batcher->push(mv $replay);
+
+        array<function<void(const array<Record>&)>> $listeners = $this->listeners;
+        try $journal->start($r->nextSeq, $r->nextJournal, function[$batcher, $listeners](array<Record> $rs) : void {
+            foreach ($listeners as const &$l) {
+                $l($rs);
+            }
+            $batcher->push(mv $rs);
+        });
+
+        $this->began = $r->nextSeq;
+        Ticker $ticker = Ticker($batcher);
+        $ticker->start();
+
+        $this->journal = $journal;
+        $this->batcher = $batcher;
+        $this->coordinator = $coordinator;
+        $this->ticker = $ticker;
+        thread::locked<bool> $g = $this->running->lock();
+        $g->value = true;
+        return .ok;
+    }
+
+    /**
+     * Stops taking batches, publishes everything accepted, and stops every thread. After a fault
+     * it stops without publishing anything more, as a crash would have.
+     */
+    public function stop() : void
+    {
+        {
+            thread::locked<bool> $g = $this->running->lock();
+            $g->value = false;
+        }
+        Ticker? $t = $this->ticker;
+        if ($t != null) {
+            Ticker $tk = guard $t;
+            $tk->stop();
+        }
+        Journal? $j = $this->journal;
+        if ($j != null) {
+            Journal $jn = guard $j;
+            $jn->stop();
+        }
+        Batcher? $b = $this->batcher;
+        if ($b != null) {
+            Batcher $bt = guard $b;
+            $bt->stop();
+        }
+        foreach ($this->encoders as &$h) {
+            $h->join();
+        }
+        $this->encoders = [];
+        Coordinator? $c = $this->coordinator;
+        if ($c != null) {
+            Coordinator $co = guard $c;
+            $co->join();
+        }
+        $this->ticker = null;
+        $this->journal = null;
+        $this->batcher = null;
+        $this->coordinator = null;
+        $this->lock = null;
+    }
+
+    /**
+     * Brings the data folder to a consistent state and works out what to replay.
+     */
+    public static function recover(const fs::path& $data, Catalog $catalog, Files $files) : result<Recovered, string>
+    {
+        Recovered $r = Recovered();
+        array<sqlite::Value> $none = [];
+
+        // how far each service is published
+        sqlite::Statement $st = try $catalog->select('SELECT service_id, published_seq FROM progress', $none);
+        uint64 $maxSeq = 0;
+        while (true) {
+            bool $row = try Catalog::next($st);
+            if (!$row) {
+                break;
+            }
+            uint64 $seq = ($st->int(1) ?? 0) as uint64;
+            $r->progress[$st->int(0) ?? 0] = $seq;
+            if ($seq > $maxSeq) {
+                $maxSeq = $seq;
+            }
+        }
+        int64? $maxBlock = try $catalog->scalar('SELECT MAX(id) FROM blocks', $none);
+        int64? $maxSegment = try $catalog->scalar('SELECT MAX(id) FROM segments', $none);
+        $r->nextBlock = ($maxBlock ?? 0) + 1;
+        $r->nextSegment = ($maxSegment ?? 0) + 1;
+
+        // open segments: cut what was appended but never published
+        map<string, bool> $known = map<string, bool>();
+        sqlite::Statement $segs = try $catalog->select('SELECT s.id, s.service_id, s.path, s.state, s.created_at, (SELECT MAX(b.offset + b.length) FROM blocks b WHERE b.segment_id = s.id) FROM segments s', $none);
+        array<int64> $damaged = [];
+        while (true) {
+            bool $row = try Catalog::next($segs);
+            if (!$row) {
+                break;
+            }
+            int64 $id = $segs->int(0) ?? 0;
+            int64 $service = $segs->int(1) ?? 0;
+            string $path = $segs->text(2) ?? '';
+            string $state = $segs->text(3) ?? '';
+            $known[$path] = true;
+            if ($state != 'open') {
+                continue;
+            }
+            int64 $end = $segs->int(5) ?? (SegmentHeader::SIZE as int64);
+            File $f = guard File::open(fs::path($path), .readWrite) else ($e) {
+                $r->problems[] = "segment {$id} is missing: {$e}";
+                $damaged[] = $id;
+                continue;
+            };
+            int64 $size = guard $f->size() else ($e) {
+                $r->problems[] = "segment {$id}: {$e}";
+                $damaged[] = $id;
+                continue;
+            };
+            if ($size < $end) {
+                $r->problems[] = "segment {$id} is {$size} bytes but its published blocks end at {$end}";
+                $damaged[] = $id;
+                continue;
+            }
+            if ($size > $end) {
+                guard $f->truncate($end) else ($e) {
+                    return .error("{$e}");
+                };
+                guard $f->sync() else ($e) {
+                    return .error("{$e}");
+                };
+                $r->cut = $r->cut + ($size - $end);
+            }
+            // created_at is seconds in the catalog; the segment header has the nanoseconds
+            string $head = $f->read(0, SegmentHeader::SIZE)->or('');
+            int64 $created = ($segs->int(4) ?? 0) * 1000000000;
+            SegmentHeader? $sh = SegmentHeader::decode($head);
+            if ($sh != null) {
+                SegmentHeader $h = guard $sh;
+                $created = $h->created;
+            }
+            OpenSegment $seg = guard OpenSegment::reopen(fs::path($path), $id, $service, $created, $end) else ($e) {
+                return .error("{$e}");
+            };
+            $r->open[$service] = $seg;
+        }
+        foreach ($damaged as $id) {
+            array<sqlite::Value> $args = [.int($id)];
+            try $catalog->write('UPDATE segments SET state = \'damaged\' WHERE id = ?', $args);
+        }
+
+        // segment files the catalog never registered hold no published block
+        result<fs::dir, std::io::ioerror> $root = fs::opendir($data / 'segments');
+        if (!$root->failed()) {
+            fs::dir $services = guard $root;
+            foreach ($services as const &$sdir) {
+                if (!$sdir->is_directory()) {
+                    continue;
+                }
+                fs::dir $files2 = guard fs::opendir($sdir->path()) else {
+                    continue;
+                };
+                foreach ($files2 as const &$f) {
+                    string $p = "{$f->path()}";
+                    if ($p->ends('.seg') && !$known->has($p)) {
+                        fs::remove($f->path());
+                        $r->problems[] = "removed {$p}: a segment the catalog never registered";
+                    }
+                }
+            }
+        }
+
+        // the journal: what is not published yet goes to the batcher again
+        fs::path $dir = $data / 'journal';
+        array<int64> $indexes = Files::list($dir);
+        foreach ($indexes as $index) {
+            fs::path $path = $files->path($index);
+            JournalRead $read = guard JournalRead::of($path) else ($e) {
+                return .error("{$e}");
+            };
+            if ($read->end < $read->size) {
+                File $f = guard File::open($path, .readWrite) else ($e) {
+                    return .error("{$e}");
+                };
+                guard $f->truncate($read->end) else ($e) {
+                    return .error("{$e}");
+                };
+                $f->sync();
+                $r->cut = $r->cut + ($read->size - $read->end);
+            }
+            $files->open($index);
+            foreach ($read->records as &$rec) {
+                uint64 $last = $rec->lastSeq();
+                if ($last > $maxSeq) {
+                    $maxSeq = $last;
+                }
+                $files->note($index, $rec->service, $last);
+                if ($rec->producer > 0 && $rec->batch > 0) {
+                    array<sqlite::Value> $args = [.int($rec->producer), .int($rec->batch), .int($rec->firstSeq() as int64), .int($last as int64), .int($rec->ingest / 1000000000)];
+                    try $catalog->write('INSERT OR IGNORE INTO dedup (producer_id, batch, first_seq, last_seq, at) VALUES (?, ?, ?, ?, ?)', $args);
+                }
+                uint64 $published = Files::seqOf($r->progress, $rec->service);
+                if ($last <= $published) {
+                    continue;
+                }
+                Record $todo = Record($rec->service, $rec->producer, $rec->batch, $rec->ingest, []);
+                foreach ($rec->events as const &$e) {
+                    if ($e->seq > $published) {
+                        $todo->events[] = $e;
+                    }
+                }
+                $r->replayed = $r->replayed + ($todo->events->count() as int64);
+                $r->replay[] = mv $todo;
+            }
+            $r->nextJournal = $index + 1;
+        }
+        $r->nextSeq = $maxSeq + 1;
+        return .ok($r);
+    }
+}
+
+/**
+ * Tells the batcher four times a second to cut buffers that waited long enough.
+ */
+#[atomic]
+internal class Ticker
+{
+    private Batcher $batcher;
+    private thread::mutex<bool> $on = thread::mutex<bool>(true);
+    private thread::handle? $worker = null;
+
+    public constructor(Batcher $batcher)
+    {
+        $this->batcher = $batcher;
+    }
+
+    public function start() : void
+    {
+        Ticker $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            while ($self->alive()) {
+                thread::sleep(250);
+                if ($self->alive()) {
+                    $self->batcher->tick();
+                }
+            }
+        }) else {
+            return;
+        };
+        $this->worker = $h;
+    }
+
+    public function alive() : bool
+    {
+        thread::locked<bool> $g = $this->on->lock();
+        return $g->value;
+    }
+
+    public function stop() : void
+    {
+        {
+            thread::locked<bool> $g = $this->on->lock();
+            $g->value = false;
+        }
+        thread::handle? $w = $this->worker;
+        if ($w != null) {
+            thread::handle $h = guard $w;
+            $h->join();
+        }
+        $this->worker = null;
+    }
+}

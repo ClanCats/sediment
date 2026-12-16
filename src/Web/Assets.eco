@@ -1,0 +1,101 @@
+namespace Sediment::Web;
+
+// written by web/scripts/embed.mjs from web/dist; do not edit
+
+/**
+ * The files of the embedded web UI.
+ */
+public struct Assets
+{
+    /**
+     * The file at `$path` (`index.html`, `assets/index-abc.js`), or null.
+     */
+    public static function find(const string& $path) : Asset?
+    {
+        if ($path == 'assets/ibm-plex-mono-cyrillic-400-normal-BPCjvrD2.woff') {
+            return Asset('assets/ibm-plex-mono-cyrillic-400-normal-BPCjvrD2.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-400-normal-BPCjvrD2.woff'), '', '"0009eef723a2043b"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-400-normal-DLZYduzh.woff2') {
+            return Asset('assets/ibm-plex-mono-cyrillic-400-normal-DLZYduzh.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-400-normal-DLZYduzh.woff2'), '', '"1431edf60f08a3d3"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-500-normal-DIARdMoL.woff') {
+            return Asset('assets/ibm-plex-mono-cyrillic-500-normal-DIARdMoL.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-500-normal-DIARdMoL.woff'), '', '"94ce8f2764f8a9fb"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-500-normal-meemRoWI.woff2') {
+            return Asset('assets/ibm-plex-mono-cyrillic-500-normal-meemRoWI.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-500-normal-meemRoWI.woff2'), '', '"ef2d8c6027704296"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-ext-400-normal-DMdlQ8Kv.woff') {
+            return Asset('assets/ibm-plex-mono-cyrillic-ext-400-normal-DMdlQ8Kv.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-ext-400-normal-DMdlQ8Kv.woff'), '', '"0e4a2393e8ed3185"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-ext-400-normal-xuaO2J-f.woff2') {
+            return Asset('assets/ibm-plex-mono-cyrillic-ext-400-normal-xuaO2J-f.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-ext-400-normal-xuaO2J-f.woff2'), '', '"f8c22ec1804bd696"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-ext-500-normal-BIfNGwUT.woff') {
+            return Asset('assets/ibm-plex-mono-cyrillic-ext-500-normal-BIfNGwUT.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-ext-500-normal-BIfNGwUT.woff'), '', '"eadb2c427859b185"');
+        }
+        if ($path == 'assets/ibm-plex-mono-cyrillic-ext-500-normal-BqneJy0T.woff2') {
+            return Asset('assets/ibm-plex-mono-cyrillic-ext-500-normal-BqneJy0T.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-cyrillic-ext-500-normal-BqneJy0T.woff2'), '', '"3febe5c7f22e4b07"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2') {
+            return Asset('assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2'), '', '"7ced53420784c93c"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff') {
+            return Asset('assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff'), '', '"57650dc92f3665d3"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2') {
+            return Asset('assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2'), '', '"6e618344335cc436"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff') {
+            return Asset('assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff'), '', '"5a90daec44ba4c0f"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-ext-400-normal-BAy4Vx0-.woff2') {
+            return Asset('assets/ibm-plex-mono-latin-ext-400-normal-BAy4Vx0-.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-ext-400-normal-BAy4Vx0-.woff2'), '', '"7ba7a2b0f611cda1"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-ext-400-normal-C-AVHoYA.woff') {
+            return Asset('assets/ibm-plex-mono-latin-ext-400-normal-C-AVHoYA.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-ext-400-normal-C-AVHoYA.woff'), '', '"9d068c31f5ddfabe"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-ext-500-normal-D1kGTuuX.woff') {
+            return Asset('assets/ibm-plex-mono-latin-ext-500-normal-D1kGTuuX.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-ext-500-normal-D1kGTuuX.woff'), '', '"378b261ea1684b68"');
+        }
+        if ($path == 'assets/ibm-plex-mono-latin-ext-500-normal-DWtoqVZb.woff2') {
+            return Asset('assets/ibm-plex-mono-latin-ext-500-normal-DWtoqVZb.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-latin-ext-500-normal-DWtoqVZb.woff2'), '', '"18f641271b1393a0"');
+        }
+        if ($path == 'assets/ibm-plex-mono-symbols2-400-normal-CfHJle3d.woff2') {
+            return Asset('assets/ibm-plex-mono-symbols2-400-normal-CfHJle3d.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-symbols2-400-normal-CfHJle3d.woff2'), '', '"afe2b708d2857614"');
+        }
+        if ($path == 'assets/ibm-plex-mono-symbols2-400-normal-zcgetLsW.woff') {
+            return Asset('assets/ibm-plex-mono-symbols2-400-normal-zcgetLsW.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-symbols2-400-normal-zcgetLsW.woff'), '', '"f8a51cc338065a23"');
+        }
+        if ($path == 'assets/ibm-plex-mono-symbols2-500-normal-B2uDemCZ.woff') {
+            return Asset('assets/ibm-plex-mono-symbols2-500-normal-B2uDemCZ.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-symbols2-500-normal-B2uDemCZ.woff'), '', '"40be3379253ccad6"');
+        }
+        if ($path == 'assets/ibm-plex-mono-symbols2-500-normal-CRFf0Fns.woff2') {
+            return Asset('assets/ibm-plex-mono-symbols2-500-normal-CRFf0Fns.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-symbols2-500-normal-CRFf0Fns.woff2'), '', '"a0e4fc6b0fbad87e"');
+        }
+        if ($path == 'assets/ibm-plex-mono-vietnamese-400-normal-B9pY-CC4.woff2') {
+            return Asset('assets/ibm-plex-mono-vietnamese-400-normal-B9pY-CC4.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-400-normal-B9pY-CC4.woff2'), '', '"aeaa5b49508dca08"');
+        }
+        if ($path == 'assets/ibm-plex-mono-vietnamese-400-normal-BZawu-6i.woff') {
+            return Asset('assets/ibm-plex-mono-vietnamese-400-normal-BZawu-6i.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-400-normal-BZawu-6i.woff'), '', '"96bbe8b83101a899"');
+        }
+        if ($path == 'assets/ibm-plex-mono-vietnamese-500-normal-Cg78iyWS.woff') {
+            return Asset('assets/ibm-plex-mono-vietnamese-500-normal-Cg78iyWS.woff', 'font/woff', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-500-normal-Cg78iyWS.woff'), '', '"8c9c88b13d89822d"');
+        }
+        if ($path == 'assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2') {
+            return Asset('assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2'), '', '"c634bd5a48b1b289"');
+        }
+        if ($path == 'assets/index-BsZWmto7.js') {
+            return Asset('assets/index-BsZWmto7.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-BsZWmto7.js'), std::embed::bytes('../../web/dist/assets/index-BsZWmto7.js.gz'), '"2f3071f16d278659"');
+        }
+        if ($path == 'assets/index-L5k-mWQ_.css') {
+            return Asset('assets/index-L5k-mWQ_.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-L5k-mWQ_.css'), std::embed::bytes('../../web/dist/assets/index-L5k-mWQ_.css.gz'), '"294b633b7c88a8f5"');
+        }
+        if ($path == 'favicon.svg') {
+            return Asset('favicon.svg', 'image/svg+xml', std::embed::bytes('../../web/dist/favicon.svg'), std::embed::bytes('../../web/dist/favicon.svg.gz'), '"581dcfc16aeccea1"');
+        }
+        if ($path == 'index.html') {
+            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"472a9434126c5255"');
+        }
+        return null;
+    }
+}

@@ -1,0 +1,84 @@
+namespace Sediment::Tools;
+
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
+use Sediment::Middleware::Caller;
+use Sediment::Services::{Directory, Service};
+
+/**
+ * One service's numbers per day (UTC), newest first: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention. Days without traffic are left out.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ServiceStatsTool : nexus::mcp::Tool
+{
+    private Directory $directory;
+    private Catalog $catalog;
+
+    public constructor(Directory $directory, Catalog $catalog)
+    {
+        $this->directory = $directory;
+        $this->catalog = $catalog;
+    }
+
+    public function handle(nexus::Payload& $payload, StatsArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        json::Value $out = try ServiceStatsTool::daily($this->directory, $this->catalog, $c, $in->service, $in->days);
+        return .ok(nexus::Response(json: $out));
+    }
+
+    /**
+     * `stats_daily` of service `$name` for the last `$days` days, with totals.
+     */
+    public static function daily(Directory $directory, Catalog $catalog, const Caller& $c, const string& $name, int64 $days) : result<json::Value, nexus::Problem>
+    {
+        Service $s = guard $directory->named($name) else {
+            return .error(.notFound("service {$name}"));
+        };
+        if (!$c->sees($s->id)) {
+            return .error(.forbidden('you may not read this service'));
+        }
+        int64 $n = SearchLogsTool::clamp($days, 90);
+        string $since = Clock::day(Clock::now() - ($n - 1) * 86400000000000);
+        array<sqlite::Value> $args = [.int($s->id), .text($since)];
+        sqlite::Statement $st = guard $catalog->select('SELECT day, events, raw_bytes, stored_bytes, rejected, redactions, expired_bytes FROM stats_daily WHERE service_id = ? AND day >= ? ORDER BY day DESC', $args) else ($e) {
+            return .error(.server($e));
+        };
+        json::Value $rows = json::arr();
+        int64 $events = 0;
+        int64 $raw = 0;
+        int64 $stored = 0;
+        while (true) {
+            bool $row = guard Catalog::next($st) else ($e) {
+                return .error(.server($e));
+            };
+            if (!$row) {
+                break;
+            }
+            json::Value $o = json::object();
+            $o['day'] = $st->text(0) ?? '';
+            $o['events'] = $st->int(1) ?? 0;
+            $o['raw_bytes'] = $st->int(2) ?? 0;
+            $o['stored_bytes'] = $st->int(3) ?? 0;
+            $o['rejected'] = $st->int(4) ?? 0;
+            $o['redactions'] = $st->int(5) ?? 0;
+            $o['expired_bytes'] = $st->int(6) ?? 0;
+            $events = $events + ($st->int(1) ?? 0);
+            $raw = $raw + ($st->int(2) ?? 0);
+            $stored = $stored + ($st->int(3) ?? 0);
+            $rows[] = $o;
+        }
+        json::Value $out = json::object();
+        $out['service'] = $s->name;
+        $out['days'] = $rows;
+        $out['events'] = $events;
+        $out['raw_bytes'] = $raw;
+        $out['stored_bytes'] = $stored;
+        if ($stored > 0) {
+            $out['ratio'] = ($raw as float64) / ($stored as float64);
+        } else {
+            $out['ratio'] = json::Value::nil();
+        }
+        return .ok($out);
+    }
+}

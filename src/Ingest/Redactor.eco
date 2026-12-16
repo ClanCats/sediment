@@ -1,0 +1,130 @@
+namespace Sediment::Ingest;
+
+use std::thread;
+use Sediment::Codec::{Attr, Event, Value};
+use Sediment::Native::Regex;
+
+/**
+ * One redaction rule: every match of `pattern` (POSIX extended) becomes `replace`.
+ */
+public struct Rule
+{
+    public Regex $pattern;
+    public string $replace;
+}
+
+internal struct Compiled
+{
+    public string $source;
+    public array<Rule> $rules;
+}
+
+/**
+ * Applies a service's redaction rules to every event before it reaches the journal: the message,
+ * every text attribute and every JSON attribute. Only the redacted event is ever stored. Rules
+ * are compiled once per service and again when they change.
+ */
+#[atomic]
+public class Redactor
+{
+    private thread::mutex<map<int64, Compiled>> $cache = thread::mutex<map<int64, Compiled>>(map<int64, Compiled>());
+
+    /**
+     * The rules in `$json` (`[{"pattern": "...", "replace": "..."}]`), compiled; the reason when
+     * they do not compile.
+     */
+    public static function compile(const string& $json) : result<array<Rule>, string>
+    {
+        array<Rule> $out = [];
+        json::Value $doc = guard json::parse($json) else ($e) {
+            return .error("the rules are not JSON: {$e}");
+        };
+        if (!$doc->isArray()) {
+            return .error('the rules are a JSON array');
+        }
+        int64 $i = 0;
+        foreach ($doc->elements() as const &$r) {
+            json::Value? $p = $r->get('pattern');
+            if ($p == null) {
+                return .error("rule {$i} has no pattern");
+            }
+            json::Value $pv = guard $p;
+            string $source = $pv->asStr() ?? '';
+            if ($source->empty()) {
+                return .error("rule {$i} has an empty pattern");
+            }
+            Regex $re = guard Regex::compile($source) else ($why) {
+                return .error("rule {$i}: {$why}");
+            };
+            string $with = '[redacted]';
+            json::Value? $w = $r->get('replace');
+            if ($w != null) {
+                json::Value $wv = guard $w;
+                $with = $wv->asStr() ?? '[redacted]';
+            }
+            $out[] = Rule($re, $with);
+            $i++;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Redacts `$events` with service `$service`'s rules (`$json`); answers how many replacements
+     * were made.
+     */
+    public function apply(int64 $service, const string& $json, array<Event>& $events) : int64
+    {
+        if ($json == '[]' || $json->empty()) {
+            return 0;
+        }
+        array<Rule> $rules = $this->rules($service, $json);
+        if ($rules->empty()) {
+            return 0;
+        }
+        int64 $count = 0;
+        foreach ($events as &$e) {
+            foreach ($rules as const &$rule) {
+                $r = $rule->pattern->replace($e->message, $rule->replace);
+                if ($r->count > 0) {
+                    $e->message = $r->text;
+                    $count = $count + $r->count;
+                }
+                foreach ($e->attrs as &$a) {
+                    match ($a->value) {
+                        .text($s) => {
+                            $t = $rule->pattern->replace($s, $rule->replace);
+                            if ($t->count > 0) {
+                                $a->value = .text($t->text);
+                                $count = $count + $t->count;
+                            }
+                        },
+                        .json($raw) => {
+                            $t = $rule->pattern->replace($raw, $rule->replace);
+                            if ($t->count > 0) {
+                                $a->value = .text($t->text);
+                                $count = $count + $t->count;
+                            }
+                        },
+                        else => {},
+                    };
+                }
+            }
+        }
+        return $count;
+    }
+
+    private function rules(int64 $service, const string& $json) : array<Rule>
+    {
+        thread::locked<map<int64, Compiled>> $held = $this->cache->lock();
+        if ($held->value->has($service)) {
+            const Compiled& $c = $held->value->at($service);
+            if ($c->source == $json) {
+                return $c->rules;
+            }
+        }
+        // rules are checked when they are saved; a set that no longer compiles redacts nothing
+        array<Rule> $rules = Redactor::compile($json)->or([]);
+        $held->value[$service] = Compiled($json, $rules);
+        return $rules;
+    }
+}

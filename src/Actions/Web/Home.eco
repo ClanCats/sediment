@@ -1,0 +1,12 @@
+namespace Sediment::Actions::Web;
+
+/**
+ * The web UI.
+ */
+public class Home : nexus::Action
+{
+    public function handle(nexus::Payload& $payload) : nexus::Response
+    {
+        return Sediment::Web::Static::index($payload);
+    }
+}

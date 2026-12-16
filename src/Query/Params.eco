@@ -1,0 +1,132 @@
+namespace Sediment::Query;
+
+use Sediment::Codec::{Clock, Severity};
+use Sediment::Services::{Directory, Service};
+
+/**
+ * A query from a request's parameters (or an MCP tool's arguments):
+ *
+ *   service=billing,web   from=2026-12-16T09:00:00Z | from=15m (ago) | from=<unix>
+ *   to=...  sev=warn  trace=3f9a...  q=timeout  exact=1  attr.user=42  limit=100
+ *   cursor=<from the last page>  order=asc|desc
+ */
+public struct Params
+{
+    public static function query(const nexus::Query& $p, Directory $directory) : result<Query, string>
+    {
+        Query $q = Query();
+        string $names = $p->get('service') ?? '';
+        if (!$names->empty()) {
+            foreach (str::split($names, ',')->owned() as const &$name) {
+                string $n = string(str::trim($name));
+                if ($n->empty()) {
+                    continue;
+                }
+                Service $s = guard $directory->named($n) else {
+                    return .error("there is no service '{$n}'");
+                };
+                $q->services[] = $s->id;
+            }
+        }
+        string $from = $p->get('from') ?? '';
+        if (!$from->empty()) {
+            int64 $t = guard Params::time($from) else {
+                return .error("'from' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d");
+            };
+            $q->from = $t;
+        }
+        string $to = $p->get('to') ?? '';
+        if (!$to->empty()) {
+            int64 $t = guard Params::time($to) else {
+                return .error("'to' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d");
+            };
+            $q->to = $t;
+        }
+        string $sev = $p->get('sev') ?? $p->get('severity') ?? '';
+        if (!$sev->empty()) {
+            Severity $s = guard Severity::parse($sev) else {
+                return .error("'{$sev}' is not a severity: trace, debug, info, warn, error or fatal");
+            };
+            $q->severity = $s;
+        }
+        $q->trace = $p->get('trace') ?? '';
+        $q->text = $p->get('q') ?? '';
+        $q->exact = ($p->get('exact') ?? '') == '1' || ($p->get('exact') ?? '') == 'true';
+        string $limit = $p->get('limit') ?? '';
+        if (!$limit->empty()) {
+            int64 $l = guard str::int($limit) else {
+                return .error("'limit' is a number");
+            };
+            $q->limit = $l;
+        }
+        string $cursor = $p->get('cursor') ?? '';
+        if (!$cursor->empty()) {
+            Cursor $c = guard Cursor::parse($cursor) else {
+                return .error("'cursor' is not one this server gave out");
+            };
+            $q->cursor = $c;
+        }
+        $q->newest = ($p->get('order') ?? 'desc') != 'asc';
+        foreach ($p->pairs as const &$pair) {
+            if ($pair->name->starts('attr.') && $pair->name->size() > 5) {
+                $q->attrs[] = AttrFilter(string($pair->name->sub(5, $pair->name->size() - 5)), $pair->value);
+            }
+        }
+        return .ok($q);
+    }
+
+    /**
+     * RFC 3339, a unix number (seconds to nanoseconds), or an age before now (`90s`, `15m`, `2h`,
+     * `7d`).
+     */
+    public static function time(const string& $text) : int64?
+    {
+        string $s = string(str::trim($text));
+        if ($s->empty()) {
+            return null;
+        }
+        int64? $parsed = Clock::parse($s);
+        if ($parsed != null) {
+            return $parsed;
+        }
+        int64? $n = str::int($s);
+        if ($n != null) {
+            int64 $v = guard $n;
+            return Sediment::Ingest::Parse::unix($v);
+        }
+        int64 $age = guard Params::span($s) else {
+            return null;
+        };
+        return Clock::now() - $age;
+    }
+
+    /**
+     * A span like `90s`, `15m`, `2h` or `7d`, in nanoseconds.
+     */
+    public static function span(const string& $text) : int64?
+    {
+        string $s = string(str::trim($text));
+        if ($s->size() < 2) {
+            return null;
+        }
+        uint8 $unit = $s->byte($s->size() - 1);
+        int64? $count = str::int(string($s->sub(0, $s->size() - 1)));
+        if ($count == null) {
+            return null;
+        }
+        int64 $c = guard $count;
+        int64 $secs = 0;
+        if ($unit == 115) {
+            $secs = $c;
+        } else if ($unit == 109) {
+            $secs = $c * 60;
+        } else if ($unit == 104) {
+            $secs = $c * 3600;
+        } else if ($unit == 100) {
+            $secs = $c * 86400;
+        } else {
+            return null;
+        }
+        return $secs * 1000000000;
+    }
+}

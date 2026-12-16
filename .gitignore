@@ -1,0 +1,8 @@
+vendor/
+ecobuild/
+var/
+web/node_modules/
+web/tsconfig.tsbuildinfo
+.ecotest/
+*.ecoprof
+.DS_Store

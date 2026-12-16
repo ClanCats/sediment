@@ -1,0 +1,137 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * sediment's settings, read from `SEDIMENT_*` in the environment or a `.env` file. Sizes are
+ * bytes.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct SedimentConfig
+{
+    /**
+     * The folder that holds everything: the catalog, the journal, the segments and the secret
+     * key. Back up this folder (with `sediment backup`, not a plain copy while serving).
+     */
+    #[nexus::env]
+    public string $data = 'var';
+
+    /**
+     * How many raw bytes a block collects before it is compressed. Bigger blocks compress better
+     * and cost more to open for a query.
+     */
+    #[nexus::env: 'BLOCK_BYTES']
+    public int64 $blockBytes = 1048576;
+
+    /**
+     * The longest a block waits for more events before it is written anyway: how long until an
+     * accepted event is searchable (the live tail shows it at once).
+     */
+    #[nexus::env: 'FLUSH_AGE']
+    public time::duration $flushAge = time::duration::secs(5);
+
+    /**
+     * The zstd level blocks are written at. Compaction rewrites sealed segments at
+     * `COMPACT_LEVEL`.
+     */
+    #[nexus::env]
+    public int64 $level = 3;
+
+    #[nexus::env: 'COMPACT_LEVEL']
+    public int64 $compactLevel = 9;
+
+    /**
+     * Threads compressing blocks and scanning them for queries; zero means half the cores.
+     */
+    #[nexus::env]
+    public int64 $workers = 0;
+
+    /**
+     * When a service's open segment is sealed and a new one started: at this size, or this age.
+     */
+    #[nexus::env: 'SEGMENT_BYTES']
+    public int64 $segmentBytes = 268435456;
+
+    #[nexus::env: 'SEGMENT_AGE']
+    public time::duration $segmentAge = time::duration::hours(24);
+
+    /**
+     * How long the journal gathers batches before one sync covers them all, and the most bytes
+     * one sync waits for.
+     */
+    #[nexus::env: 'JOURNAL_GROUP']
+    public time::duration $journalGroup = time::duration::millis(2);
+
+    #[nexus::env: 'JOURNAL_GROUP_BYTES']
+    public int64 $journalGroupBytes = 4194304;
+
+    /**
+     * When a journal file is closed and the next one started.
+     */
+    #[nexus::env: 'JOURNAL_FILE_BYTES']
+    public int64 $journalFileBytes = 67108864;
+
+    /**
+     * How many batches may wait for the journal before ingestion answers 503.
+     */
+    #[nexus::env: 'JOURNAL_QUEUE']
+    public int64 $journalQueue = 1024;
+
+    /**
+     * The largest event and the largest batch taken. Bigger ones are refused, never truncated.
+     */
+    #[nexus::env: 'MAX_EVENT']
+    public int64 $maxEvent = 1048576;
+
+    #[nexus::env: 'MAX_BATCH']
+    public int64 $maxBatch = 8388608;
+
+    /**
+     * How long a producer's batch numbers are remembered, so a retry inside this window is
+     * acknowledged without being stored twice.
+     */
+    #[nexus::env: 'DEDUP_WINDOW']
+    public time::duration $dedupWindow = time::duration::hours(24);
+
+    /**
+     * How long a service's events are kept when the service has no retention of its own.
+     */
+    #[nexus::env: 'RETENTION_DAYS']
+    public int64 $retentionDays = 90;
+
+    /**
+     * The most bytes sediment may use on disk; zero means the whole file system. At
+     * `HIGH_WATER` percent of it the oldest segments expire, at `CRITICAL` percent ingestion
+     * answers 503.
+     */
+    #[nexus::env: 'DISK_BUDGET']
+    public int64 $diskBudget = 0;
+
+    #[nexus::env: 'HIGH_WATER']
+    public int64 $highWater = 85;
+
+    #[nexus::env]
+    public int64 $critical = 95;
+
+    /**
+     * What one query may cost: raw bytes decompressed, and time.
+     */
+    #[nexus::env: 'QUERY_MAX_BYTES']
+    public int64 $queryMaxBytes = 2147483648;
+
+    #[nexus::env: 'QUERY_TIMEOUT']
+    public time::duration $queryTimeout = time::duration::secs(30);
+
+    /**
+     * How many raw bytes of recent events the live tail keeps for clients that resume.
+     */
+    #[nexus::env: 'TAIL_BYTES']
+    public int64 $tailBytes = 67108864;
+
+    /**
+     * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `before-catalog`,
+     * for the recovery tests.
+     */
+    #[nexus::env]
+    public string $fault = '';
+}

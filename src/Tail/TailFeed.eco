@@ -1,0 +1,430 @@
+namespace Sediment::Tail;
+
+use Sediment::Codec::Event;
+use Sediment::Journal::Record;
+use Sediment::Query::{Hit, Query, Render};
+use Sediment::Services::{Directory, Service};
+
+/**
+ * What one tail subscriber wants: the services it may see (and asked for), and the query's
+ * severity, trace, attribute and text filters. Times are ignored: a tail is always now.
+ */
+public struct Filter
+{
+    public Query $query;
+
+    /**
+     * The services this subscriber gets events of; empty gets none.
+     */
+    public array<int64> $services = [];
+
+    public const function wants(int64 $service, const Event& $e, const string& $needle) : bool
+    {
+        bool $seen = false;
+        foreach ($this->services as $s) {
+            if ($s == $service) {
+                $seen = true;
+                break;
+            }
+        }
+        if (!$seen) {
+            return false;
+        }
+        return $this->query->matches($e, $needle);
+    }
+}
+
+/**
+ * One accepted event in the ring, with its service and what it costs in memory.
+ */
+internal struct Entry
+{
+    public int64 $service;
+    public Event $event;
+    public int64 $weight;
+}
+
+/**
+ * One open tail: its stream and its filter, with the needle worked out once.
+ */
+internal struct Subscriber
+{
+    public nexus::EventStream $stream;
+    public Filter $filter;
+    public string $needle;
+}
+
+internal enum TailJob
+{
+    case group(array<Entry> $entries);
+    case join(nexus::EventStream $stream, Filter $filter, uint64 $after, int64 $backlog);
+    case leave(int64 $id);
+    case floor(uint64 $seq);
+    case closeAll;
+}
+
+/**
+ * The live tail. The journal thread hands every accepted group here (`take`) right after its
+ * fsync, before any block is cut, so a tail shows events seconds before a query can. One thread
+ * of its own keeps the newest events in a ring bounded by `SEDIMENT_TAIL_BYTES` and sends each new
+ * event to every open tail whose filter wants it, through spools: a slow client holds up only
+ * itself, and one more than a spool behind is closed (it reconnects with `Last-Event-ID`).
+ *
+ * A tail that resumes after seq N gets every wanted event after N from the ring. When the ring no
+ * longer reaches back to N (it was evicted, or the server restarted) the tail gets one `gap`
+ * event first: the client fills the hole with a query, since everything older is in blocks or
+ * soon will be.
+ */
+#[atomic]
+public class TailFeed
+{
+    private nexus::Mailbox<TailJob> $mail;
+    private TailState $state;
+
+    public constructor(Directory $directory, int64 $bytes)
+    {
+        $state = TailState($directory, $bytes);
+        $this->state = $state;
+        $this->mail = nexus::Mailbox<TailJob>(function[$state](TailJob $job) : void {
+            $state->run($job);
+        });
+    }
+
+    /**
+     * An accepted group of journal records: the engine's listener.
+     */
+    public function take(const array<Record>& $records) : void
+    {
+        array<Entry> $entries = [];
+        foreach ($records as const &$r) {
+            foreach ($r->events as const &$e) {
+                $entries[] = Entry($r->service, $e, ($e->weight() as int64) + 64);
+            }
+        }
+        if ($entries->empty()) {
+            return;
+        }
+        $this->mail->put(.group(mv $entries));
+    }
+
+    /**
+     * Says that seqs up to `$seq` are not in the ring (they came before this server started), so
+     * a tail resuming from before gets a `gap`.
+     */
+    public function floor(uint64 $seq) : void
+    {
+        $this->mail->put(.floor($seq));
+    }
+
+    /**
+     * The event stream of `GET /api/tail`: a `hello` with the newest seq, then the wanted events
+     * after `$after` (the client's `Last-Event-ID`), or when it gives none the newest `$backlog`
+     * wanted events in the ring, then every wanted event as it is accepted.
+     */
+    public function stream(Filter $filter, uint64 $after, int64 $backlog) : nexus::Response
+    {
+        nexus::Mailbox<TailJob> $mail = $this->mail;
+        return nexus::Response(events: function[$mail, $filter, $after, $backlog](nexus::EventStream $s) : void {
+            $mail->put(.join($s, $filter, $after, $backlog));
+        }, closed: function[$mail](nexus::EventStream $s) : void {
+            $mail->put(.leave($s->id()));
+        });
+    }
+
+    /**
+     * The newest `$limit` events in the ring that `$filter` wants, newest first: what was accepted
+     * lately, published in blocks or not yet.
+     */
+    public function recent(const Filter& $filter, int64 $limit) : array<Hit>
+    {
+        return $this->state->recent($filter, $limit);
+    }
+
+    /**
+     * How many tails are open.
+     */
+    public function count() : int64
+    {
+        return $this->state->count();
+    }
+
+    /**
+     * Waits until every group and join handed over so far reached the streams, for tests.
+     */
+    public function settle() : void
+    {
+        $this->mail->settle();
+        $this->state->settle();
+    }
+
+    /**
+     * Ends every tail, when the server stops.
+     */
+    public function close() : void
+    {
+        $this->mail->put(.closeAll);
+    }
+}
+
+/**
+ * The ring and the subscribers, changed only on the feed's own thread; `recent` and `count`
+ * read them under the same lock from request threads.
+ */
+#[atomic]
+internal class TailState
+{
+    private Directory $directory;
+    private int64 $limit;
+    private std::thread::mutex<Ring> $ring = std::thread::mutex<Ring>(Ring());
+    private std::thread::mutex<array<Subscriber>> $subs = std::thread::mutex<array<Subscriber>>(array<Subscriber>());
+    private nexus::Spools $spools = nexus::Spools(512);
+    private map<int64, string> $names = map<int64, string>();
+
+    public constructor(Directory $directory, int64 $limit)
+    {
+        $this->directory = $directory;
+        $this->limit = $limit;
+    }
+
+    public function run(TailJob $job) : void
+    {
+        $this->reap();
+        match ($job) {
+            TailJob::group($entries) => {
+                $this->publish($entries);
+            },
+            TailJob::join($s, $filter, $after, $backlog) => {
+                $this->join($s, $filter, $after, $backlog);
+            },
+            TailJob::leave($id) => {
+                $this->drop($id);
+                $this->spools->forget($id);
+            },
+            TailJob::floor($seq) => {
+                std::thread::locked<Ring> $held = $this->ring->lock();
+                if ($seq > $held->value->floor) {
+                    $held->value->floor = $seq;
+                }
+            },
+            TailJob::closeAll => {
+                array<Subscriber> $all = [];
+                {
+                    std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+                    $all = $held->value;
+                    $held->value = array<Subscriber>();
+                }
+                foreach ($all as const &$sub) {
+                    $this->end($sub->stream);
+                }
+            },
+        }
+    }
+
+    public function recent(const Filter& $filter, int64 $limit) : array<Hit>
+    {
+        string $needle = $filter->query->needle();
+        array<Hit> $out = [];
+        std::thread::locked<Ring> $held = $this->ring->lock();
+        const Ring& $r = &$held->value;
+        usize $i = $r->entries->count();
+        while ($i > $r->head && ($out->count() as int64) < $limit) {
+            $i--;
+            const Entry& $e = &$r->entries[$i];
+            if ($filter->wants($e->service, $e->event, $needle)) {
+                $out[] = Hit($e->service, $e->event);
+            }
+        }
+        return $out;
+    }
+
+    public function count() : int64
+    {
+        std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+        return $held->value->count() as int64;
+    }
+
+    public function settle() : void
+    {
+        $this->spools->settle();
+        $this->reap();
+    }
+
+    private function publish(const array<Entry>& $entries) : void
+    {
+        {
+            std::thread::locked<Ring> $held = $this->ring->lock();
+            foreach ($entries as const &$e) {
+                $held->value->push($e, $this->limit);
+            }
+        }
+        array<Subscriber> $subs = [];
+        {
+            std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+            $subs = $held->value;
+        }
+        foreach ($subs as const &$sub) {
+            array<nexus::ServerEvent> $out = [];
+            foreach ($entries as const &$e) {
+                if ($sub->filter->wants($e->service, $e->event, $sub->needle)) {
+                    $out[] = $this->event($e->service, $e->event);
+                }
+            }
+            if ($out->empty()) {
+                continue;
+            }
+            $this->offer($sub->stream, mv $out);
+        }
+    }
+
+    private function join(nexus::EventStream $s, const Filter& $filter, uint64 $after, int64 $backlog) : void
+    {
+        string $needle = $filter->query->needle();
+        array<nexus::ServerEvent> $out = [];
+        array<nexus::ServerEvent> $older = [];
+        {
+            std::thread::locked<Ring> $held = $this->ring->lock();
+            const Ring& $r = &$held->value;
+            uint64 $newest = $r->floor;
+            if ($r->entries->count() > $r->head) {
+                $newest = $r->entries[$r->entries->count() - 1]->event->seq;
+            }
+            $out[] = nexus::ServerEvent(json: json::object(['seq' => $newest as int64, 'floor' => $r->floor as int64]), $event: 'hello');
+            if ($after > 0 && $after < $r->floor) {
+                $out[] = nexus::ServerEvent(json: json::object(['after' => $after as int64, 'floor' => $r->floor as int64]), $event: 'gap');
+            }
+            if ($after > 0) {
+                usize $i = $r->head;
+                while ($i < $r->entries->count()) {
+                    const Entry& $e = &$r->entries[$i];
+                    if ($e->event->seq > $after && $filter->wants($e->service, $e->event, $needle)) {
+                        $out[] = $this->event($e->service, $e->event);
+                    }
+                    $i++;
+                }
+            } else if ($backlog > 0) {
+                // the newest wanted ones, collected backwards, sent oldest first
+                usize $i = $r->entries->count();
+                while ($i > $r->head && ($older->count() as int64) < $backlog) {
+                    $i--;
+                    const Entry& $e = &$r->entries[$i];
+                    if ($filter->wants($e->service, $e->event, $needle)) {
+                        $older[] = $this->event($e->service, $e->event);
+                    }
+                }
+            }
+        }
+        usize $k = $older->count();
+        while ($k > 0) {
+            $k--;
+            $out[] = $older[$k];
+        }
+        {
+            std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+            $held->value->push(Subscriber($s, $filter, $needle));
+        }
+        $this->offer($s, mv $out);
+    }
+
+    private function event(int64 $service, const Event& $e) : nexus::ServerEvent
+    {
+        if (!$this->names->has($service)) {
+            string $name = "{$service}";
+            Service? $found = $this->directory->byId($service);
+            if ($found != null) {
+                Service $sv = guard $found;
+                $name = $sv->name;
+            }
+            $this->names[$service] = $name;
+        }
+        string $id = "{$e->seq}";
+        return nexus::ServerEvent(json: Render::event(Hit($service, $e), $this->names->get($service)), $event: 'log', $id: $id);
+    }
+
+    // queues `$events` on the spool of `$s`: a tail too far behind is closed, a gone one dropped
+    private function offer(nexus::EventStream $s, array<nexus::ServerEvent> $events) : void
+    {
+        nexus::Spooled $put = $this->spools->put($s->id(), function[$s, $events]() : bool {
+            foreach ($events as const &$e) {
+                if (!$s->open() || !$s->send($e)) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        match ($put) {
+            nexus::Spooled::queued => {},
+            nexus::Spooled::full => {
+                $this->drop($s->id());
+                $this->end($s);
+            },
+            nexus::Spooled::gone => {
+                $this->drop($s->id());
+                $this->spools->forget($s->id());
+            },
+        }
+    }
+
+    private function end(nexus::EventStream $s) : void
+    {
+        $this->spools->shut($s->id(), function[$s]() : void {
+            $s->close();
+        });
+    }
+
+    private function drop(int64 $id) : void
+    {
+        std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+        usize $i = 0;
+        while ($i < $held->value->count()) {
+            if ($held->value[$i]->stream->id() == $id) {
+                $held->value->remove($i);
+                return;
+            }
+            $i++;
+        }
+    }
+
+    private function reap() : void
+    {
+        foreach ($this->spools->failed() as $id) {
+            $this->drop($id);
+            $this->spools->forget($id);
+        }
+    }
+}
+
+/**
+ * The newest accepted events, oldest first from `head`, within a byte budget. `floor` is the
+ * newest seq the ring cannot answer for: everything after it that was accepted is here.
+ */
+internal struct Ring
+{
+    public array<Entry> $entries = [];
+    public usize $head = 0;
+    public int64 $bytes = 0;
+    public uint64 $floor = 0;
+
+    public function push(const Entry& $e, int64 $limit) : void
+    {
+        $this->entries->push($e);
+        $this->bytes = $this->bytes + $e->weight;
+        while ($this->bytes > $limit && $this->head < $this->entries->count()) {
+            int64 $w = $this->entries[$this->head]->weight;
+            uint64 $seq = $this->entries[$this->head]->event->seq;
+            $this->bytes = $this->bytes - $w;
+            $this->floor = $seq;
+            $this->head++;
+        }
+        // drop the evicted front once it is half the array
+        if ($this->head > 1024 && $this->head * 2 > $this->entries->count()) {
+            array<Entry> $kept = [];
+            usize $i = $this->head;
+            while ($i < $this->entries->count()) {
+                $kept->push($this->entries[$i]);
+                $i++;
+            }
+            $this->entries = mv $kept;
+            $this->head = 0;
+        }
+    }
+}

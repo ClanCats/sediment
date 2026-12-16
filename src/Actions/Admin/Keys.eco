@@ -1,0 +1,122 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Inputs::NewKey;
+use Sediment::Services::{Directory, Keys, Service};
+
+/**
+ * A stored token as the token lists show it: never its hash.
+ */
+public struct TokenJson
+{
+    public static function of(const nexus::auth::StoredToken& $t) : json::Value
+    {
+        json::Value $o = json::object();
+        $o['id'] = $t->id;
+        $o['name'] = $t->name;
+        $o['created_at'] = $t->createdAt->unix_secs();
+        if ($t->expiresAt != null) {
+            std::time::timestamp $e = guard $t->expiresAt;
+            $o['expires_at'] = $e->unix_secs();
+        } else {
+            $o['expires_at'] = json::Value::nil();
+        }
+        return $o;
+    }
+}
+
+/**
+ * `GET /api/admin/keys`: every ingest token, with its service.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListKeys : nexus::Action
+{
+    private CatalogTokens $tokens;
+    private Directory $directory;
+
+    public constructor(CatalogTokens $tokens, Directory $directory)
+    {
+        $this->tokens = $tokens;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        json::Value $out = json::arr();
+        foreach ($all as const &$t) {
+            int64 $sid = match (Subject::parse($t->subject)) {
+                .service($id) => $id,
+                else => 0,
+            };
+            if ($sid == 0) {
+                continue;
+            }
+            json::Value $o = TokenJson::of($t);
+            string $name = "{$sid}";
+            Service? $s = $this->directory->byId($sid);
+            if ($s != null) {
+                Service $sv = guard $s;
+                $name = $sv->name;
+            }
+            $o['service'] = $name;
+            $out[] = $o;
+        }
+        return .ok(nexus::Response(json: json::object(['keys' => $out])));
+    }
+}
+
+/**
+ * `POST /api/admin/keys`: a new ingest token for a service (made when it does not exist). The
+ * token's text is in this answer only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateKey : nexus::Action
+{
+    private Keys $keys;
+
+    public constructor(Keys $keys)
+    {
+        $this->keys = $keys;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewKey> $in) : result<nexus::Response, nexus::Problem>
+    {
+        string $name = $in->value->name;
+        if ($name->empty()) {
+            $name = $in->value->service;
+        }
+        string $token = try $this->keys->issue($in->value->service, $name);
+        return .ok(nexus::Response(json: json::object(['token' => $token, 'service' => $in->value->service, 'name' => $name]), status: 201));
+    }
+}
+
+/**
+ * `DELETE /api/admin/keys/{id}`: the producer using it gets 401 from its next batch.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class RevokeKey : nexus::Action
+{
+    private CatalogTokens $tokens;
+
+    public constructor(CatalogTokens $tokens)
+    {
+        $this->tokens = $tokens;
+    }
+
+    public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
+    {
+        nexus::auth::StoredToken $t = guard $this->tokens->find($id)->or(null) else {
+            return .error(.notFound("token {$id}"));
+        };
+        bool $ingest = match (Subject::parse($t->subject)) {
+            .service($sid) => true,
+            else => false,
+        };
+        if (!$ingest) {
+            return .error(.notFound("ingest token {$id}"));
+        }
+        try $this->tokens->remove($id);
+        return .ok(nexus::Response::noContent());
+    }
+}

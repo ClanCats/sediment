@@ -1,0 +1,688 @@
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+/* opera: a tight macOS app with a HUD edge. Dark is designed first; light is a full theme. The
+   shadcn names (background, foreground, primary, muted, accent…) keep shadcn's meaning: `primary`
+   is the one signal hue (cyan), `accent` the hover/active fill, `muted` the raised fill. Corners
+   are 2px on controls and 3px on panels, never more. Theme is resolved in lib/prefs.ts and always
+   written to <html data-theme>. */
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #0b0c0e;
+  --background: #111214;
+  --foreground: #e6e8eb;
+  --card: #111214;
+  --card-foreground: #e6e8eb;
+  --popover: #17181b;
+  --popover-foreground: #e6e8eb;
+  --primary: #5ec8d8;
+  --primary-foreground: #061a1e;
+  --secondary: #17181b;
+  --secondary-foreground: #e6e8eb;
+  --muted: #17181b;
+  --muted-foreground: #9aa0a6;
+  --faint: #878d94;
+  --accent: #1f2125;
+  --accent-foreground: #e6e8eb;
+  --destructive: #f0707a;
+  --border: #24262b;
+  --rule: #1a1c1f;
+  --input: #34373d;
+  --ring: #5ec8d8;
+  --positive: #4fc38a;
+  --warning: #e5a85a;
+  --negative: #f0707a;
+  --code: #0d0e10;
+  --tag-neutral-bg: #1f2125; --tag-neutral-ink: #c8cdd2;
+  --tag-signal-bg: #0f2a2f; --tag-signal-ink: #8fe0ec;
+  --tag-positive-bg: #12291d; --tag-positive-ink: #8ee0b5;
+  --tag-warning-bg: #2e2312; --tag-warning-ink: #f2c98d;
+  --tag-negative-bg: #33171a; --tag-negative-ink: #ffb3b8;
+  --sidebar: #0b0c0e;
+  --sidebar-foreground: #e6e8eb;
+  --sidebar-primary: #5ec8d8;
+  --sidebar-primary-foreground: #061a1e;
+  --sidebar-accent: #1f2125;
+  --sidebar-accent-foreground: #e6e8eb;
+  --sidebar-border: #24262b;
+  --sidebar-ring: #5ec8d8;
+  --radius: 3px;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --ground: #ececee;
+  --background: #ffffff;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --popover: #ffffff;
+  --popover-foreground: #1d1d1f;
+  --primary: #0b7285;
+  --primary-foreground: #ffffff;
+  --secondary: #f6f6f7;
+  --secondary-foreground: #1d1d1f;
+  --muted: #f6f6f7;
+  --muted-foreground: #5f6368;
+  --faint: #6b6f74;
+  --accent: #e4e5e8;
+  --accent-foreground: #1d1d1f;
+  --destructive: #c4242a;
+  --border: #dcdde0;
+  --rule: #ececee;
+  --input: #c9cbcf;
+  --ring: #0b7285;
+  --positive: #247b50;
+  --warning: #92400e;
+  --negative: #c4242a;
+  --code: #f4f5f6;
+  --tag-neutral-bg: #ececee; --tag-neutral-ink: #353739;
+  --tag-signal-bg: #e0f1f4; --tag-signal-ink: #0b4f5c;
+  --tag-positive-bg: #dcfae5; --tag-positive-ink: #04250e;
+  --tag-warning-bg: #fff3dc; --tag-warning-ink: #7a3a0c;
+  --tag-negative-bg: #ffedea; --tag-negative-ink: #831c1e;
+  --sidebar: #ececee;
+  --sidebar-foreground: #1d1d1f;
+  --sidebar-primary: #0b7285;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #dfe0e3;
+  --sidebar-accent-foreground: #1d1d1f;
+  --sidebar-border: #dcdde0;
+  --sidebar-ring: #0b7285;
+}
+
+@theme inline {
+  --font-sans: system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --color-ground: var(--ground);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-rule: var(--rule);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-positive: var(--positive);
+  --color-warning: var(--warning);
+  --color-negative: var(--negative);
+  --color-code: var(--code);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* the user's rule: nothing rounder than 3px */
+  --radius-*: initial;
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 3px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --radius-2xl: 3px;
+  --radius-3xl: 3px;
+  --radius-4xl: 3px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  input[type='checkbox'] {
+    accent-color: var(--primary);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+}
+
+/* ---- HUD devices ---------------------------------------------------------------------------- */
+
+/* small caps section label: sidebar groups, pane and card headers, readouts, the status bar */
+.hud-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* a 1px dot every 16px, on empty canvases only (an SVG pattern, one per theme) */
+.hud-grid {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect x='0' y='0' width='1' height='1' fill='%232a2c31'/%3E%3C/svg%3E");
+}
+[data-theme='light'] .hud-grid {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23d2d3d7'/%3E%3C/svg%3E");
+}
+
+/* a row's control that waits for its row (.group): shown while the row is hovered or holds the
+   focus, and always where nothing hovers (a phone) */
+.reveal {
+  opacity: 0;
+}
+/* in a list of things that can be removed: there to be found, full once the row is pointed at */
+.reveal-soft {
+  opacity: 0.45;
+}
+.group:hover .reveal,
+.group:focus-within .reveal,
+.group:hover .reveal-soft,
+.group:focus-within .reveal-soft {
+  opacity: 1;
+}
+@media (hover: none) {
+  .reveal,
+  .reveal-soft {
+    opacity: 1;
+  }
+}
+
+/* the one selection rule: active fill and a 2px signal edge on the left */
+.hud-selected {
+  position: relative;
+  background: var(--accent);
+  color: var(--foreground);
+}
+.hud-selected::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--primary);
+}
+
+/* corner ticks: four 7px L-corners, faint at rest, signal while something inside has focus */
+.hud-ticks {
+  position: relative;
+}
+.hud-ticks > .ticks {
+  pointer-events: none;
+  position: absolute;
+  inset: -1px;
+  --tick: var(--input);
+}
+.hud-ticks > .ticks > i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 0 solid var(--tick);
+}
+.hud-ticks > .ticks > i:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-top-width: 1px;
+  border-left-width: 1px;
+}
+.hud-ticks > .ticks > i:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-top-width: 1px;
+  border-right-width: 1px;
+}
+.hud-ticks > .ticks > i:nth-child(3) {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1px;
+  border-left-width: 1px;
+}
+.hud-ticks > .ticks > i:nth-child(4) {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1px;
+  border-right-width: 1px;
+}
+.hud-ticks:focus-within > .ticks,
+.hud-ticks[data-lit] > .ticks {
+  --tick: var(--primary);
+}
+
+/* corner ticks on keys: the same L-corners as .hud-ticks, grown in on hover and focus. Ghost and
+   link buttons stay without. */
+[data-slot='button']:is([data-variant='default'], [data-variant='outline'], [data-variant='secondary'], [data-variant='destructive']) {
+  --tick: var(--primary);
+  --tick-len: 5px;
+  --tick-now: 0px;
+}
+[data-slot='button'][data-variant='destructive'] {
+  --tick: var(--negative);
+}
+[data-slot='button'][data-size^='icon'] {
+  --tick-len: 3px;
+}
+[data-slot='button']:is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
+  --tick-now: var(--tick-len);
+}
+[data-slot='button']:is([data-variant='default'], [data-variant='outline'], [data-variant='secondary'], [data-variant='destructive'])::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick));
+  background-position: top left, top left, top right, top right, bottom left, bottom left, bottom right, bottom right;
+  background-size:
+    var(--tick-now) 1px, 1px var(--tick-now),
+    var(--tick-now) 1px, 1px var(--tick-now),
+    var(--tick-now) 1px, 1px var(--tick-now),
+    var(--tick-now) 1px, 1px var(--tick-now);
+  background-repeat: no-repeat;
+  transition: background-size 120ms ease-out;
+}
+
+/* status LEDs */
+.led {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--led, var(--faint));
+}
+.led[data-kind='waiting'] {
+  --led: var(--warning);
+  animation: led-blink 1.2s steps(2, jump-none) infinite;
+}
+.led[data-kind='ready'] {
+  --led: var(--positive);
+}
+.led[data-kind='off'] {
+  --led: var(--faint);
+}
+.led[data-kind='failed'] {
+  --led: var(--negative);
+}
+@keyframes led-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* a blinking caret after loading text */
+.caret::after {
+  content: '_';
+  animation: led-blink 1s steps(2, jump-none) infinite;
+}
+
+/* what floats (menus, popovers, selects, dialogs) gets an edge and the one allowed shadow */
+[data-slot='popover-content'],
+[data-slot='dropdown-menu-content'],
+[data-slot='dropdown-menu-sub-content'],
+[data-slot='select-content'],
+[data-slot='dialog-content'] {
+  border-radius: 3px;
+  --tw-ring-color: var(--input);
+  box-shadow:
+    0 0 0 1px var(--input),
+    0 16px 40px -8px rgb(0 0 0 / 0.45);
+}
+[data-theme='light'] [data-slot='popover-content'],
+[data-theme='light'] [data-slot='dropdown-menu-content'],
+[data-theme='light'] [data-slot='dropdown-menu-sub-content'],
+[data-theme='light'] [data-slot='select-content'],
+[data-theme='light'] [data-slot='dialog-content'] {
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 16px 40px -12px rgb(0 0 0 / 0.18);
+}
+
+/* ---- agent text --------------------------------------------------------------------------- */
+
+.prose-agent {
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.prose-agent p {
+  margin: 0 0 0.7em;
+}
+.prose-agent p:last-child {
+  margin-bottom: 0;
+}
+.prose-agent ul,
+.prose-agent ol {
+  margin: 0 0 0.7em;
+  padding-left: 1.3em;
+}
+.prose-agent ul {
+  list-style: square;
+}
+.prose-agent ol {
+  list-style: decimal;
+}
+.prose-agent code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--muted);
+  padding: 0.05em 0.3em;
+  border-radius: 2px;
+}
+.prose-agent pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  background: var(--code);
+  border: 1px solid var(--rule);
+  box-shadow: inset 2px 0 0 var(--border);
+  padding: 10px 12px;
+  border-radius: 2px;
+  overflow-x: auto;
+  margin: 0 0 0.7em;
+}
+.prose-agent pre code {
+  background: none;
+  padding: 0;
+}
+.prose-agent a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-agent h1,
+.prose-agent h2,
+.prose-agent h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 1em 0 0.35em;
+}
+.prose-agent li > ul,
+.prose-agent li > ol {
+  margin: 0.25em 0 0.25em;
+}
+.prose-agent hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 1em 0;
+}
+.prose-agent blockquote {
+  margin: 0 0 0.7em;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+.prose-agent .md-table {
+  overflow-x: auto;
+  margin: 0 0 0.8em;
+}
+.prose-agent table {
+  border-collapse: collapse;
+  font-size: 0.93em;
+  min-width: 50%;
+}
+.prose-agent th,
+.prose-agent td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.35em 0.9em 0.35em 0;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-agent th {
+  font-weight: 600;
+  border-bottom-color: var(--border);
+}
+.prose-agent li.md-task {
+  list-style: none;
+  margin-left: -1.3em;
+}
+.prose-agent .md-check {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.5em;
+  vertical-align: -0.08em;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+.prose-agent .md-check[data-done] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+/* ---- motion ------------------------------------------------------------------------------- */
+
+/* short and small: nothing travels more than 4px or takes longer than a fifth of a second */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+/* something that just arrived; `--delay` staggers a list. Backwards only: once played, nothing of
+   it stays on the element (no transform left to trap fixed or sticky children) */
+.enter {
+  animation: rise var(--dur) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+/* opacity only: whole screens, and text that changes in place (key it to replay) */
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.fade {
+  animation: fade var(--dur-fast) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+/* on its way out (lib/presence.ts keeps it drawn until this has played) */
+@keyframes fall {
+  to {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.leave {
+  pointer-events: none;
+  animation: fall var(--dur-fast) var(--ease-out) both;
+}
+
+/* a fold's body: its height grows from nothing and back (kit/Fold.tsx) */
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.fold > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.fold[data-state='opening'] {
+  animation: fold-open var(--dur) var(--ease-out) both;
+}
+.fold[data-state='closing'] {
+  animation: fold-close var(--dur) var(--ease-out) both;
+}
+@keyframes fold-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes fold-close {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* the selection's signal edge grows in */
+.hud-selected::before {
+  animation: edge-in 160ms var(--ease-out) both;
+}
+@keyframes edge-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* status lights settle from one state to the next; focus ticks fade in */
+.led {
+  transition: background-color var(--dur);
+}
+/* a light that comes to rest settles in instead of switching */
+.led[data-kind='ready'] {
+  animation: led-settle 400ms var(--ease-out);
+}
+@keyframes led-settle {
+  from {
+    opacity: 0.35;
+  }
+}
+.hud-ticks > .ticks > i {
+  transition: border-color var(--dur-fast);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* sediment: a note read as text (the preview), a bit larger than agent text */
+.prose-note {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.prose-note .md-check {
+  padding: 0;
+  background: transparent;
+}
+.prose-note .md-check[data-done] {
+  background: var(--primary);
+}
+.md-wiki {
+  color: var(--primary);
+  border-bottom: 1px dotted var(--primary);
+  cursor: pointer;
+}
+
+/* the markdown editor: the page's own type and colours, no chrome */
+.note-editor .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 14px;
+}
+.note-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.note-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.65;
+  padding: 14px 0 40vh;
+}
+.note-editor .cm-content {
+  padding: 0 20px;
+  caret-color: var(--primary);
+}
+.note-editor .cm-cursor {
+  border-left-color: var(--primary);
+}
+.note-editor .cm-selectionBackground,
+.note-editor .cm-focused .cm-selectionBackground,
+.note-editor .cm-content ::selection {
+  background: color-mix(in srgb, var(--primary) 25%, transparent) !important;
+}
+.note-editor .cm-activeLine {
+  background: transparent;
+}
+.note-editor .cm-placeholder {
+  color: var(--faint);
+}
+.note-editor .cm-tooltip {
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.note-editor .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.note-editor .cm-tooltip-autocomplete ul {
+  font-family: inherit;
+  font-size: 12.5px;
+}
+.note-editor .tok-heading {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.note-editor .tok-emphasis {
+  font-style: italic;
+}
+.note-editor .tok-strong {
+  font-weight: 600;
+}
+.note-editor .tok-link,
+.note-editor .tok-url {
+  color: var(--primary);
+}
+.note-editor .tok-monospace {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  color: var(--tag-signal-ink);
+}
+.note-editor .tok-meta,
+.note-editor .tok-processingInstruction {
+  color: var(--faint);
+}
+.note-editor .cm-hashtag {
+  font-weight: 500;
+}
+.note-editor .tok-quote {
+  color: var(--muted-foreground);
+}

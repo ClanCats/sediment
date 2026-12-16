@@ -1,0 +1,12 @@
+namespace Sediment::Actions::Web;
+
+/**
+ * the sediment mark, for the browser tab.
+ */
+public class Favicon : nexus::Action
+{
+    public function handle(nexus::Payload& $payload) : nexus::Response
+    {
+        return Sediment::Web::Static::serve($payload, 'favicon.svg');
+    }
+}

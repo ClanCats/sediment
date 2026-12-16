@@ -1,0 +1,135 @@
+/**
+ * Reading and managing: redaction rules set through the admin API mask events before they are
+ * stored, readers see only their services (query, tail, MCP), admin routes refuse readers, and
+ * the MCP tools answer from storage and from the tail's memory.
+ */
+
+use ecotest::expect;
+use Sediment::Services::{Keys, Role, User, Users};
+
+/**
+ * A reader limited to service `web`, with a personal token; `web` gets an ingest token too.
+ */
+internal function reader(World $w) : string
+{
+    string $web = guard $w->app->kernel->services->get<Keys>()->issue('web', 'test') else {
+        die('no web token');
+    };
+    $w->app->api()->bearer($web)->post('/api/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200);
+    Users $users = $w->app->kernel->services->get<Users>();
+    array<int64> $scope = [$w->service('web')];
+    User $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
+        die('no reader');
+    };
+    string $token = guard $users->token($u->id, 'test') else {
+        die('no reader token');
+    };
+    return $token;
+}
+
+/**
+ * Calls MCP tool `$name` with `$args` (JSON) as the bearer of `$api`; the JSON-RPC answer.
+ */
+internal function tool(ecotest::http::Api $api, const string& $name, const string& $args) : json::Value
+{
+    string $body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"{$name}\",\"arguments\":{$args}}}";
+    return $api->with('Accept', 'application/json, text/event-stream')->post('/mcp', json: $body)->status(200)->document();
+}
+
+#[group: "integration"]
+test redaction_rules_mask_events_before_they_are_stored
+{
+    World $w = World();
+    $w->api->patch('/api/admin/services/billing', json: '{"redact":[{"pattern":"card=[0-9]+","replace":"card=***"}]}')->status(200);
+    $w->api->patch('/api/admin/services/billing', json: '{"redact":[{"pattern":"(("}]}')->status(422);
+    int64 $last = $w->send('{"events":[{"msg":"paid with card=4111111111111111","attrs":{"note":"card=5500000000000004 ok"}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    json::Value $e = $w->events()->at(0) ?? json::object();
+    expect($e->get('message')?->asStr() ?? '')->is('paid with card=***');
+    expect(($e->get('attrs') ?? json::object())->get('note')?->asStr() ?? '')->is('card=*** ok');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_reader_sees_only_the_services_they_are_limited_to
+{
+    World $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"billing event"}]}')->get('last_seq')?->asInt() ?? 0;
+    string $token = reader($w);
+    expect($w->settle('billing', $last))->yes();
+    expect($w->settle('web', $last + 1))->yes();
+    ecotest::http::Api $r = $w->app->api()->bearer($token);
+    json::Value $all = $r->get('/api/events')->status(200)->document();
+    json::Value $events = $all->get('events') ?? json::arr();
+    expect($events->asArray()?->count() ?? 0)->is(1 as usize);
+    expect(($events->at(0) ?? json::object())->get('service')?->asStr() ?? '')->is('web');
+    ordered_map<string, string> $billing = ['service' => 'billing'];
+    $r->get('/api/tail', query: $billing)->status(403);
+    json::Value $refused = tool($r, 'search_logs', '{"service":"billing"}');
+    expect(($refused->get('result') ?? json::object())->get('isError')?->asBool() ?? false)->yes();
+    json::Value $services = $r->get('/api/services')->status(200)->document();
+    expect(($services->get('services') ?? json::arr())->asArray()?->count() ?? 0)->is(1 as usize);
+    $w->stop();
+}
+
+#[group: "integration"]
+test admin_routes_refuse_readers_and_ingest_tokens
+{
+    World $w = World();
+    string $token = reader($w);
+    $w->app->api()->bearer($token)->get('/api/admin/users')->status(403);
+    $w->ingest->get('/api/admin/users')->status(403);
+    $w->ingest->get('/api/events')->status(403);
+    $w->api->get('/api/admin/users')->status(200);
+    // an admin keeps their own role
+    $w->api->patch('/api/admin/users/1', json: '{"role":"reader"}')->status(409);
+    $w->stop();
+}
+
+#[group: "integration"]
+test admins_manage_users_and_ingest_tokens
+{
+    World $w = World();
+    $w->api->post('/api/admin/users', json: '{"email":"new@example.com","password":"a long enough password","role":"reader","services":["billing"]}')->status(201)->json('role', 'reader');
+    json::Value $users = $w->api->get('/api/admin/users')->status(200)->document();
+    string $listed = json::dump($users);
+    expect($listed->contains('service_names":["billing"]'))->yes();
+    $w->api->post('/api/admin/users', json: '{"email":"x@example.com","password":"a long enough password","services":["nope"]}')->status(422);
+    json::Value $made = $w->api->post('/api/admin/keys', json: '{"service":"search","name":"search-1"}')->status(201)->document();
+    string $key = $made->get('token')?->asStr() ?? '';
+    ecotest::http::Api $producer = $w->app->api()->bearer($key);
+    $producer->post('/api/ingest', json: '{"events":[{"msg":"hi"}]}')->status(200);
+    json::Value $keys = $w->api->get('/api/admin/keys')->status(200)->document();
+    string $id = '';
+    foreach (($keys->get('keys') ?? json::arr())->asArray() ?? array<json::Value>() as const &$k) {
+        if (($k->get('name')?->asStr() ?? '') == 'search-1') {
+            $id = $k->get('id')?->asStr() ?? '';
+        }
+    }
+    expect($id->empty())->no();
+    $w->api->delete("/api/admin/keys/{$id}")->status(204);
+    $producer->post('/api/ingest', json: '{"events":[{"msg":"again"}]}')->status(401);
+    $w->stop();
+}
+
+#[group: "integration"]
+test mcp_tools_answer_from_storage_and_from_the_tail
+{
+    World $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"charge failed","level":"error","req":"r7","attrs":{"user":42}},{"msg":"fine","req":"r8"}]}')->get('last_seq')?->asInt() ?? 0;
+    // the tail has them at once, before any block is published
+    json::Value $recent = tool($w->api, 'tail_recent', '{"sev":"error"}');
+    json::Value $rs = (($recent->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
+    expect($rs->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->settle('billing', $last))->yes();
+    json::Value $found = tool($w->api, 'search_logs', '{"attrs":{"user":42}}');
+    json::Value $fs = (($found->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
+    expect($fs->asArray()?->count() ?? 0)->is(1 as usize);
+    expect(($fs->at(0) ?? json::object())->get('message')?->asStr() ?? '')->is('charge failed');
+    json::Value $trace = tool($w->api, 'get_trace', '{"trace":"r8"}');
+    json::Value $ts = (($trace->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
+    expect($ts->asArray()?->count() ?? 0)->is(1 as usize);
+    json::Value $stats = tool($w->api, 'service_stats', '{"service":"billing"}');
+    expect((($stats->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events')?->asInt() ?? 0)->is(2 as int64);
+    $w->stop();
+}

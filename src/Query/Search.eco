@@ -1,0 +1,305 @@
+namespace Sediment::Query;
+
+use std::fs;
+use std::thread;
+use std::time;
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Event;
+use Sediment::Native::File;
+use Sediment::Store::Blocks;
+
+/**
+ * A block a query may have to open.
+ */
+public struct Candidate
+{
+    public int64 $id;
+    public int64 $service;
+    public string $path;
+    public int64 $offset;
+    public int64 $length;
+    public int64 $minT;
+    public int64 $maxT;
+    public int64 $raw;
+}
+
+/**
+ * One page of results, and what it cost.
+ */
+public struct Page
+{
+    public array<Hit> $hits = [];
+
+    /**
+     * Where the next page starts; null when this one is the last.
+     */
+    public Cursor? $next = null;
+
+    /**
+     * True when a budget ran out before every candidate block was read: newer (or older) events
+     * may exist that this page does not have.
+     */
+    public bool $partial = false;
+    public string $reason = '';
+    public int64 $candidates = 0;
+    public int64 $opened = 0;
+    public int64 $scanned = 0;
+    public array<string> $errors = [];
+
+    public const function stats() : json::Value
+    {
+        return json::object(['candidates' => $this->candidates, 'opened' => $this->opened, 'scanned_bytes' => $this->scanned]);
+    }
+}
+
+internal struct Found
+{
+    public array<Hit> $hits = [];
+    public string $error = '';
+}
+
+/**
+ * Runs queries over the published blocks. The catalog picks the candidate blocks (service, time
+ * range, severity mask); they are read newest first (or oldest first), a wave of them at a time on
+ * as many threads as there are workers, decompressed and matched exactly. A query stops as soon as
+ * no unread block can hold anything better than the page it has, or when a budget (bytes read,
+ * time) runs out, in which case the page says so. Queries beyond `SEDIMENT_WORKERS` at once wait.
+ */
+#[atomic]
+public class Search
+{
+    private Catalog $catalog;
+    private int64 $maxBytes;
+    private time::duration $timeout;
+    private int64 $workers;
+    private thread::mutex<int64> $active = thread::mutex<int64>(0);
+    private thread::condition $free = thread::condition();
+
+    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers)
+    {
+        $this->catalog = $catalog;
+        $this->maxBytes = $maxBytes;
+        $this->timeout = $timeout;
+        $this->workers = $workers;
+        if ($this->workers <= 0) {
+            $this->workers = (thread::concurrency() / 2) as int64;
+            if ($this->workers < 1) {
+                $this->workers = 1;
+            }
+        }
+    }
+
+    /**
+     * Runs `$q` over the services in `$visible` (the reader's; empty means none).
+     */
+    public function run(const Query& $q, const array<int64>& $visible) : result<Page, string>
+    {
+        array<int64> $services = [];
+        if ($q->services->empty()) {
+            $services = $visible;
+        } else {
+            foreach ($q->services as $s) {
+                foreach ($visible as $v) {
+                    if ($s == $v) {
+                        $services[] = $s;
+                        break;
+                    }
+                }
+            }
+        }
+        if ($services->empty()) {
+            return .ok(Page());
+        }
+        $this->enter();
+        result<Page, string> $r = $this->scan($q, $services);
+        $this->leave();
+        return $r;
+    }
+
+    private function scan(const Query& $q, const array<int64>& $services) : result<Page, string>
+    {
+        time::instant $deadline = time::instant::now() + $this->timeout;
+        int64 $limit = $q->limit;
+        if ($limit < 1) { $limit = 1; }
+        if ($limit > 5000) { $limit = 5000; }
+
+        string $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
+        array<sqlite::Value> $args = [];
+        usize $i = 0;
+        while ($i < $services->count()) {
+            if ($i > 0) {
+                $sql->append(', ');
+            }
+            $sql->append('?');
+            $args[] = .int($services[$i]);
+            $i++;
+        }
+        $sql->append(') AND (b.sev_mask & ?) != 0');
+        $args[] = .int($q->mask() as int64);
+        if ($q->from != 0) {
+            $sql->append(' AND b.max_t >= ?');
+            $args[] = .int($q->from);
+        }
+        if ($q->to != 0) {
+            $sql->append(' AND b.min_t < ?');
+            $args[] = .int($q->to);
+        }
+        if ($q->cursor != null) {
+            Cursor $c = guard $q->cursor;
+            if ($q->newest) {
+                $sql->append(' AND b.min_t <= ?');
+            } else {
+                $sql->append(' AND b.max_t >= ?');
+            }
+            $args[] = .int($c->t);
+        }
+        if ($q->newest) {
+            $sql->append(' ORDER BY b.max_t DESC, b.id DESC');
+        } else {
+            $sql->append(' ORDER BY b.min_t ASC, b.id ASC');
+        }
+        sqlite::Statement $st = try $this->catalog->select($sql, $args);
+
+        Page $page = Page();
+        string $needle = $q->needle();
+        array<Hit> $pool = [];
+        bool $more = true;
+        while ($more) {
+            // the next wave of candidates
+            array<Candidate> $wave = [];
+            while ($wave->count() < $this->workers as usize) {
+                bool $row = try Catalog::next($st);
+                if (!$row) {
+                    $more = false;
+                    break;
+                }
+                Candidate $c = Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, $st->int(7) ?? 0);
+                $page->candidates++;
+                // a full page with nothing in this block that could beat its worst event: done
+                if ($pool->count() as int64 >= $limit && !Search::helps($q, $c, $pool[($limit - 1) as usize])) {
+                    $more = false;
+                    break;
+                }
+                $wave[] = $c;
+            }
+            if ($wave->empty()) {
+                break;
+            }
+            array<thread::task<Found>> $tasks = [];
+            foreach ($wave as const &$c) {
+                Candidate $one = $c;
+                Query $qq = $q;
+                string $nd = $needle;
+                thread::task<Found> $t = guard thread::spawn(function[$one, $qq, $nd]() : Found {
+                    return Search::read($one, $qq, $nd);
+                }) else ($e) {
+                    return .error($e->message());
+                };
+                $tasks[] = mv $t;
+            }
+            foreach ($tasks as &$t) {
+                Found $f = $t->wait();
+                if (!$f->error->empty()) {
+                    $page->errors[] = $f->error;
+                }
+                foreach ($f->hits as const &$h) {
+                    $pool[] = $h;
+                }
+            }
+            foreach ($wave as const &$c) {
+                $page->opened++;
+                $page->scanned = $page->scanned + $c->raw;
+            }
+            Search::order($pool, $q->newest);
+            if ($pool->count() as int64 > $limit) {
+                $pool->truncate($limit as usize);
+            }
+            if ($more && $page->scanned >= $this->maxBytes) {
+                $page->partial = true;
+                $page->reason = 'the query read as many bytes as one query may (SEDIMENT_QUERY_MAX_BYTES); narrow the time range or the services';
+                break;
+            }
+            if ($more && time::instant::now() >= $deadline) {
+                $page->partial = true;
+                $page->reason = 'the query ran out of time (SEDIMENT_QUERY_TIMEOUT); narrow the time range or the services';
+                break;
+            }
+        }
+        if (($pool->count() as int64 >= $limit || $page->partial) && !$pool->empty()) {
+            const Hit& $last = &$pool[$pool->count() - 1];
+            $page->next = Cursor($last->event->t, $last->event->seq);
+        }
+        $page->hits = mv $pool;
+        return .ok($page);
+    }
+
+    /**
+     * Whether candidate `$c` could hold an event that sorts before `$worst` in the query's order.
+     */
+    private static function helps(const Query& $q, const Candidate& $c, const Hit& $worst) : bool
+    {
+        if ($q->newest) {
+            return $c->maxT >= $worst->event->t;
+        }
+        return $c->minT <= $worst->event->t;
+    }
+
+    internal static function read(const Candidate& $c, const Query& $q, const string& $needle) : Found
+    {
+        Found $out = Found();
+        File $f = guard File::open(fs::path($c->path), .read) else ($e) {
+            $out->error = "block {$c->id}: {$e}";
+            return $out;
+        };
+        array<Event> $events = guard Blocks::events($f, $c->offset, $c->length) else ($e) {
+            $out->error = $e;
+            return $out;
+        };
+        foreach ($events as const &$e) {
+            if ($q->past($e->t, $e->seq) && $q->matches($e, $needle)) {
+                $out->hits[] = Hit($c->service, $e);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Sorts by event time then seq, newest first or oldest first.
+     */
+    public static function order(array<Hit>& $hits, bool $newest) : void
+    {
+        if ($newest) {
+            $hits->sort(by: function(const Hit& $a, const Hit& $b) : ordering {
+                if ($a->event->t != $b->event->t) {
+                    return $b->event->t <=> $a->event->t;
+                }
+                return $b->event->seq <=> $a->event->seq;
+            });
+        } else {
+            $hits->sort(by: function(const Hit& $a, const Hit& $b) : ordering {
+                if ($a->event->t != $b->event->t) {
+                    return $a->event->t <=> $b->event->t;
+                }
+                return $a->event->seq <=> $b->event->seq;
+            });
+        }
+    }
+
+    private function enter() : void
+    {
+        thread::locked<int64> $g = $this->active->lock();
+        while ($g->value >= $this->workers) {
+            $this->free->wait($g);
+        }
+        $g->value = $g->value + 1;
+    }
+
+    private function leave() : void
+    {
+        {
+            thread::locked<int64> $g = $this->active->lock();
+            $g->value = $g->value - 1;
+        }
+        $this->free->notify();
+    }
+}

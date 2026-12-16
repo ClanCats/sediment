@@ -1,0 +1,147 @@
+namespace Sediment::Store;
+
+use Sediment::Codec::{In, Out};
+use Sediment::Native::Crc;
+
+/**
+ * The 96 bytes in front of every block in a segment. It says everything the catalog says about
+ * the block, so the catalog can be rebuilt from the segments alone, and carries a checksum of
+ * itself and of the payload behind it.
+ *
+ *   magic u32 'SBLK' | size u16 | codec u8 | level u8 | count u32 | service u32 | id u64
+ *   first_seq u64 | last_seq u64 | min_t i64 | max_t i64 | min_ingest i64 | max_ingest i64
+ *   raw_len u32 | stored_len u32 | bloom_len u32 | sev_mask u8 | 3 zero bytes
+ *   payload_crc u32 (payload then bloom) | header_crc u32 (the 92 bytes before it)
+ */
+public struct BlockHeader
+{
+    public const uint32 MAGIC = 0x4B4C4253;
+    public const usize SIZE = 96;
+
+    public uint8 $codec = 1;
+    public uint8 $level = 3;
+    public uint32 $count = 0;
+    public uint32 $service = 0;
+    public uint64 $id = 0;
+    public uint64 $firstSeq = 0;
+    public uint64 $lastSeq = 0;
+    public int64 $minT = 0;
+    public int64 $maxT = 0;
+    public int64 $minIngest = 0;
+    public int64 $maxIngest = 0;
+    public uint32 $rawLen = 0;
+    public uint32 $storedLen = 0;
+    public uint32 $bloomLen = 0;
+    public uint8 $sevMask = 0;
+    public uint32 $payloadCrc = 0;
+
+    /**
+     * The whole block on disk: header, payload, bloom.
+     */
+    public const function length() : int64
+    {
+        return (BlockHeader::SIZE as int64) + ($this->storedLen as int64) + ($this->bloomLen as int64);
+    }
+
+    public const function encode() : string
+    {
+        Out $o = Out();
+        $o->bytes->reserve(BlockHeader::SIZE);
+        $o->u32(BlockHeader::MAGIC);
+        $o->u16(BlockHeader::SIZE as uint16);
+        $o->u8($this->codec);
+        $o->u8($this->level);
+        $o->u32($this->count);
+        $o->u32($this->service);
+        $o->u64($this->id);
+        $o->u64($this->firstSeq);
+        $o->u64($this->lastSeq);
+        $o->i64($this->minT);
+        $o->i64($this->maxT);
+        $o->i64($this->minIngest);
+        $o->i64($this->maxIngest);
+        $o->u32($this->rawLen);
+        $o->u32($this->storedLen);
+        $o->u32($this->bloomLen);
+        $o->u8($this->sevMask);
+        $o->u8(0);
+        $o->u8(0);
+        $o->u8(0);
+        $o->u32($this->payloadCrc);
+        $o->u32(Crc::of($o->bytes));
+        return $o->bytes;
+    }
+
+    /**
+     * The header in the first 96 bytes of `$bytes`; null when they are not one (torn, damaged or
+     * not a block at all).
+     */
+    public static function decode(const string& $bytes) : BlockHeader?
+    {
+        if ($bytes->size() < BlockHeader::SIZE) {
+            return null;
+        }
+        In $in = In($bytes, 0, BlockHeader::SIZE);
+        if ($in->u32() != BlockHeader::MAGIC || $in->u16() != BlockHeader::SIZE as uint16) {
+            return null;
+        }
+        string $head = string($bytes->sub(0, BlockHeader::SIZE - 4));
+        In $tail = In($bytes, BlockHeader::SIZE - 4, 4);
+        if (Crc::of($head) != $tail->u32()) {
+            return null;
+        }
+        BlockHeader $h = BlockHeader();
+        $h->codec = $in->u8();
+        $h->level = $in->u8();
+        $h->count = $in->u32();
+        $h->service = $in->u32();
+        $h->id = $in->u64();
+        $h->firstSeq = $in->u64();
+        $h->lastSeq = $in->u64();
+        $h->minT = $in->i64();
+        $h->maxT = $in->i64();
+        $h->minIngest = $in->i64();
+        $h->maxIngest = $in->i64();
+        $h->rawLen = $in->u32();
+        $h->storedLen = $in->u32();
+        $h->bloomLen = $in->u32();
+        $h->sevMask = $in->u8();
+        $in->skip(3);
+        $h->payloadCrc = $in->u32();
+        if (!$in->ok()) {
+            return null;
+        }
+        return $h;
+    }
+}
+
+/**
+ * A block as it is written: the header and the bytes behind it.
+ */
+public struct Block
+{
+    public BlockHeader $header;
+
+    /**
+     * The payload as stored (compressed for codec 1).
+     */
+    public string $payload;
+
+    public string $bloom = '';
+
+    public function seal() : void
+    {
+        $this->header->storedLen = $this->payload->size() as uint32;
+        $this->header->bloomLen = $this->bloom->size() as uint32;
+        $this->header->payloadCrc = Crc::more(Crc::of($this->payload), $this->bloom);
+    }
+
+    public const function bytes() : string
+    {
+        string $out = $this->header->encode();
+        $out->reserve($out->size() + $this->payload->size() + $this->bloom->size());
+        $out->append($this->payload);
+        $out->append($this->bloom);
+        return $out;
+    }
+}

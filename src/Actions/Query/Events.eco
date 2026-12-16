@@ -1,0 +1,73 @@
+namespace Sediment::Actions::Query;
+
+use Sediment::Middleware::Caller;
+use Sediment::Query::{Hit, Page, Params, Query, Render, Search};
+use Sediment::Services::{Directory, Service};
+
+/**
+ * `GET /api/events`: one page of events matching the parameters (see `Params`), newest first
+ * unless `order=asc`, with the cursor of the next page.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class Events : nexus::Action
+{
+    private Search $search;
+    private Directory $directory;
+
+    public constructor(Search $search, Directory $directory)
+    {
+        $this->search = $search;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        Caller $c = try $payload->state<Caller>();
+        Query $q = guard Params::query($payload->request->query, $this->directory) else ($why) {
+            return .error(.badRequest($why));
+        };
+        Page $page = guard $this->search->run($q, $c->visible) else ($why) {
+            return .error(.server($why));
+        };
+        return .ok(nexus::Response(json: Events::page($page, $this->directory)));
+    }
+
+    public static function page(const Page& $page, Directory $directory) : json::Value
+    {
+        map<int64, string> $names = map<int64, string>();
+        json::Value $events = json::arr();
+        foreach ($page->hits as const &$h) {
+            if (!$names->has($h->service)) {
+                Service? $s = $directory->byId($h->service);
+                string $name = "{$h->service}";
+                if ($s != null) {
+                    Service $sv = guard $s;
+                    $name = $sv->name;
+                }
+                $names[$h->service] = $name;
+            }
+            $events[] = Render::event($h, $names->get($h->service));
+        }
+        json::Value $o = json::object();
+        $o['events'] = $events;
+        if ($page->next != null) {
+            Sediment::Query::Cursor $n = guard $page->next;
+            $o['next'] = $n->text();
+        } else {
+            $o['next'] = json::Value::nil();
+        }
+        $o['partial'] = $page->partial;
+        if ($page->partial) {
+            $o['reason'] = $page->reason;
+        }
+        if (!$page->errors->empty()) {
+            json::Value $errors = json::arr();
+            foreach ($page->errors as const &$e) {
+                $errors[] = $e;
+            }
+            $o['errors'] = $errors;
+        }
+        $o['stats'] = $page->stats();
+        return $o;
+    }
+}

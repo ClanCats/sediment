@@ -1,0 +1,21 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Web::{Favicon, Home, ServeAsset};
+
+/**
+ * The web UI, embedded in the binary.
+ */
+public class WebProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        // `/oauth/consent` is where OAuth clients send the browser to be asked: the UI reads the path
+        $app->bindAction<Home>(() => Home())
+            ->route([.get], '/')
+            ->route([.get], '/oauth/consent');
+        $app->bindAction<ServeAsset>(() => ServeAsset())
+            ->route([.get], '/assets/{rest*}');
+        $app->bindAction<Favicon>(() => Favicon())
+            ->route([.get], '/favicon.svg');
+    }
+}

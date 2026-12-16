@@ -1,0 +1,25 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Inputs::Credentials;
+use Sediment::Services::Users;
+
+/**
+ * `POST /api/auth/login`: an email and a password for a browser token.
+ */
+public class Login : nexus::Action
+{
+    private Users $users;
+    private nexus::auth::Tokens $tokens;
+
+    public constructor(Users $users, nexus::auth::Tokens $tokens)
+    {
+        $this->users = $users;
+        $this->tokens = $tokens;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<Credentials> $in) : result<nexus::Response, nexus::Problem>
+    {
+        string $token = try $this->users->login($in->value->email, $in->value->password, $this->tokens);
+        return .ok(nexus::Response(json: json::object(['token' => $token])));
+    }
+}

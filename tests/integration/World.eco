@@ -1,0 +1,155 @@
+/**
+ * A sediment in process on a data folder in a temp folder, with an admin, an ingest token for
+ * service `billing`, and the engine started (a test is `serve` without the socket). `reboot` boots
+ * a fresh one on the same folder, the way a restart after a crash would.
+ */
+
+use std::fs;
+use std::thread;
+use ecotest::http::Api;
+use Sediment::Pipeline::Engine;
+use Sediment::Services::{Directory, Keys, Role, Service, User, Users};
+
+internal class World
+{
+    public nexus::testing::TestApp $app;
+    public Api $api;
+    public Api $ingest;
+    public fs::path $data;
+    public string $userToken;
+    public string $ingestToken;
+    public map<string, string> $vars;
+
+    public constructor(const map<string, string>& $extra = map<string, string>())
+    {
+        fs::path $tmp = guard fs::tempdir() else {
+            die('no temp folder');
+        };
+        $this->data = $tmp / 'data';
+        $this->vars = World::settings($this->data, $extra);
+        $this->app = nexus::testing::TestApp(Sediment::extensions(), $this->vars);
+        Users $users = $this->app->kernel->services->get<Users>();
+        array<int64> $none = [];
+        User $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none) else ($p) {
+            die('no admin');
+        };
+        string $user = guard $users->token($admin->id, 'test') else {
+            die('no user token');
+        };
+        string $ingest = guard $this->app->kernel->services->get<Keys>()->issue('billing', 'test') else {
+            die('no ingest token');
+        };
+        $this->userToken = $user;
+        $this->ingestToken = $ingest;
+        $this->api = $this->app->api()->bearer($this->userToken);
+        $this->ingest = $this->app->api()->bearer($this->ingestToken);
+        $this->start();
+    }
+
+    /**
+     * A new sediment on `$old`'s folder and tokens, with `$extra` settings instead of the old
+     * ones; `$old` must be stopped.
+     */
+    public constructor(reboot: World $old, const map<string, string>& $extra = map<string, string>())
+    {
+        $this->data = $old->data;
+        $this->vars = World::settings($this->data, $extra);
+        $this->app = nexus::testing::TestApp(Sediment::extensions(), $this->vars);
+        $this->userToken = $old->userToken;
+        $this->ingestToken = $old->ingestToken;
+        $this->api = $this->app->api()->bearer($this->userToken);
+        $this->ingest = $this->app->api()->bearer($this->ingestToken);
+        $this->start();
+    }
+
+    private static function settings(const fs::path& $data, const map<string, string>& $extra) : map<string, string>
+    {
+        map<string, string> $vars = [
+            'SEDIMENT_DATA' => $data->string(),
+            'SEDIMENT_FLUSH_AGE' => '50ms',
+            'SEDIMENT_WORKERS' => '2',
+            'NEXUS_APP_URL' => 'http://app',
+        ];
+        foreach ($extra as $k => const &$v) {
+            $vars[$k] = $v;
+        }
+        return $vars;
+    }
+
+    public function engine() : Engine
+    {
+        return $this->app->kernel->services->get<Engine>();
+    }
+
+    private function start() : void
+    {
+        guard $this->engine()->start() else ($e) {
+            die("the engine did not start: {$e}");
+        };
+    }
+
+    public function stop() : void
+    {
+        $this->engine()->stop();
+    }
+
+    public function service(const string& $name) : int64
+    {
+        Service $s = guard $this->app->kernel->services->get<Directory>()->named($name) else {
+            die("no service {$name}");
+        };
+        return $s->id;
+    }
+
+    /**
+     * Waits until service `$name` is published up to seq `$seq`; false after ten seconds.
+     */
+    public function settle(const string& $name, int64 $seq) : bool
+    {
+        int64 $id = $this->service($name);
+        int32 $tries = 0;
+        while ($tries < 1000) {
+            map<int64, uint64> $p = $this->engine()->progress();
+            if ($p->has($id) && ($p->get($id) as int64) >= $seq) {
+                return true;
+            }
+            thread::sleep(10);
+            $tries++;
+        }
+        return false;
+    }
+
+    /**
+     * Waits until the pipeline stopped at its fault point; false after ten seconds.
+     */
+    public function crashed() : bool
+    {
+        int32 $tries = 0;
+        while ($tries < 1000) {
+            if ($this->engine()->fault()->tripped()) {
+                return true;
+            }
+            thread::sleep(10);
+            $tries++;
+        }
+        return false;
+    }
+
+    /**
+     * Sends `$body` (JSON) to /api/ingest; the answer's document.
+     */
+    public function send(const string& $body) : json::Value
+    {
+        return $this->ingest->post('/api/ingest', json: $body)->status(200)->document();
+    }
+
+    /**
+     * Every event of `billing`, oldest first.
+     */
+    public function events() : json::Value
+    {
+        ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
+        json::Value $doc = $this->api->get('/api/events', query: $q)->status(200)->document();
+        return $doc->get('events') ?? json::arr();
+    }
+}
