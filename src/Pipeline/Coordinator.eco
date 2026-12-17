@@ -375,6 +375,8 @@ internal struct Round
             try $catalog->run('INSERT INTO stats_daily (service_id, day, events, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $stat);
             array<sqlite::Value> $total = [.int($h->service as int64), .int($h->count as int64), .int($this->frames[$i]), .int($this->lengths[$i]), .int($h->maxT), .int($h->lastSeq as int64)];
             try $catalog->run('INSERT INTO service_totals (service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (service_id) DO UPDATE SET blocks = blocks + 1, events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes, max_t = MAX(max_t, excluded.max_t), last_seq = MAX(last_seq, excluded.last_seq)', $total);
+            array<sqlite::Value> $codec = [.int($h->codec as int64), .int($this->frames[$i]), .int($this->lengths[$i])];
+            try $catalog->run('INSERT INTO codec_totals (codec, blocks, raw_bytes, stored_bytes) VALUES (?1, 1, ?2, ?3) ON CONFLICT (codec) DO UPDATE SET blocks = blocks + 1, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $codec);
             $i++;
         }
         foreach ($this->segments as $id => const &$seg) {

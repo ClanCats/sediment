@@ -1,0 +1,424 @@
+namespace Sediment::Commands;
+
+use std::fs;
+use std::io;
+use std::time;
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::{ColumnBlock, Event, RawBlock};
+use Sediment::Ingest::Parse;
+use Sediment::Native::{Compressor, Decompressor, File};
+use Sediment::Query::Bloom;
+use Sediment::Store::{BlockHeader, Blocks};
+
+/**
+ * One way of storing the events, at one block size and zstd level: what it stored, its size before
+ * zstd, and how long encoding and decoding took.
+ */
+internal struct Cell
+{
+    public string $codec;
+    public int64 $blockBytes;
+    public int32 $level;
+    public int64 $stored = 0;
+    public int64 $encoded = 0;
+    public int64 $encodeNs = 0;
+    public int64 $decodeNs = 0;
+    public bool $exact = true;
+}
+
+/**
+ * `bench`: stores one set of events every way sediment can, side by side, so a codec, block size
+ * or zstd level is chosen on numbers (architecture §13). The events come from a service's
+ * published blocks (`--service`) or from a file of sediment events, one JSON object a line. Each
+ * way is measured on the same events: the frames uncompressed, one zstd stream over all of them,
+ * codec 1 blocks, codec 2 blocks grouped and in arrival order, and per block the smaller of 1 and
+ * 2 as `SEDIMENT_CODEC=auto` stores; each with its size before zstd, so the encoding and zstd are
+ * told apart, and every block decoded again and compared byte for byte. Reads only.
+ */
+public class BenchCommand : nexus::Command
+{
+    public const function name() : string
+    {
+        return 'bench';
+    }
+
+    public const function summary() : string
+    {
+        return 'store a service\'s events (or a file of events) every way there is and compare';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(positional: 'file', '<events.ndjson>', 'sediment events, one JSON object a line (instead of --service)', false);
+        $out[] = nexus::CommandOption(value: 'service', '<name>', 'the service whose published events to use');
+        $out[] = nexus::CommandOption(value: 'blocks', '<sizes>', 'block sizes, like 256k,1m', '256k,1m,4m,8m');
+        $out[] = nexus::CommandOption(value: 'levels', '<levels>', 'zstd levels', '1,3,6,9,19');
+        $out[] = nexus::CommandOption(flag: 'json', 'answer JSON, not a table');
+        return $out;
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        $kernel = guard $in->kernel() else {
+            return 1;
+        };
+        string $file = $in->positional(0) ?? '';
+        string $service = $in->value('service');
+        if ($file->empty() == $service->empty()) {
+            io::eprintln('give either --service or a file of events');
+            return 2;
+        }
+        result<array<Event>, string> $loaded = .error('');
+        if (!$file->empty()) {
+            $loaded = BenchCommand::fromFile($file);
+        } else {
+            $loaded = BenchCommand::fromService($kernel->services->get<Catalog>(), $service);
+        }
+        array<Event> $events = guard $loaded else ($why) {
+            io::eprintln($why);
+            return 1;
+        };
+        if ($events->empty()) {
+            io::eprintln('there are no events to measure');
+            return 1;
+        }
+        array<int64> $sizes = [];
+        foreach (str::split($in->value('blocks'), ',') as const &$s) {
+            int64? $n = BenchCommand::size(string(str::trim($s)));
+            if ($n == null) {
+                io::eprintln("not a block size: {$s}");
+                return 2;
+            }
+            $sizes[] = $n ?? 0;
+        }
+        array<int32> $levels = [];
+        foreach (str::split($in->value('levels'), ',') as const &$l) {
+            int64? $n = str::int(string(str::trim($l)));
+            if ($n == null || ($n ?? 0) < 1 || ($n ?? 0) > 22) {
+                io::eprintln("not a zstd level: {$l}");
+                return 2;
+            }
+            $levels[] = ($n ?? 3) as int32;
+        }
+
+        int64 $frames = RawBlock::encode($events)->size() as int64;
+        $zc = Compressor();
+        $zd = Decompressor();
+        array<Cell> $cells = [];
+        // the archive baseline: one zstd stream over every event
+        foreach ($levels as $level) {
+            string $all = RawBlock::encode($events);
+            $c = Cell('stream', 0, $level);
+            time::instant $t0 = time::instant::now();
+            $c->stored = $zc->compress($all, $level)->or('')->size() as int64;
+            $c->encodeNs = (time::instant::now() - $t0)->as_nanos() as int64;
+            $c->encoded = $all->size() as int64;
+            $cells[] = $c;
+        }
+        array<int64> $blooms = [];
+        foreach ($sizes as $size) {
+            array<array<Event>> $blocks = BenchCommand::cut($events, $size);
+            int64 $bloom = 0;
+            foreach ($blocks as const &$b) {
+                $bloom = $bloom + (Bloom::build($b)->size() as int64);
+            }
+            $blooms[] = $bloom;
+            foreach ($levels as $level) {
+                $one = Cell('1', $size, $level);
+                $grouped = Cell('2', $size, $level);
+                $arrival = Cell('2 arrival', $size, $level);
+                $auto = Cell('auto', $size, $level);
+                foreach ($blocks as const &$b) {
+                    // encoding counts as much as zstd: each payload is built on the clock
+                    time::instant $t0 = time::instant::now();
+                    string $raw = RawBlock::encode($b);
+                    $one->encodeNs = $one->encodeNs + ((time::instant::now() - $t0)->as_nanos() as int64);
+                    time::instant $t1 = time::instant::now();
+                    string $columns = ColumnBlock::encode($b, true);
+                    $grouped->encodeNs = $grouped->encodeNs + ((time::instant::now() - $t1)->as_nanos() as int64);
+                    time::instant $t2 = time::instant::now();
+                    string $plain = ColumnBlock::encode($b, false);
+                    $arrival->encodeNs = $arrival->encodeNs + ((time::instant::now() - $t2)->as_nanos() as int64);
+                    int64 $a = BenchCommand::measure($one, $b, $raw, $raw, $level, $zc, $zd, RawBlock::CODEC);
+                    int64 $g = BenchCommand::measure($grouped, $b, $raw, $columns, $level, $zc, $zd, ColumnBlock::CODEC);
+                    BenchCommand::measure($arrival, $b, $raw, $plain, $level, $zc, $zd, ColumnBlock::CODEC);
+                    // what `auto` keeps: the smaller of the two, or the frames as they are
+                    int64 $best = $a;
+                    if ($g < $best) {
+                        $best = $g;
+                    }
+                    if (($raw->size() as int64) < $best) {
+                        $best = $raw->size() as int64;
+                    }
+                    $auto->stored = $auto->stored + $best + (BlockHeader::SIZE as int64);
+                }
+                $auto->encodeNs = $one->encodeNs + $grouped->encodeNs;
+                $cells[] = $one;
+                $cells[] = $grouped;
+                $cells[] = $arrival;
+                $cells[] = $auto;
+            }
+        }
+        bool $exact = true;
+        foreach ($cells as const &$c) {
+            $exact = $exact && $c->exact;
+        }
+        if ($in->flag('json')) {
+            io::println(json::dump(BenchCommand::document($events->count() as int64, $frames, $sizes, $blooms, $cells)));
+        } else {
+            BenchCommand::table($events->count() as int64, $frames, $sizes, $blooms, $cells);
+        }
+        if (!$exact) {
+            io::eprintln('some blocks did not decode to the events they were made of');
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * Encodes `$block` as `$payload` (codec `$codec`) through zstd and decodes it again into
+     * `$cell`, comparing it with its frames `$raw`; the compressed size, header included.
+     */
+    private static function measure(Cell& $cell, const array<Event>& $block, const string& $raw, const string& $payload, int32 $level, Compressor $zc, Decompressor $zd, uint8 $codec) : int64
+    {
+        time::instant $t0 = time::instant::now();
+        string $packed = $zc->compress($payload, $level)->or('');
+        $cell->encodeNs = $cell->encodeNs + ((time::instant::now() - $t0)->as_nanos() as int64);
+        time::instant $t1 = time::instant::now();
+        string $back = $zd->decompress($packed, $payload->size())->or('');
+        array<Event>? $events = null;
+        if ($codec == ColumnBlock::CODEC) {
+            $events = ColumnBlock::decode($back, $block->count() as uint32);
+        } else {
+            $events = RawBlock::decode($back, $block->count() as uint32);
+        }
+        $cell->decodeNs = $cell->decodeNs + ((time::instant::now() - $t1)->as_nanos() as int64);
+        if ($events == null) {
+            $cell->exact = false;
+        } else {
+            array<Event> $got = guard $events;
+            if (RawBlock::encode($got) != $raw) {
+                $cell->exact = false;
+            }
+        }
+        int64 $stored = ($packed->size() + BlockHeader::SIZE) as int64;
+        $cell->stored = $cell->stored + $stored;
+        $cell->encoded = $cell->encoded + ($payload->size() as int64);
+        return $packed->size() as int64;
+    }
+
+    /**
+     * `$events` cut into blocks the way the batcher cuts them: at `$size` bytes of event weight.
+     */
+    private static function cut(const array<Event>& $events, int64 $size) : array<array<Event>>
+    {
+        array<array<Event>> $out = [];
+        array<Event> $cur = [];
+        int64 $bytes = 0;
+        foreach ($events as const &$e) {
+            $cur[] = $e;
+            $bytes = $bytes + ($e->weight() as int64);
+            if ($bytes >= $size) {
+                $out[] = [];
+                $out[$out->count() - 1]->take_from($cur);
+                $bytes = 0;
+            }
+        }
+        if (!$cur->empty()) {
+            $out[] = [];
+            $out[$out->count() - 1]->take_from($cur);
+        }
+        return $out;
+    }
+
+    /**
+     * `256k`, `1m`, `4096`: bytes.
+     */
+    private static function size(const string& $s) : int64?
+    {
+        if ($s->empty()) {
+            return null;
+        }
+        int64 $unit = 1;
+        string $digits = $s;
+        uint8 $last = $s->byte($s->size() - 1);
+        if ($last == 107 || $last == 75) {
+            $unit = 1024;
+            $digits = string($s->sub(0, $s->size() - 1));
+        } else if ($last == 109 || $last == 77) {
+            $unit = 1048576;
+            $digits = string($s->sub(0, $s->size() - 1));
+        }
+        int64? $n = str::int($digits);
+        if ($n == null || ($n ?? 0) <= 0) {
+            return null;
+        }
+        return ($n ?? 0) * $unit;
+    }
+
+    private static function fromFile(const string& $path) : result<array<Event>, string>
+    {
+        string $text = guard fs::readfile(fs::path($path)) else ($e) {
+            return .error("{$path}: {$e}");
+        };
+        $parsed = guard Parse::lines($text) else ($e) {
+            return .error("{$path}: {$e}");
+        };
+        // seqs and ingest times as the journal would give them
+        array<Event> $events = mv $parsed->events;
+        int64 $now = Sediment::Codec::Clock::now();
+        uint64 $seq = 1;
+        foreach ($events as &$e) {
+            $e->seq = $seq;
+            $e->ingest = $now + ($seq as int64) * 1000;
+            if ($e->t == 0) {
+                $e->t = $e->ingest;
+            }
+            $seq++;
+        }
+        return .ok($events);
+    }
+
+    private static function fromService(Catalog $catalog, const string& $name) : result<array<Event>, string>
+    {
+        array<sqlite::Value> $args = [.text($name)];
+        int64? $id = $catalog->scalar('SELECT id FROM services WHERE name = ?', $args)->or(null);
+        int64 $service = guard $id else {
+            return .error("there is no service {$name}");
+        };
+        array<sqlite::Value> $by = [.int($service)];
+        $st = guard $catalog->select('SELECT s.path, b.offset, b.length FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE b.service_id = ? ORDER BY b.first_seq', $by) else ($e) {
+            return .error("the catalog failed: {$e}");
+        };
+        array<Event> $events = [];
+        $zd = Decompressor();
+        string $openPath = '';
+        File? $open = null;
+        while (true) {
+            bool $row = guard Catalog::next($st) else ($e) {
+                return .error("the catalog failed: {$e}");
+            };
+            if (!$row) {
+                break;
+            }
+            string $path = $st->text(0) ?? '';
+            if ($path != $openPath) {
+                File $f = guard File::open(fs::path($path), .read) else ($e) {
+                    return .error("{$path}: {$e}");
+                };
+                $open = $f;
+                $openPath = $path;
+            }
+            File $f = guard $open;
+            array<Event> $block = guard Blocks::events($f, $st->int(1) ?? 0, $st->int(2) ?? 0, $zd) else ($e) {
+                return .error("{$path}: {$e}");
+            };
+            $events->take_from($block);
+        }
+        return .ok($events);
+    }
+
+    private static function ratio(int64 $raw, int64 $stored) : string
+    {
+        if ($stored <= 0) {
+            return '-';
+        }
+        float64 $r = ($raw as float64) / ($stored as float64);
+        return "{$r:.1f}";
+    }
+
+    private static function rate(int64 $bytes, int64 $ns) : string
+    {
+        if ($ns <= 0) {
+            return '-';
+        }
+        float64 $mb = ($bytes as float64) / 1048576.0 / (($ns as float64) / 1000000000.0);
+        return "{$mb:.0f}";
+    }
+
+    private static function bytes(int64 $n) : string
+    {
+        if ($n >= 1048576) {
+            float64 $m = ($n as float64) / 1048576.0;
+            return "{$m:.2f} MiB";
+        }
+        if ($n >= 1024) {
+            float64 $k = ($n as float64) / 1024.0;
+            return "{$k:.1f} KiB";
+        }
+        return "{$n} B";
+    }
+
+    private static function table(int64 $count, int64 $frames, const array<int64>& $sizes, const array<int64>& $blooms, const array<Cell>& $cells) : void
+    {
+        string $total = BenchCommand::bytes($frames);
+        io::println("{$count} events, {$total} as frames; ratio is frames / stored, MB/s of frames");
+        usize $i = 0;
+        while ($i < $sizes->count()) {
+            string $b = BenchCommand::bytes($blooms[$i]);
+            string $s = BenchCommand::bytes($sizes[$i]);
+            io::println("Bloom filters at {$s} blocks: {$b}");
+            $i++;
+        }
+        io::println('');
+        string $hb = 'block';
+        string $hl = 'level';
+        string $hc = 'codec';
+        string $hs = 'stored';
+        string $hr = 'ratio';
+        string $hz = 'before zstd';
+        string $he = 'enc MB/s';
+        string $hd = 'dec MB/s';
+        io::println("{$hb:>10}  {$hl:>5}  {$hc:<10}  {$hs:>12}  {$hr:>7}  {$hz:>12}  {$he:>8}  {$hd:>8}  exact");
+        foreach ($cells as const &$c) {
+            string $block = 'all';
+            if ($c->blockBytes > 0) {
+                $block = BenchCommand::bytes($c->blockBytes);
+            }
+            string $stored = BenchCommand::bytes($c->stored);
+            string $ratio = BenchCommand::ratio($frames, $c->stored);
+            string $before = BenchCommand::bytes($c->encoded);
+            string $enc = BenchCommand::rate($frames, $c->encodeNs);
+            string $dec = BenchCommand::rate($frames, $c->decodeNs);
+            string $exact = 'yes';
+            if (!$c->exact) {
+                $exact = 'NO';
+            }
+            if ($c->codec == 'auto') {
+                $before = '-';
+                $dec = '-';
+            }
+            io::println("{$block:>10}  {$c->level:>5}  {$c->codec:<10}  {$stored:>12}  {$ratio:>7}  {$before:>12}  {$enc:>8}  {$dec:>8}  {$exact}");
+        }
+    }
+
+    private static function document(int64 $count, int64 $frames, const array<int64>& $sizes, const array<int64>& $blooms, const array<Cell>& $cells) : json::Value
+    {
+        json::Value $out = json::object();
+        $out['events'] = $count;
+        $out['frames_bytes'] = $frames;
+        json::Value $b = json::arr();
+        usize $i = 0;
+        while ($i < $sizes->count()) {
+            $b[] = json::object(['block_bytes' => $sizes[$i], 'bloom_bytes' => $blooms[$i]]);
+            $i++;
+        }
+        $out['blooms'] = $b;
+        json::Value $rows = json::arr();
+        foreach ($cells as const &$c) {
+            json::Value $r = json::object();
+            $r['codec'] = $c->codec;
+            $r['block_bytes'] = $c->blockBytes;
+            $r['level'] = $c->level as int64;
+            $r['stored_bytes'] = $c->stored;
+            $r['before_zstd_bytes'] = $c->encoded;
+            $r['encode_ns'] = $c->encodeNs;
+            $r['decode_ns'] = $c->decodeNs;
+            $r['exact'] = $c->exact;
+            $rows[] = $r;
+        }
+        $out['cells'] = $rows;
+        return $out;
+    }
+}

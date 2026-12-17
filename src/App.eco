@@ -111,5 +111,6 @@ public class App : nexus::Extension
         $cmds->add(Sediment::Commands::TokenCreate());
         $cmds->add(Sediment::Commands::CheckCommand());
         $cmds->add(Sediment::Commands::RebuildCommand());
+        $cmds->add(Sediment::Commands::BenchCommand());
     }
 }

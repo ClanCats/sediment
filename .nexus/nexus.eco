@@ -2398,6 +2398,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Codec::Frame>('Sediment::Codec::Frame');
     $g->name<Sediment::Codec::RawBlock>('Sediment::Codec::RawBlock');
     $g->name<Sediment::Codec::Template>('Sediment::Codec::Template');
+    $g->name<Sediment::Commands::Cell>('Sediment::Commands::Cell');
+    $g->name<Sediment::Commands::BenchCommand>('Sediment::Commands::BenchCommand');
     $g->name<Sediment::Commands::CheckCommand>('Sediment::Commands::CheckCommand');
     $g->name<Sediment::Commands::RebuildCommand>('Sediment::Commands::RebuildCommand');
     $g->name<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate');

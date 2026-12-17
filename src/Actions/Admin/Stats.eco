@@ -48,6 +48,19 @@ public class Stats : nexus::Action
         $o['stored_bytes'] = $stored;
         $o['ratio'] = Render::ratio($raw, $stored);
         $o['published_seq'] = $st->int(4) ?? 0;
+        // how each codec does: its share of the blocks and its ratio
+        json::Value $codecs = json::arr();
+        $cs = try $this->catalog->select('SELECT codec, blocks, raw_bytes, stored_bytes FROM codec_totals ORDER BY codec', $none);
+        while (true) {
+            bool $row = try Catalog::next($cs);
+            if (!$row) {
+                break;
+            }
+            int64 $craw = $cs->int(2) ?? 0;
+            int64 $cstored = $cs->int(3) ?? 0;
+            $codecs[] = json::object(['codec' => $cs->int(0) ?? 0, 'blocks' => $cs->int(1) ?? 0, 'raw_bytes' => $craw, 'stored_bytes' => $cstored, 'ratio' => Render::ratio($craw, $cstored)]);
+        }
+        $o['codecs'] = $codecs;
         int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments', $none)->or(null);
         $o['segments'] = $segments ?? 0;
         int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);

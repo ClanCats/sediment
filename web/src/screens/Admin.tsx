@@ -484,6 +484,8 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
   )
 }
 
+const CODECS: Record<number, string> = { 0: 'uncompressed', 1: 'frames', 2: 'columns' }
+
 // ---- server -------------------------------------------------------------------------------------
 
 function ServerTab() {
@@ -507,6 +509,11 @@ function ServerTab() {
         <p className="font-mono text-[12.5px]">
           {count(s.events)} events · {bytes(s.raw_bytes)} sent · {bytes(s.stored_bytes)} stored · {ratio(s.ratio)} · {count(s.blocks)} blocks in {count(s.segments)} segments
         </p>
+        {s.codecs.length > 0 && (
+          <p className="mt-1 font-mono text-[12px] text-muted-foreground">
+            {s.codecs.map((c) => `${CODECS[c.codec] ?? `codec ${c.codec}`} ${count(c.blocks)} blocks, ${ratio(c.ratio)}`).join(' · ')}
+          </p>
+        )}
         {s.damaged_segments > 0 && <p className="mt-1 text-[12.5px] text-negative">{s.damaged_segments} damaged segment(s): run sediment check.</p>}
       </SettingRow>
       <SettingRow title="Disk" help="The file system of the data folder.">

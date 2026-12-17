@@ -86,6 +86,12 @@ test many_small_blocks_of_two_services_are_published_once_and_the_totals_match_t
     json::Value $stats = $w->api->get('/api/admin/stats')->status(200)->document();
     expect($stats->get('events')?->asInt() ?? 0)->is(200 as int64);
     expect(($stats->get('blocks')?->asInt() ?? 0) > 20)->yes();
+    // and per codec, adding up to the same blocks
+    int64 $byCodec = 0;
+    foreach (($stats->get('codecs') ?? json::arr())->elements() as const &$c) {
+        $byCodec = $byCodec + ($c->get('blocks')?->asInt() ?? 0);
+    }
+    expect($byCodec)->is($stats->get('blocks')?->asInt() ?? -1);
     $w->stop();
 }
 

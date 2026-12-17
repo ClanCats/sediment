@@ -55,7 +55,7 @@ public class Catalog
         $c = Catalog($db);
         string? $v = $c->meta('schema');
         if ($v == null) {
-            try $c->setMeta('schema', '3');
+            try $c->setMeta('schema', '4');
             return .ok($c);
         }
         string $version = $v ?? '';
@@ -72,6 +72,17 @@ public class Catalog
                 try $c->run('DELETE FROM service_totals', $none);
                 try $c->run(Catalog::TOTALS, $none);
                 try $c->run('INSERT INTO meta (key, value) VALUES (\'schema\', \'3\') ON CONFLICT (key) DO UPDATE SET value = excluded.value', $none);
+                return .ok;
+            });
+            $version = '3';
+        }
+        // 4: running totals per codec
+        if ($version == '3') {
+            try $c->transaction(function[$c]() : status<CatalogError> {
+                array<sqlite::Value> $none = [];
+                try $c->run('DELETE FROM codec_totals', $none);
+                try $c->run(Catalog::CODEC_TOTALS, $none);
+                try $c->run('INSERT INTO meta (key, value) VALUES (\'schema\', \'4\') ON CONFLICT (key) DO UPDATE SET value = excluded.value', $none);
                 return .ok;
             });
         }
@@ -129,6 +140,9 @@ public class Catalog
             service_id INTEGER PRIMARY KEY, blocks INTEGER NOT NULL DEFAULT 0, events INTEGER NOT NULL DEFAULT 0,
             raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
             max_t INTEGER, last_seq INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS codec_totals (
+            codec INTEGER PRIMARY KEY, blocks INTEGER NOT NULL DEFAULT 0,
+            raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS stats_daily (
             service_id INTEGER NOT NULL, day TEXT NOT NULL, events INTEGER NOT NULL DEFAULT 0,
             raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
@@ -142,6 +156,11 @@ public class Catalog
      * must change it in the same transaction, and `rebuild-catalog` counts it again with this.
      */
     public const string TOTALS = 'INSERT INTO service_totals (service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq) SELECT service_id, COUNT(*), SUM(count), SUM(raw_bytes), SUM(length), MAX(max_t), MAX(last_seq) FROM blocks GROUP BY service_id';
+
+    /**
+     * Fills `codec_totals` from `blocks`, the same way and under the same rules as `TOTALS`.
+     */
+    public const string CODEC_TOTALS = 'INSERT INTO codec_totals (codec, blocks, raw_bytes, stored_bytes) SELECT codec, COUNT(*), SUM(raw_bytes), SUM(length) FROM blocks GROUP BY codec';
 
     // ---- plumbing --------------------------------------------------------------------------------
 

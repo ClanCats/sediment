@@ -70,6 +70,9 @@ export type Key = { id: string; name: string; service: string; created_at: numbe
 export type Token = { id: string; name: string; created_at: number; expires_at: number | null }
 export type Grant = { id: string; client: string; name: string; resource: string; scopes: string[]; created_at: number; used_at: number }
 
+/** How one block codec stores: 0 raw frames, 1 frames + zstd, 2 columns + zstd. */
+export type CodecStats = { codec: number; blocks: number; raw_bytes: number; stored_bytes: number; ratio: number | null }
+
 export type ServerStats = {
   running: boolean
   fault: boolean
@@ -81,6 +84,7 @@ export type ServerStats = {
   stored_bytes: number
   ratio: number | null
   published_seq: number
+  codecs: CodecStats[]
   segments: number
   damaged_segments: number
   disk_free?: number
