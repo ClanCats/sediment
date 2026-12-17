@@ -1,0 +1,575 @@
+/* motion: "signal & settle". Data arrives as a signal (lit, cyan, sharp) and settles into a layer
+   (dims to rest), like the mark's newest layer. Motion is clipping, scanning, snapping and
+   decaying: no overshoot, nothing travels more than 6px, a stagger stays under 240ms.
+
+   Only transform, opacity, clip-path and background colour animate. No blur of any kind (no
+   filter, backdrop-filter or drop-shadow, no animated shadow glow): it costs every frame. A glow
+   here is a flat tint and a 2px edge. */
+
+:root {
+  --dur-snap: 90ms; /* hover, press, the selection cursor, ticks locking on */
+  --dur: 180ms; /* panels, popovers, chips, one step of a cascade */
+  --dur-scan: 260ms; /* a screen or dialog scanning in */
+  --dur-settle: 1200ms; /* something new dimming to rest */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); /* entering */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); /* leaving, at about two thirds of the way in */
+  --ease-decay: cubic-bezier(0.1, 0.6, 0.3, 1); /* an afterglow fading */
+}
+
+/* ---- arrive ------------------------------------------------------------------------------- */
+
+/* something that just arrived; `--delay` staggers it. Backwards only: once played, nothing of it
+   stays on the element (no transform left to trap fixed or sticky children) */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.enter {
+  animation: rise var(--dur) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+/* opacity only: text that changes in place (key it to replay), what shows after a beat */
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.fade {
+  animation: fade var(--dur-snap) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+/* scan reveal: the surface is uncovered from its left edge. `.scan-edge` adds the 1px signal line
+   riding the reveal; it needs a positioned element and its ::after. */
+@keyframes scan-x {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+.scan-in {
+  animation: scan-x var(--dur-scan) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+.scan-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to left, var(--primary) 1px, transparent 1px);
+  animation: scan-edge var(--dur-scan) var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+@keyframes scan-edge {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+    opacity: 0;
+  }
+}
+
+/* on its way out: shut towards the right edge (lib/presence.ts keeps it drawn until this has played) */
+@keyframes scan-x-out {
+  to {
+    clip-path: inset(0 0 0 100%);
+  }
+}
+.scan-out {
+  pointer-events: none;
+  animation: scan-x-out 120ms var(--ease-in) both;
+}
+
+/* a list arriving: each row `--i` (0…29) steps in 8ms after the one above it */
+@keyframes cascade {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+}
+.cascade {
+  animation: cascade var(--dur) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 30) * 8ms);
+}
+
+/* ---- settle ------------------------------------------------------------------------------- */
+
+/* afterglow: something new is lit (signal tint and a 2px edge) and dims to rest. The edge is the
+   element's ::after, so it needs a positioned element. */
+@keyframes glow-bg {
+  from {
+    background-color: var(--tag-signal-bg);
+  }
+}
+@keyframes glow-edge {
+  from {
+    opacity: 1;
+  }
+}
+.afterglow {
+  animation: glow-bg var(--dur-settle) var(--ease-decay) backwards;
+}
+.afterglow::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  pointer-events: none;
+  background: var(--primary);
+  opacity: 0;
+  animation: glow-edge var(--dur-settle) var(--ease-decay) backwards;
+}
+
+/* a filter chip prints in from its left end, then settles */
+@keyframes print {
+  from {
+    transform: scaleX(0.6);
+    opacity: 0;
+  }
+}
+.chip-print {
+  transform-origin: left center;
+  animation:
+    print var(--dur) var(--ease-out) backwards,
+    glow-bg var(--dur-settle) var(--ease-decay) backwards;
+}
+
+/* ---- the selection ------------------------------------------------------------------------ */
+
+/* the selection edge (index.css .hud-selected) grows in */
+.hud-selected::before {
+  animation: edge-in 160ms var(--ease-out) both;
+}
+@keyframes edge-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* the cursor of a list: one element that glides from row to row (EventList), a signal edge on
+   the left and two ticks bracketing the row's right end, locking on when it lands */
+.cursor {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: transform var(--dur-snap) var(--ease-out);
+}
+.cursor[data-jump] {
+  transition: none;
+}
+.cursor::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--primary);
+}
+.cursor > i {
+  position: absolute;
+  right: 0;
+  width: 5px;
+  height: 5px;
+  border: 0 solid var(--primary);
+  animation: lock var(--dur) var(--ease-out) backwards;
+}
+.cursor > i:nth-of-type(1) {
+  top: 0;
+  border-top-width: 1px;
+  border-right-width: 1px;
+  --tx: 4px;
+  --ty: -4px;
+}
+.cursor > i:nth-of-type(2) {
+  bottom: 0;
+  border-bottom-width: 1px;
+  border-right-width: 1px;
+  --tx: 4px;
+  --ty: 4px;
+}
+
+/* lock-on: corner ticks snap in from outside. Each tick says where it comes from with --tx/--ty */
+@keyframes lock {
+  from {
+    transform: translate(var(--tx, 0), var(--ty, 0));
+    opacity: 0;
+  }
+}
+.hud-ticks > .ticks > i {
+  transition: border-color var(--dur-snap);
+}
+.hud-ticks > .ticks > i:nth-child(1) {
+  --tx: calc(var(--lock, 4px) * -1);
+  --ty: calc(var(--lock, 4px) * -1);
+}
+.hud-ticks > .ticks > i:nth-child(2) {
+  --tx: var(--lock, 4px);
+  --ty: calc(var(--lock, 4px) * -1);
+}
+.hud-ticks > .ticks > i:nth-child(3) {
+  --tx: calc(var(--lock, 4px) * -1);
+  --ty: var(--lock, 4px);
+}
+.hud-ticks > .ticks > i:nth-child(4) {
+  --tx: var(--lock, 4px);
+  --ty: var(--lock, 4px);
+}
+.hud-ticks:focus-within > .ticks > i,
+.hud-ticks.lock-on > .ticks > i {
+  animation: lock var(--dur) var(--ease-out) backwards;
+  animation-delay: var(--lock-delay, 0ms);
+}
+
+/* ---- working ------------------------------------------------------------------------------ */
+
+/* scan bar: a 1px line a light sweeps along while something loads (kit/ScanBar.tsx) */
+.scan-bar {
+  position: relative;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+}
+.scan-bar[data-active] {
+  opacity: 1;
+  transition-delay: 120ms; /* a quick load never shows it */
+}
+.scan-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent);
+  transform: translateX(-100%);
+}
+.scan-bar[data-active]::after {
+  animation: scan-sweep 1100ms linear infinite;
+}
+@keyframes scan-sweep {
+  to {
+    transform: translateX(340%);
+  }
+}
+
+
+/* sweep: the one ambient loop, a radar line across an empty canvas that is waiting for something */
+.sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    transparent calc(100% - 72px),
+    color-mix(in srgb, var(--primary) 9%, transparent) calc(100% - 1px),
+    color-mix(in srgb, var(--primary) 70%, transparent) calc(100% - 1px)
+  );
+  animation: sweep 4s linear infinite;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* status LEDs */
+.led {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--led, var(--faint));
+  transition: background-color var(--dur);
+}
+.led[data-kind='waiting'] {
+  --led: var(--warning);
+  animation: led-blink 1.2s steps(2, jump-none) infinite;
+}
+/* held back on purpose (a paused tail): amber, steady */
+.led[data-kind='held'] {
+  --led: var(--warning);
+}
+/* a light coming on ignites: a few uneven flickers, then steady */
+.led[data-kind='ready'] {
+  --led: var(--positive);
+  animation: led-ignite 420ms linear;
+}
+.led[data-kind='off'] {
+  --led: var(--faint);
+}
+.led[data-kind='failed'] {
+  --led: var(--negative);
+}
+@keyframes led-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+@keyframes led-ignite {
+  0% {
+    opacity: 0.15;
+  }
+  18% {
+    opacity: 1;
+  }
+  36% {
+    opacity: 0.3;
+  }
+  52% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* a blinking caret after loading text */
+.caret::after {
+  content: '_';
+  animation: led-blink 1s steps(2, jump-none) infinite;
+}
+
+/* ---- feedback ----------------------------------------------------------------------------- */
+
+/* a pill dropping in from above (the live tail's "new events") */
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.drop-in {
+  animation: drop-in var(--dur) var(--ease-out) backwards;
+}
+
+/* a paused stream: a thin hatched band where new things would come in */
+.held-band {
+  height: 3px;
+  background: repeating-linear-gradient(-45deg, var(--warning) 0 2px, transparent 2px 6px);
+  opacity: 0.5;
+}
+
+/* the mark settling, oldest stratum first, the lit one last: each drops in loose and compresses
+   onto the one below (Login) */
+.mark-boot path {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: mark-layer 240ms var(--ease-out) backwards;
+  animation-delay: calc(120ms + var(--i) * 70ms);
+}
+@keyframes mark-layer {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scaleY(1.3);
+  }
+}
+
+/* toasts: the type's edge grows down the left side as it lands */
+[data-sonner-toast] {
+  --edge: var(--primary);
+  background-image: linear-gradient(var(--edge), var(--edge));
+  background-repeat: no-repeat;
+  background-position: left top;
+  background-size: 2px 100%;
+  animation: toast-edge var(--dur-scan) var(--ease-out) 60ms backwards;
+}
+[data-sonner-toast][data-type='success'] {
+  --edge: var(--positive);
+}
+[data-sonner-toast][data-type='error'] {
+  --edge: var(--negative);
+}
+[data-sonner-toast][data-type='warning'] {
+  --edge: var(--warning);
+}
+@keyframes toast-edge {
+  from {
+    background-size: 2px 0;
+  }
+}
+
+/* ---- floating layers ---------------------------------------------------------------------- */
+
+/* menus, popovers and selects unroll from the side they hang off, and roll up faster */
+@keyframes unroll-down {
+  from {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes unroll-up {
+  from {
+    clip-path: inset(100% 0 0 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes unroll-right {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes unroll-left {
+  from {
+    clip-path: inset(0 0 0 100%);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes roll-away {
+  to {
+    opacity: 0;
+  }
+}
+:is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'])[data-state='open'] {
+  animation: unroll-down var(--dur) var(--ease-out);
+}
+:is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'])[data-state='open'][data-side='top'] {
+  animation-name: unroll-up;
+}
+:is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'])[data-state='open'][data-side='right'] {
+  animation-name: unroll-right;
+}
+:is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'])[data-state='open'][data-side='left'] {
+  animation-name: unroll-left;
+}
+:is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'])[data-state='closed'] {
+  animation: roll-away var(--dur-snap) var(--ease-in) both;
+}
+
+/* tooltips: a plain fade, nothing moves */
+[data-slot='tooltip-content']:is([data-state='delayed-open'], [data-state='instant-open']) {
+  animation: fade var(--dur-snap) var(--ease-out);
+}
+[data-slot='tooltip-content'][data-state='closed'] {
+  animation: roll-away 70ms var(--ease-in) both;
+}
+
+/* dialogs open out of their centre line, the overlay just fades */
+@keyframes open-y {
+  from {
+    clip-path: inset(50% 0 50% 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+:is([data-slot='dialog-content'], [data-slot='alert-dialog-content'])[data-state='open'] {
+  animation: open-y var(--dur-scan) var(--ease-out);
+}
+:is([data-slot='dialog-content'], [data-slot='alert-dialog-content'])[data-state='closed'] {
+  animation: roll-away 120ms var(--ease-in) both;
+}
+:is([data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'])[data-state='open'] {
+  animation: fade var(--dur) var(--ease-out);
+}
+:is([data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'])[data-state='closed'] {
+  animation: roll-away 120ms var(--ease-in) both;
+}
+
+/* ---- reduced motion ----------------------------------------------------------------------- */
+
+/* nothing moves: what slid, scanned or unrolled fades instead. What says something stays: status
+   lights blink, new things still glow and dim, colours still change. */
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .scan-in,
+  .cascade,
+  .chip-print,
+  .drop-in,
+  .mark-boot path,
+  :is([data-slot='popover-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'], [data-slot='dialog-content'], [data-slot='alert-dialog-content'])[data-state='open'] {
+    animation-name: fade;
+  }
+  .scan-out {
+    animation-name: roll-away;
+  }
+  .chip-print {
+    animation:
+      fade var(--dur) var(--ease-out) backwards,
+      glow-bg var(--dur-settle) var(--ease-decay) backwards;
+  }
+  .scan-edge::after,
+  .sweep,
+  .scan-bar::after {
+    display: none;
+  }
+  .scan-bar[data-active] {
+    background: color-mix(in srgb, var(--primary) 50%, transparent);
+  }
+  .hud-selected::before,
+  .tab-line::after,
+  .cursor > i,
+  .hud-ticks > .ticks > i,
+  [data-sonner-toast],
+  .led[data-kind='ready'] {
+    animation: none !important;
+  }
+  .cursor,
+  .nav-edge,
+  [data-slot='button'],
+  [data-slot='button']::before {
+    transition: none !important;
+  }
+}
+
+/* the rail's highlight: the open screen's fill and signal edge, gliding from item to item (Shell).
+   Items are 28px with a 1px gap. */
+.nav-edge {
+  position: absolute;
+  inset-inline: 8px;
+  top: 8px;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transition: transform var(--dur) var(--ease-out);
+}
+.nav-edge::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--primary);
+}
+
+/* the chosen tab's signal line draws in from its left end (kit/frame.tsx LineTabs) */
+.tab-line::after {
+  transform-origin: left center;
+  animation: draw-x var(--dur) var(--ease-out) both;
+}
+@keyframes draw-x {
+  from {
+    transform: scaleX(0);
+  }
+}
