@@ -179,7 +179,7 @@ public struct SedimentConfig
     public int64 $intakeConns = 1024;
 
     /**
-     * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `before-catalog`,
+     * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`,
      * for the recovery tests.
      */
     #[nexus::env]

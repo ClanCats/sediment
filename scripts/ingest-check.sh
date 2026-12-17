@@ -2,54 +2,50 @@
 #
 # sediment-ingest against a real server: `send` twice (the second run stores nothing), then
 # `follow` through appends, a new daily file, a multi-line record, a truncation and a stop and
-# restart in the middle, counting what the server stored. Needs a built server (echoc build) and
-# ingester (cd client/ingest && echoc build).
+# restart in the middle, counting what the server stored. Builds the server and the ingester first.
 #
 #   scripts/ingest-check.sh
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=$(pwd)
-work=$(mktemp -d)
-server=0
+echoc build >/dev/null
+(cd client/ingest && echoc build >/dev/null)
+
+source scripts/lib.sh checked
+work=$T
 follower=0
 # a pid of 0 would signal the whole process group, this shell included
 cleanup() {
     [ "$follower" -gt 0 ] && kill "$follower" 2>/dev/null
-    [ "$server" -gt 0 ] && kill "$server" 2>/dev/null
-    rm -rf "$work"
+    [ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null
+    rm -rf "$T"
 }
 trap cleanup EXIT
+serve
 
-export SEDIMENT_DATA="$work/data"
-port=$((20000 + RANDOM % 20000))
-"$root/ecobuild/sediment" user:create --email check@example.com --admin --password 'check check check' >/dev/null
-token=$("$root/ecobuild/sediment" token:create --service checked --name ingest-check | tail -1)
-# blocks published within half a second, so what was sent is soon searchable
-SEDIMENT_FLUSH_AGE=500ms NEXUS_LISTEN="127.0.0.1:$port" "$root/ecobuild/sediment" serve >"$work/server.log" 2>&1 &
-server=$!
-for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done
-admin=$(curl -sf -X POST "http://127.0.0.1:$port/api/auth/login" -H 'Content-Type: application/json' \
-    -d '{"email":"check@example.com","password":"check check check"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-
-export SEDIMENT_URL="http://127.0.0.1:$port" SEDIMENT_TOKEN="$token"
-ingest="$root/client/ingest/ecobuild/sediment-ingest"
+export SEDIMENT_URL="$URL" SEDIMENT_TOKEN="$TOKEN"
+ingest=./client/ingest/ecobuild/sediment-ingest
 
 # how many events the server has whose message contains $1
 count() {
-    sleep 3
-    curl -sf -G "http://127.0.0.1:$port/api/events" -H "Authorization: Bearer $admin" \
+    curl -sf -G "$URL/api/events" -H "Authorization: Bearer $USER" \
         --data-urlencode service=checked --data-urlencode limit=5000 \
         --data-urlencode "q=$1" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))'
 }
 
+# $1 in messages is $2 events within 10 s (then still, a second later: nothing came twice)
 expect() {
-    local got
-    got=$(count "$1")
-    if [ "$got" != "$2" ]; then
-        echo "FAIL: '$1' expected $2 events, the server has $got"
-        exit 1
+    local got=
+    for _ in $(seq 40); do
+        got=$(count "$1")
+        [ "$got" = "$2" ] && break
+        sleep 0.25
+    done
+    if [ "$got" = "$2" ]; then
+        sleep 1
+        got=$(count "$1")
     fi
+    [ "$got" = "$2" ] || fail "'$1' expected $2 events, the server has $got"
     echo "ok   $3 ($got)"
 }
 
@@ -92,6 +88,6 @@ follower=0
 
 # pipe: a program's output, copied through with --tee
 teed=$( { for i in $(seq 1 25); do echo "{\"level\":\"info\",\"msg\":\"piped-$i\",\"req\":\"r-$i\"}"; done; } | "$ingest" pipe --tee | wc -l | tr -d ' ')
-[ "$teed" = 25 ] || { echo "FAIL: --tee copied $teed lines, not 25"; exit 1; }
+[ "$teed" = 25 ] || fail "--tee copied $teed lines, not 25"
 expect piped- 25 "pipe sends what comes on stdin and --tee passes it on"
 echo "all ingest checks passed"

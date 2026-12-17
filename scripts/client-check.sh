@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 echoc build >/dev/null
 (cd client && echoc build >/dev/null)
 
-source scripts/lib.sh check 3299
+source scripts/lib.sh check
 SEND=./client/ecobuild/sediment-send
 # "<events> <distinct i> <all masked>" of run $1 once it is "$2", or what it is after 10 s
 count() {
@@ -37,8 +37,9 @@ echo "ok   sent 2000 while up, stored once, masked"
 stop
 out=$($SEND "$URL" "$TOKEN" 300 "$T/spool" two 1500 || true)
 echo "$out" | grep -q "sent=0" || fail "nothing should be sent while down: $out"
-ls "$T/spool"/*.batch >/dev/null || fail "no batch spooled"
-cp "$T"/spool/*.batch "$T/again.json"
+first=$(ls "$T"/spool/*.batch 2>/dev/null | head -1)
+[ -n "$first" ] || fail "no batch spooled"
+cp "$first" "$T/again.json"
 echo "ok   300 spooled while down"
 
 serve

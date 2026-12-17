@@ -2,12 +2,14 @@
 # token for service $1 ($TOKEN) and a personal token for reading ($USER), and serve / stop / fail.
 # Source it after `cd` to the repository root and the build:
 #
-#   source scripts/lib.sh check 3299
+#   source scripts/lib.sh check
 #
-# `serve` passes the environment on, so export SEDIMENT_INTAKE and the like before calling it.
+# The port is a free one unless PORT is set, so checks can run side by side. `serve` passes the
+# environment on, so export SEDIMENT_INTAKE and the like before calling it (`free_port` gives one).
 
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 T=$(mktemp -d)
-PORT=${PORT:-$2}
+PORT=${PORT:-$(free_port)}
 URL=http://127.0.0.1:$PORT
 export SEDIMENT_DATA=$T/var
 export SEDIMENT_FLUSH_AGE=200ms   # stored events are searchable within half a second

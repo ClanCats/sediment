@@ -14,8 +14,8 @@ command -v php >/dev/null || { echo "skip: no php"; exit 0; }
 [ -f client/php/vendor/autoload.php ] || { echo "skip: run composer install in client/php"; exit 0; }
 echoc build >/dev/null
 
-source scripts/lib.sh php 3298
-INTAKE=127.0.0.1:${INTAKE_PORT:-3297}
+source scripts/lib.sh php
+INTAKE=127.0.0.1:${INTAKE_PORT:-$(free_port)}
 export SEDIMENT_INTAKE=$INTAKE
 P="php scripts/monolog-check.php"
 # "<events> <distinct i> <errors> <all masked>" of run $1 once it is "$2", or what it is after 15 s
