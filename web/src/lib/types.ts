@@ -103,6 +103,8 @@ export type ServerStats = {
   disk_free?: number
   disk_total?: number
   disk_error?: string
+  /** What the last compaction since the server started did. */
+  compaction?: { at: number; service: number; segments: number; blocks_in: number; blocks_out: number; bytes_in: number; bytes_out: number }
   tails: number
   settings: Record<string, string | number>
 }

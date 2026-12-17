@@ -294,3 +294,129 @@ test batch_numbers_are_forgotten_after_the_dedup_window_and_kept_inside_it
     expect($w->send($batch)->get('duplicate')?->asBool() ?? true)->no();
     $w->stop();
 }
+
+internal struct Compaction
+{
+    /**
+     * A world with four `billing` segments of one block each (three sealed), the first event with
+     * a trace and an attribute.
+     */
+    public static function world() : World
+    {
+        $w = Life::world();
+        foreach (['{"events":[{"msg":"one","trace":"req-c","attrs":{"order":7}}]}', '{"events":[{"msg":"two","level":"error"}]}', '{"events":[{"msg":"three"}]}', '{"events":[{"msg":"four"}]}'] as const &$body) {
+            int64 $last = $w->send($body)->get('last_seq')?->asInt() ?? 0;
+            expect($w->settle('billing', $last))->yes();
+        }
+        // segments of the usual size from here, so one run takes all three sealed ones
+        $w->stop();
+        return World(reboot: $w);
+    }
+
+    public static function compactor(World $w) : Sediment::Lifecycle::Compactor
+    {
+        Sediment::Lifecycle::Compactor $c = guard $w->engine()->compactor() else {
+            die('no compactor');
+        };
+        return $c;
+    }
+
+    /**
+     * Every event of `billing` as the API answers it, oldest first.
+     */
+    public static function all(World $w) : string
+    {
+        return json::dump($w->events());
+    }
+}
+
+#[group: "integration"]
+test sealed_segments_are_compacted_into_one_column_block_at_the_compaction_level_and_read_the_same
+{
+    $w = Compaction::world();
+    int64 $billing = $w->service('billing');
+    string $before = Compaction::all($w);
+    Sediment::Lifecycle::Compacted $done = guard Compaction::compactor($w)->run() else {
+        die('nothing was compacted');
+    };
+    expect($done->from->count())->is(3 as usize);
+    expect($done->blocksIn)->is(3 as int64);
+    expect($done->blocksOut)->is(1 as int64);
+    expect(Life::count($w, "SELECT level FROM blocks WHERE segment_id = {$done->segment}"))->is(19 as int64);
+    // columns, or raw frames when even they do not shrink (four tiny events), never frames + zstd
+    expect(Life::count($w, "SELECT codec FROM blocks WHERE segment_id = {$done->segment}") != 1)->yes();
+    expect(Compaction::all($w))->is($before);
+    // compaction expires nothing
+    expect(Life::count($w, 'SELECT COALESCE(SUM(expired_bytes), 0) FROM stats_daily'))->is(0 as int64);
+    expect(Life::count($w, "SELECT COUNT(*) FROM expired WHERE reason = 'compacted'"))->is(3 as int64);
+    array<string> $totals = Publish::totals($w);
+    expect($totals[0])->is($totals[1]);
+    expect(Life::count($w, 'SELECT SUM(blocks) FROM codec_totals'))->is(Life::count($w, 'SELECT COUNT(*) FROM blocks'));
+    // the trace and attribute filters still find the event in its new block
+    ordered_map<string, string> $t = ['service' => 'billing', 'trace' => 'req-c'];
+    expect($w->api->get('/api/events', query: $t)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    ordered_map<string, string> $a = ['service' => 'billing', 'attr.order' => '7'];
+    expect($w->api->get('/api/events', query: $a)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    // what it wrote is settled
+    expect(Compaction::compactor($w)->run() == null)->yes();
+    Life::keeper($w)->sweep();
+    expect(Life::files($w, $billing))->is(2 as int64);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_compaction_the_process_ended_in_leaves_the_old_segments_and_its_file_goes
+{
+    $w = Compaction::world();
+    int64 $billing = $w->service('billing');
+    string $before = Compaction::all($w);
+    $w->stop();
+    // as a crash in the middle of writing leaves it: the row in state compacting and a file
+    // with blocks the catalog does not know
+    $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+    array<sqlite::Value> $none = [];
+    int64? $first = $catalog->scalar('SELECT id FROM segments WHERE state = \'sealed\' ORDER BY id LIMIT 1', $none)->or(null);
+    int64 $old = guard $first else {
+        die('no sealed segment');
+    };
+    fs::path $from = $w->data / 'segments' / "{$billing}" / "{$old}.seg";
+    fs::path $to = $w->data / 'segments' / "{$billing}" / '999.seg';
+    guard fs::copy($from, $to);
+    array<sqlite::Value> $row = [.int($billing), .text("{$to}")];
+    guard $catalog->write('INSERT INTO segments (id, service_id, path, state, created_at, bytes) VALUES (999, ?, ?, \'compacting\', 0, 0)', $row);
+    $catalog->close();
+
+    $again = World(reboot: $w);
+    expect(fs::exists($to)->or(true))->no();
+    expect(Life::segments($again, 'compacting'))->is(0 as int64);
+    expect(Compaction::all($again))->is($before);
+    $again->stop();
+}
+
+#[group: "integration"]
+test a_catalog_rebuilt_after_a_compaction_whose_old_files_were_still_there_shows_each_event_once
+{
+    $w = Compaction::world();
+    int64 $billing = $w->service('billing');
+    string $before = Compaction::all($w);
+    // a query holds the old files until the process ends
+    Readers $readers = $w->app->kernel->services->get<Readers>();
+    int64 $held = $readers->enter();
+    expect(Compaction::compactor($w)->run() != null)->yes();
+    $w->shut();
+    expect(Life::files($w, $billing))->is(5 as int64);
+    foreach (['', '-wal', '-shm'] as const &$tail) {
+        fs::path $f = $w->data / "catalog.sqlite{$tail}";
+        if (fs::exists($f)->or(false)) {
+            guard fs::remove($f);
+        }
+    }
+    $again = World(reboot: $w);
+    expect(Compaction::all($again))->is($before);
+    expect(Life::files($again, $billing))->is(2 as int64);
+    int64 $next = $again->send('{"events":[{"msg":"five"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($next)->is(5 as int64);
+    expect($again->settle('billing', $next))->yes();
+    $readers->leave($held);
+    $again->shut();
+}

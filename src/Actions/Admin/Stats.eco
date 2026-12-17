@@ -4,7 +4,7 @@ use std::fs;
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
-use Sediment::Lifecycle::Usage;
+use Sediment::Lifecycle::{Compacted, Usage};
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
 use Sediment::Query::Render;
@@ -98,12 +98,21 @@ public class Stats : nexus::Action
                 $o['disk_error'] = "{$e}";
             },
         }
+        // what the last compaction did, this run
+        Compacted? $last = $this->engine->compactor()?->last();
+        if ($last != null) {
+            Compacted $c = guard $last;
+            $o['compaction'] = json::object(['at' => $c->at, 'service' => $c->service, 'segments' => $c->from->count() as int64, 'blocks_in' => $c->blocksIn, 'blocks_out' => $c->blocksOut, 'bytes_in' => $c->bytesIn, 'bytes_out' => $c->bytesOut]);
+        }
         $o['tails'] = $this->tail->count();
         json::Value $settings = json::object();
         $settings['data'] = $this->config->data;
         $settings['block_bytes'] = $this->config->blockBytes;
         $settings['flush_age_ms'] = $this->config->flushAge->as_millis() as int64;
         $settings['level'] = $this->config->level;
+        $settings['compact_level'] = $this->config->compactLevel;
+        $settings['compact_block_bytes'] = $this->config->compactBlockBytes;
+        $settings['compact_at'] = $this->config->compactAt;
         $settings['retention_days'] = $this->config->retentionDays;
         $settings['max_event'] = $this->config->maxEvent;
         $settings['max_batch'] = $this->config->maxBatch;

@@ -28,6 +28,15 @@ public struct Rebuilt
 }
 
 /**
+ * The seqs a segment's blocks span.
+ */
+internal struct Seqs
+{
+    public uint64 $first = 0;
+    public uint64 $last = 0;
+}
+
+/**
  * One segment file as a scan worker read it.
  */
 internal struct Scanned
@@ -96,6 +105,7 @@ public struct Rebuild
             $paths[] = $s->path;
             $frames[] = $s->frames;
         }
+        Rebuild::covered($scans, $paths, $frames, $out->problems);
 
         string $name = Catalog::FILE;
         fs::path $next = $data / "{$name}.rebuild";
@@ -119,6 +129,67 @@ public struct Rebuild
             $out->blocks = $out->blocks + ($s->blocks->count() as int64);
         }
         return .ok($out);
+    }
+
+    /**
+     * The first and last seq of `$s`'s blocks; zero both for a segment with none.
+     */
+    private static function range(const Scan& $s) : Seqs
+    {
+        $r = Seqs();
+        foreach ($s->blocks as const &$b) {
+            if ($r->last == 0 || $b->header->firstSeq < $r->first) {
+                $r->first = $b->header->firstSeq;
+            }
+            if ($b->header->lastSeq > $r->last) {
+                $r->last = $b->header->lastSeq;
+            }
+        }
+        return $r;
+    }
+
+    /**
+     * Leaves out (and removes) every segment whose events a newer segment of its service holds
+     * all of: what compaction rewrote and the process ended before the old file went. Only a
+     * compaction makes two segments of a service share seqs, and it always writes the newer one.
+     */
+    private static function covered(array<Scan>& $scans, array<string>& $paths, array<array<int64>>& $frames, array<string>& $problems) : void
+    {
+        array<Seqs> $ranges = [];
+        foreach ($scans as const &$s) {
+            $ranges[] = Rebuild::range($s);
+        }
+        array<Scan> $keptScans = [];
+        array<string> $keptPaths = [];
+        array<array<int64>> $keptFrames = [];
+        usize $i = 0;
+        while ($i < $scans->count()) {
+            bool $inside = false;
+            if ($ranges[$i]->last > 0) {
+                usize $j = 0;
+                while ($j < $scans->count() && !$inside) {
+                    $inside = $j != $i && $scans[$j]->header->service == $scans[$i]->header->service && $scans[$j]->header->id > $scans[$i]->header->id && $ranges[$j]->first <= $ranges[$i]->first && $ranges[$i]->last <= $ranges[$j]->last;
+                    $j++;
+                }
+            }
+            if ($inside) {
+                fs::path $f = fs::path($paths[$i]);
+                guard fs::remove($f) else ($e) {
+                    $problems[] = "{$paths[$i]} holds only events a newer segment has (compacted) and could not be removed: {$e}";
+                    $i++;
+                    continue;
+                };
+                $problems[] = "{$paths[$i]} holds only events a newer segment has (compacted): removed";
+            } else {
+                $keptScans[] = $scans[$i];
+                $keptPaths[] = $paths[$i];
+                $keptFrames[] = $frames[$i];
+            }
+            $i++;
+        }
+        $scans = $keptScans;
+        $paths = $keptPaths;
+        $frames = $keptFrames;
     }
 
     /**
@@ -374,12 +445,16 @@ public struct Rebuild
      */
     private static function derive(Catalog $catalog, const array<Scan>& $scans, const array<string>& $paths, const array<array<int64>>& $frames, array<string>& $problems) : status<CatalogError>
     {
-        // the newest segment of each service is the open one
+        // the segment with each service's newest events is the open one (a compacted segment is
+        // newer by id but holds older events)
         $newest = map<int64, uint64>();
+        $newestSeq = map<int64, uint64>();
         foreach ($scans as const &$s) {
             int64 $svc = $s->header->service as int64;
-            if (!$newest->has($svc) || $newest->get($svc) < $s->header->id) {
+            uint64 $last = Rebuild::range($s)->last;
+            if (!$newest->has($svc) || $newestSeq->get($svc) < $last || ($newestSeq->get($svc) == $last && $newest->get($svc) < $s->header->id)) {
                 $newest[$svc] = $s->header->id;
+                $newestSeq[$svc] = $last;
             }
         }
         foreach ($newest as $svc => const &$ignored) {

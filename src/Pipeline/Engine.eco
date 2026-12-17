@@ -7,7 +7,7 @@ use Sediment::Catalog::Catalog;
 use Sediment::Codec::Event;
 use Sediment::Config::SedimentConfig;
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
-use Sediment::Lifecycle::{Keeper, Pressure};
+use Sediment::Lifecycle::{Compactor, Keeper, Pressure};
 use Sediment::Native::{File, Lock};
 use Sediment::Services::Directory;
 use Sediment::Store::{BlockHeader, OpenSegment, Readers, SegmentHeader, SegmentPaths};
@@ -65,6 +65,7 @@ public class Engine
     private array<thread::handle> $encoders = [];
     private Ticker? $ticker = null;
     private Keeper? $keeper = null;
+    private Compactor? $compactor = null;
     private Readers $readers;
     private Pressure $pressure = Pressure();
     private atomic<bool> $running = atomic<bool>(false);
@@ -124,6 +125,14 @@ public class Engine
     public const function pressure() : Pressure
     {
         return $this->pressure;
+    }
+
+    /**
+     * What rewrites sealed segments into bigger, harder compressed blocks; null until started.
+     */
+    public const function compactor() : Compactor?
+    {
+        return $this->compactor;
     }
 
     /**
@@ -252,6 +261,11 @@ public class Engine
         $keeper = Keeper($publishing, $this->readers, $this->pressure, $this->config);
         $keeper->start();
         $this->keeper = $keeper;
+        // a connection of its own: its long reads never see another thread's open transaction
+        $compacting = try Catalog::open($file);
+        $compactor = Compactor($this->data, $compacting, $this->ids, $keeper, $this->config);
+        $compactor->start();
+        $this->compactor = $compactor;
         Directory($this->shared, $this->data)->rememberAll();
         if ($this->config->snapshotEvery->as_nanos() > 0) {
             $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery);
@@ -319,6 +333,8 @@ public class Engine
     public function stop() : void
     {
         $this->running->store(false);
+        $this->compactor?->stop();
+        $this->compactor = null;
         $this->keeper?->stop();
         $this->keeper = null;
         $this->snapshots?->stop();
@@ -421,8 +437,9 @@ public class Engine
             if ($state == 'damaged') {
                 continue;
             }
-            if ($state == 'retiring') {
-                // its blocks left the catalog: the file goes, whatever it holds
+            if ($state == 'retiring' || $state == 'compacting') {
+                // its blocks left the catalog, or never were in it (a compaction the process
+                // ended in): the file goes, whatever it holds
                 $retired[] = Cut($id, $service, $path, 0, 0, 0);
                 continue;
             }

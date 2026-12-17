@@ -1,0 +1,425 @@
+namespace Sediment::Lifecycle;
+
+use std::fs;
+use std::thread;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::{ColumnBlock, Clock, Event};
+use Sediment::Config::SedimentConfig;
+use Sediment::Native::{Compressor, Decompressor, File};
+use Sediment::Pipeline::{Coordinator, Encoder, Ids, Job};
+use Sediment::Store::{BlockHeader, Blocks, OpenSegment, SegmentPaths};
+
+/**
+ * What one compaction did.
+ */
+public struct Compacted
+{
+    public int64 $service;
+    public int64 $segment;
+    public array<int64> $from = [];
+    public int64 $blocksIn = 0;
+    public int64 $bytesIn = 0;
+    public int64 $blocksOut = 0;
+    public int64 $bytesOut = 0;
+
+    /**
+     * When it was swapped in, unix seconds.
+     */
+    public int64 $at = 0;
+}
+
+/**
+ * Rewrites sealed segments into fewer, bigger, harder compressed blocks, on a thread of its own
+ * and a catalog connection of its own, in the `COMPACT_AT` hours. A segment wants it while a block
+ * in it is below `COMPACT_LEVEL` or two or more are under half of `COMPACT_BLOCK_BYTES`; a run of
+ * such segments of one service, next to each other and up to `SEGMENT_BYTES` together, becomes one
+ * new segment of column blocks of `COMPACT_BLOCK_BYTES` at `COMPACT_LEVEL`, its events in seq
+ * order. What it writes is settled: it never wants compacting again.
+ *
+ * The new segment's row goes in first, in state `compacting` (no query reads it; recovery and a
+ * rebuild remove what a crash left of one), then its file is written and synced, and one
+ * transaction swaps it in: the new blocks and totals in, the old segments retired (`compacted`, so
+ * not counted as expired), their files going once no query that began before can read them. When
+ * an old segment changed meanwhile (retention or the disk guard took it) nothing is swapped and
+ * the new file goes.
+ */
+#[atomic]
+public class Compactor
+{
+    private fs::path $data;
+    private Catalog $catalog;
+    private Ids $ids;
+    private Keeper $keeper;
+    private int32 $level;
+    private int64 $blockBytes;
+    private int64 $segmentBytes;
+    private int64 $from = -1;
+    private int64 $to = -1;
+    private atomic<bool> $on = atomic<bool>(true);
+    private thread::handle? $worker = null;
+    private thread::mutex<Compacted?> $last = thread::mutex<Compacted?>(null);
+
+    public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const SedimentConfig& $config)
+    {
+        $this->data = $data;
+        $this->catalog = $catalog;
+        $this->ids = $ids;
+        $this->keeper = $keeper;
+        $this->level = $config->compactLevel as int32;
+        $this->blockBytes = $config->compactBlockBytes;
+        $this->segmentBytes = $config->segmentBytes;
+        array<string> $hours = str::split($config->compactAt, '-')->owned();
+        if ($hours->count() == 2) {
+            $this->from = str::int(string(str::trim($hours[0]))) ?? -1;
+            $this->to = str::int(string(str::trim($hours[1]))) ?? -1;
+        }
+    }
+
+    public function start() : void
+    {
+        if ($this->from < 0 || $this->to < 0) {
+            return;
+        }
+        Compactor $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            int64 $n = 0;
+            while ($self->alive()) {
+                // once a minute: in the window, compact one run after the other until none is left
+                if ($n % 240 == 0 && $self->open(Clock::now())) {
+                    while ($self->alive() && $self->open(Clock::now())) {
+                        Compacted? $done = $self->run();
+                        if ($done == null) {
+                            break;
+                        }
+                    }
+                }
+                thread::sleep(250);
+                $n++;
+            }
+        }) else ($e) {
+            nexus::Logger::process()->warn('the compactor did not start', ['error' => $e->message()]);
+            return;
+        };
+        $this->worker = $h;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->worker?->join();
+        $this->worker = null;
+    }
+
+    /**
+     * Whether `$now` is in the `COMPACT_AT` hours.
+     */
+    public const function open(int64 $now) : bool
+    {
+        if ($this->from < 0 || $this->to < 0) {
+            return false;
+        }
+        int64 $hour = ($now / 3600000000000) % 24;
+        if ($this->from <= $this->to) {
+            return $hour >= $this->from && $hour < $this->to;
+        }
+        return $hour >= $this->from || $hour < $this->to;
+    }
+
+    /**
+     * What the last compaction did; null before the first.
+     */
+    public const function last() : Compacted?
+    {
+        $g = $this->last->lock();
+        return $g->value;
+    }
+
+    /**
+     * Compacts the first run of segments that wants it, whatever the hour; null when none does,
+     * the disk has no room for it, or it failed (said in the log).
+     */
+    public function run() : Compacted?
+    {
+        array<Candidate> $run = guard $this->pick() else ($e) {
+            nexus::Logger::process()->warn('segments to compact could not be listed', ['error' => "{$e}"]);
+            return null;
+        };
+        if ($run->empty()) {
+            return null;
+        }
+        int64 $bytes = 0;
+        foreach ($run as const &$c) {
+            $bytes = $bytes + $c->bytes;
+        }
+        // the new segment is never bigger than the old ones, which go only after the swap
+        if (!$this->keeper->room($bytes)) {
+            nexus::Logger::process()->warn('no room on the disk to compact', ['bytes' => $bytes]);
+            return null;
+        }
+        $done = guard $this->compact($run) else ($why) {
+            nexus::Logger::process()->warn('a compaction was given up', ['service' => $run[0]->service, 'error' => $why]);
+            return null;
+        };
+        nexus::Logger::process()->info('compacted', ['service' => $done->service, 'segments' => $run->count() as int64, 'into' => $done->segment, 'blocks_in' => $done->blocksIn, 'blocks_out' => $done->blocksOut, 'bytes_in' => $done->bytesIn, 'bytes_out' => $done->bytesOut]);
+        {
+            $g = $this->last->lock();
+            $g->value = $done;
+        }
+        return $done;
+    }
+
+    /**
+     * The first run of segments that wants compacting: sealed, of one service, next to each other
+     * (no sealed segment of that service between them that is settled), up to `SEGMENT_BYTES`
+     * together. Empty when no run wants it.
+     */
+    private function pick() : result<array<Candidate>, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($this->level as int64), .int($this->blockBytes / 2)];
+        array<Candidate> $all = try $this->catalog->rows<Candidate>('SELECT s.id, s.service_id, s.bytes, (SELECT COUNT(*) FROM blocks b WHERE b.segment_id = s.id AND b.level < ?1), (SELECT COUNT(*) FROM blocks b WHERE b.segment_id = s.id AND b.raw_bytes < ?2) FROM segments s WHERE s.state = \'sealed\' ORDER BY s.service_id, s.id', $args, (const sqlite::Statement& $st) => Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0));
+        array<Candidate> $run = [];
+        int64 $bytes = 0;
+        foreach ($all as const &$c) {
+            bool $settled = $c->low == 0 && $c->small <= 1;
+            bool $joins = !$run->empty() && $run[0]->service == $c->service && !$settled && $bytes + $c->bytes <= $this->segmentBytes;
+            if ($joins) {
+                $run[] = $c;
+                $bytes = $bytes + $c->bytes;
+                continue;
+            }
+            if (Compactor::wants($run)) {
+                return .ok($run);
+            }
+            $run = [];
+            $bytes = 0;
+            if (!$settled) {
+                $run[] = $c;
+                $bytes = $c->bytes;
+            }
+        }
+        if (Compactor::wants($run)) {
+            return .ok($run);
+        }
+        array<Candidate> $none = [];
+        return .ok($none);
+    }
+
+    /**
+     * Whether rewriting `$run` gains anything: a block below the level, or small blocks to join.
+     */
+    private static function wants(const array<Candidate>& $run) : bool
+    {
+        int64 $low = 0;
+        int64 $small = 0;
+        foreach ($run as const &$c) {
+            $low = $low + $c->low;
+            $small = $small + $c->small;
+        }
+        return $low > 0 || $small >= 2;
+    }
+
+    /**
+     * Writes `$run`'s events into a new segment and swaps it in; why not, when it did not.
+     */
+    private function compact(const array<Candidate>& $run) : result<Compacted, string>
+    {
+        int64 $service = $run[0]->service;
+        int64 $id = $this->ids->segment();
+        int64 $now = Clock::now();
+        fs::path $path = SegmentPaths::file($this->data, $service, $id);
+        array<sqlite::Value> $row = [.int($id), .int($service), .text("{$path}"), .text('compacting'), .int($now / 1000000000)];
+        guard $this->catalog->write('INSERT INTO segments (id, service_id, path, state, created_at, bytes) VALUES (?, ?, ?, ?, ?, 0)', $row) else ($e) {
+            return .error("{$e}");
+        };
+        result<Compacted, string> $r = $this->write($run, $id, $path, $now);
+        if ($r->failed()) {
+            // nothing of it was swapped in: the file and the row go (recovery removes them when
+            // this fails too)
+            status<string> $gone = Keeper::remove($path);
+            array<sqlite::Value> $one = [.int($id)];
+            status<CatalogError> $forgotten = $this->catalog->write('DELETE FROM segments WHERE id = ?', $one);
+        }
+        return $r;
+    }
+
+    private function write(const array<Candidate>& $run, int64 $id, const fs::path& $path, int64 $now) : result<Compacted, string>
+    {
+        int64 $service = $run[0]->service;
+        $out = Compacted($service, $id);
+        $seg = guard OpenSegment::create($this->data, $service, $id, $now) else ($e) {
+            return .error("{$e}");
+        };
+        string $ids = '';
+        foreach ($run as const &$c) {
+            $out->from[] = $c->id;
+            if (!$ids->empty()) {
+                $ids->append(',');
+            }
+            $ids->append("{$c->id}");
+        }
+        array<sqlite::Value> $none = [];
+        array<Piece> $pieces = guard $this->catalog->rows<Piece>("SELECT s.path, b.offset, b.length FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE b.segment_id IN ({$ids}) ORDER BY b.first_seq", $none, (const sqlite::Statement& $st) => Piece($st->text(0) ?? '', $st->int(1) ?? 0, $st->int(2) ?? 0)) else ($e) {
+            return .error("{$e}");
+        };
+        $zin = Decompressor();
+        $zout = Compressor();
+        $written = Written();
+        array<Event> $events = [];
+        int64 $weight = 0;
+        string $openPath = '';
+        File? $file = null;
+        foreach ($pieces as const &$p) {
+            if (!$this->alive()) {
+                return .error('sediment is stopping');
+            }
+            if ($p->path != $openPath) {
+                File $f = guard File::open(fs::path($p->path), .read) else ($e) {
+                    return .error("{$e}");
+                };
+                $file = $f;
+                $openPath = $p->path;
+            }
+            File $f = guard $file;
+            array<Event> $block = guard Blocks::events($f, $p->offset, $p->length, $zin) else ($e) {
+                return .error("{$p->path}: {$e}");
+            };
+            $out->blocksIn = $out->blocksIn + 1;
+            $out->bytesIn = $out->bytesIn + $p->length;
+            foreach ($block as const &$e) {
+                $weight = $weight + ($e->weight() as int64);
+                $events[] = $e;
+                if ($weight >= $this->blockBytes) {
+                    guard $this->emit($seg, $service, $events, $zout, $written) else ($why) {
+                        return .error($why);
+                    };
+                    $events = [];
+                    $weight = 0;
+                }
+            }
+        }
+        if (!$events->empty()) {
+            guard $this->emit($seg, $service, $events, $zout, $written) else ($why) {
+                return .error($why);
+            };
+        }
+        guard $seg->sync() else ($e) {
+            return .error("{$e}");
+        };
+        $out->blocksOut = $written->headers->count() as int64;
+        $out->bytesOut = $seg->size();
+        Catalog $catalog = $this->catalog;
+        array<int64> $from = $out->from;
+        int64 $size = $seg->size();
+        // an old segment retention or the disk guard took meanwhile stops the swap
+        $changed = Held();
+        status<CatalogError> $swapped = $catalog->transaction(function[$catalog, $from, $written, $id, $size, $now, $changed]() : status<CatalogError> {
+            foreach ($from as $old) {
+                Retired? $r = try Retire::segment($catalog, $old, .compacted);
+                if ($r == null) {
+                    $changed->value = Retired($old, 0, 0, 0, 0, 0);
+                    // nothing to keep: the rollback undoes what the others did
+                    return .error(.open('', "segment {$old} changed while it was compacted"));
+                }
+            }
+            try $written->store($catalog, $id, $size, $now);
+            return .ok;
+        });
+        $out->at = Clock::now() / 1000000000;
+        guard $swapped else ($e) {
+            if ($changed->value != null) {
+                return .error("segment {$changed->value?->segment ?? 0} changed while it was compacted");
+            }
+            return .error("{$e}");
+        };
+        return .ok($out);
+    }
+
+    /**
+     * Encodes `$events` into one column block at `COMPACT_LEVEL`, appends it to `$seg` and notes
+     * it in `$written`.
+     */
+    private function emit(OpenSegment $seg, int64 $service, const array<Event>& $events, Compressor $zstd, Written& $written) : status<string>
+    {
+        $e = Encoder::encode(Job($service, 0, $events, 0), $this->level, $zstd, ColumnBlock::CODEC);
+        $e->block->header->id = $this->ids->block() as uint64;
+        string $bytes = $e->block->bytes();
+        int64 $offset = guard $seg->append($bytes) else ($err) {
+            return .error("{$err}");
+        };
+        $written->headers[] = $e->block->header;
+        $written->blooms[] = $e->block->bloom;
+        $written->offsets[] = $offset;
+        $written->lengths[] = $bytes->size() as int64;
+        $written->frames[] = $e->block->frames;
+        return .ok;
+    }
+}
+
+/**
+ * A sealed segment and what in it wants compacting: blocks below the level, and small ones.
+ */
+internal struct Candidate
+{
+    public int64 $id;
+    public int64 $service;
+    public int64 $bytes;
+    public int64 $low;
+    public int64 $small;
+}
+
+/**
+ * One block to read: where it is.
+ */
+internal struct Piece
+{
+    public string $path;
+    public int64 $offset;
+    public int64 $length;
+}
+
+/**
+ * The blocks a compaction wrote, to record in the swap.
+ */
+internal struct Written
+{
+    public array<BlockHeader> $headers = [];
+    public array<string> $blooms = [];
+    public array<int64> $offsets = [];
+    public array<int64> $lengths = [];
+    public array<int64> $frames = [];
+
+    /**
+     * Records the blocks in segment `$segment` (`$size` bytes) and seals it, inside the caller's
+     * transaction: each block's row, the running totals it adds, and the segment's size and
+     * ingest range. The day statistics stay as ingestion counted them.
+     */
+    public const function store(Catalog $catalog, int64 $segment, int64 $size, int64 $now) : status<CatalogError>
+    {
+        usize $i = 0;
+        int64 $minIngest = 0;
+        int64 $maxIngest = 0;
+        while ($i < $this->headers->count()) {
+            const BlockHeader& $h = &$this->headers[$i];
+            try Coordinator::record($catalog, $h, $segment, $this->offsets[$i], $h->service as int64, $this->blooms[$i], $this->frames[$i]);
+            array<sqlite::Value> $total = [.int($h->service as int64), .int($h->count as int64), .int($this->frames[$i]), .int($this->lengths[$i]), .int($h->maxT), .int($h->lastSeq as int64)];
+            try $catalog->run('INSERT INTO service_totals (service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (service_id) DO UPDATE SET blocks = blocks + 1, events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes, max_t = MAX(max_t, excluded.max_t), last_seq = MAX(last_seq, excluded.last_seq)', $total);
+            array<sqlite::Value> $codec = [.int($h->codec as int64), .int($this->frames[$i]), .int($this->lengths[$i])];
+            try $catalog->run('INSERT INTO codec_totals (codec, blocks, raw_bytes, stored_bytes) VALUES (?1, 1, ?2, ?3) ON CONFLICT (codec) DO UPDATE SET blocks = blocks + 1, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $codec);
+            if ($i == 0 || $h->minIngest < $minIngest) {
+                $minIngest = $h->minIngest;
+            }
+            if ($i == 0 || $h->maxIngest > $maxIngest) {
+                $maxIngest = $h->maxIngest;
+            }
+            $i++;
+        }
+        array<sqlite::Value> $seg = [.int($now / 1000000000), .int($size), .int($minIngest), .int($maxIngest), .int($segment)];
+        try $catalog->run('UPDATE segments SET state = \'sealed\', sealed_at = ?, bytes = ?, min_ingest = ?, max_ingest = ? WHERE id = ?', $seg);
+        return .ok;
+    }
+}

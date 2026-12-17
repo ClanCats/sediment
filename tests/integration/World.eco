@@ -69,6 +69,8 @@ internal class World
             'SEDIMENT_WORKERS' => '2',
             // the disk guard measures a budget of its own, never the machine's disk
             'SEDIMENT_DISK_BUDGET' => '1099511627776',
+            // compaction runs when a test says so, never by the clock
+            'SEDIMENT_COMPACT_AT' => '',
             'NEXUS_APP_URL' => 'http://app',
         ];
         foreach ($extra as $k => const &$v) {

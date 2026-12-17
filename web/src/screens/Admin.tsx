@@ -524,6 +524,15 @@ function ServerTab() {
           </p>
         )}
       </SettingRow>
+      <SettingRow title="Compaction" help={`Sealed segments rewritten into ${bytes(Number(s.settings.compact_block_bytes ?? 0))} column blocks at level ${s.settings.compact_level}, in the hours ${s.settings.compact_at || '(never)'} UTC.`}>
+        {s.compaction ? (
+          <p className="font-mono text-[12.5px]">
+            last {stamp(s.compaction.at)}: {count(s.compaction.segments)} segments, {count(s.compaction.blocks_in)} → {count(s.compaction.blocks_out)} blocks, {bytes(s.compaction.bytes_in)} → {bytes(s.compaction.bytes_out)}
+          </p>
+        ) : (
+          <p className="text-[12.5px] text-muted-foreground">Nothing compacted since the server started.</p>
+        )}
+      </SettingRow>
       <SettingRow title="Disk" help={s.disk_budget > 0 ? 'Sediment\'s own files (segments, journal, catalog) against SEDIMENT_DISK_BUDGET.' : 'The file system of the data folder.'}>
         {s.disk_error && s.disk_limit === 0 ? (
           <p className="text-[12.5px] text-negative">{s.disk_error}</p>

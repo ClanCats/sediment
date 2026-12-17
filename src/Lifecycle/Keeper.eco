@@ -233,6 +233,19 @@ public class Keeper
     }
 
     /**
+     * Whether `$bytes` more still keep the disk under `HIGH_WATER`, as last measured; true before
+     * the first measurement.
+     */
+    public const function room(int64 $bytes) : bool
+    {
+        Usage $u = $this->pressure->usage();
+        if ($u->total <= 0) {
+            return true;
+        }
+        return !Usage($u->used + $bytes, $u->total)->over($this->highWater);
+    }
+
+    /**
      * The bytes of the files right in `$dir` whose names start with `$prefix`.
      */
     private static function files(const fs::path& $dir, const string& $prefix) : int64

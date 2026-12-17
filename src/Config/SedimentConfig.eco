@@ -39,8 +39,22 @@ public struct SedimentConfig
     #[nexus::env]
     public int64 $level = 9;
 
+    /**
+     * Compaction rewrites sealed segments whose blocks are below this level, or small, into
+     * column blocks of `COMPACT_BLOCK_BYTES` at it. 19 with 8 MiB blocks stored the PJAS bench at a
+     * ratio of 208.5, against 179.4 at ingest.
+     */
     #[nexus::env: 'COMPACT_LEVEL']
-    public int64 $compactLevel = 9;
+    public int64 $compactLevel = 19;
+
+    #[nexus::env: 'COMPACT_BLOCK_BYTES']
+    public int64 $compactBlockBytes = 8388608;
+
+    /**
+     * The hours (UTC, `from-to`, `to` not included) compaction runs in; empty never runs it.
+     */
+    #[nexus::env: 'COMPACT_AT']
+    public string $compactAt = '02-06';
 
     /**
      * How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and
