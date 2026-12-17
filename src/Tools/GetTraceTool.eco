@@ -48,6 +48,6 @@ public class GetTraceTool : nexus::mcp::Tool
         $p->add('order', 'asc');
         $p->add('limit', '500');
         SearchLogsTool::put($p, 'service', $in->service);
-        return SearchLogsTool::run($p, $this->search, $this->directory, $c);
+        return SearchLogsTool::run($p, $this->search, $this->directory, $c, $in->full);
     }
 }

@@ -67,6 +67,11 @@ public struct SearchArgs
      * `desc` (newest first, the default) or `asc`.
      */
     public string $order = 'desc';
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
 }
 
 /**
@@ -97,6 +102,11 @@ public struct TraceArgs
      * Service names, comma separated; every service you may read when empty.
      */
     public string $service = '';
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
 }
 
 /**
@@ -144,4 +154,9 @@ public struct RecentArgs
      * How many, 1 to 500.
      */
     public int64 $limit = 50;
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
 }

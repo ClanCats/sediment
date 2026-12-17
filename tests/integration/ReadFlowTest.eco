@@ -192,3 +192,22 @@ test mcp_tools_answer_from_storage_and_from_the_tail
     expect((($stats->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events')?->asInt() ?? 0)->is(2 as int64);
     $w->stop();
 }
+
+#[group: "integration"]
+test mcp_tools_cut_long_messages_unless_asked_for_all
+{
+    $w = World();
+    string $long = str::repeat('x', 5000);
+    int64 $last = $w->send("{\"events\":[{\"msg\":\"{$long}\",\"attrs\":{\"body\":\"{$long}\",\"user\":42}}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    json::Value $cut = tool($w->api, 'search_logs', '{"attrs":{"user":42}}');
+    json::Value $e = ((($cut->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr())->at(0) ?? json::object();
+    expect($e->get('message_bytes')?->asInt() ?? 0)->is(5000 as int64);
+    expect(($e->get('message')?->asStr() ?? '')->size() < 2100)->yes();
+    expect((($e->get('attrs') ?? json::object())->get('body')?->asStr() ?? '')->contains('[5000 bytes, ask with full]'))->yes();
+    json::Value $all = tool($w->api, 'search_logs', '{"attrs":{"user":42},"full":true}');
+    json::Value $f = ((($all->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr())->at(0) ?? json::object();
+    expect(($f->get('message')?->asStr() ?? '')->size())->is(5000 as usize);
+    expect($f->get('message_bytes') == null)->yes();
+    $w->stop();
+}

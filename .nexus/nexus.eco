@@ -1848,10 +1848,18 @@ public struct SearchArgsDecoder
             $xOrder = guard $rOrder;
             $okOrder = mv $xOrder;
         }
+        // full
+        $v->at('full', 'boolean', '');
+        bool $okFull = false;
+        $rFull = $f->bool('full', required: false);
+        if ($rFull != null) {
+            $xFull = guard $rFull;
+            $okFull = $xFull;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder);
+        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder, $full: $okFull);
     }
 }
 
@@ -1913,11 +1921,19 @@ public struct TraceArgsDecoder
             $xService = guard $rService;
             $okService = mv $xService;
         }
+        // full
+        $v->at('full', 'boolean', '');
+        bool $okFull = false;
+        $rFull = $f->bool('full', required: false);
+        if ($rFull != null) {
+            $xFull = guard $rFull;
+            $okFull = $xFull;
+        }
         if ($v->count() != $before) {
             return null;
         }
         $okTrace = guard $vTrace;
-        return Sediment::Tools::TraceArgs($trace: mv $okTrace, $at: mv $okAt, $window: mv $okWindow, $service: mv $okService);
+        return Sediment::Tools::TraceArgs($trace: mv $okTrace, $at: mv $okAt, $window: mv $okWindow, $service: mv $okService, $full: $okFull);
     }
 }
 
@@ -2035,10 +2051,18 @@ public struct RecentArgsDecoder
             int64 $xLimit = guard $rLimit;
             $okLimit = $xLimit;
         }
+        // full
+        $v->at('full', 'boolean', '');
+        bool $okFull = false;
+        $rFull = $f->bool('full', required: false);
+        if ($rFull != null) {
+            $xFull = guard $rFull;
+            $okFull = $xFull;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $limit: $okLimit);
+        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $limit: $okLimit, $full: $okFull);
     }
 }
 
@@ -2063,7 +2087,7 @@ public struct GetTraceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::GetTraceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap."},"window":{"type":"string","description":"How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default: 1h around a given `at`, all time without one."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap."},"window":{"type":"string","description":"How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default: 1h around a given `at`, all time without one."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2145,7 +2169,7 @@ public struct SearchLogsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::SearchLogsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2227,7 +2251,7 @@ public struct TailRecentToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::TailRecentToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"limit":{"type":"integer","description":"How many, 1 to 500."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"limit":{"type":"integer","description":"How many, 1 to 500."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }

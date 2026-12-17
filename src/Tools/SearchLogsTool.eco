@@ -48,17 +48,74 @@ public class SearchLogsTool : nexus::mcp::Tool
         }
         int64 $limit = Params::clamp($in->limit, 1, 500);
         $p->add('limit', "{$limit}");
-        return SearchLogsTool::run($p, $this->search, $this->directory, $c);
+        return SearchLogsTool::run($p, $this->search, $this->directory, $c, $in->full);
     }
 
-    public static function run(const nexus::Query& $p, Search $search, Directory $directory, const Caller& $c) : result<nexus::Response, nexus::Problem>
+    public static function run(const nexus::Query& $p, Search $search, Directory $directory, const Caller& $c, bool $full) : result<nexus::Response, nexus::Problem>
     {
         $q = try Params::query($p, $directory);
         if (!$c->seesAll($q->services)) {
             return .error(.forbidden('you may not read one of these services'));
         }
         $page = try $search->run($q, $c->visible);
-        return .ok(nexus::Response(json: Events::page($page, $directory)));
+        json::Value $doc = Events::page($page, $directory);
+        if (!$full) {
+            $doc['events'] = SearchLogsTool::cut($doc->get('events') ?? json::arr());
+        }
+        return .ok(nexus::Response(json: $doc));
+    }
+
+    /**
+     * The most bytes of a message or a text attribute a tool answers without `full`.
+     */
+    public const usize CUT = 2000;
+
+    /**
+     * `$events` with every message and text attribute longer than `CUT` cut there, so a page of
+     * 35 KB stack dumps does not fill a model's context. A cut message says its whole length in
+     * `message_bytes`, a cut attribute ends with its length.
+     */
+    public static function cut(const json::Value& $events) : json::Value
+    {
+        json::Value $out = json::arr();
+        foreach ($events->elements() as const &$e) {
+            json::Value $o = $e;
+            string $msg = $e->get('message')?->asStr() ?? '';
+            if ($msg->size() > SearchLogsTool::CUT) {
+                $o['message'] = SearchLogsTool::head($msg);
+                $o['message_bytes'] = $msg->size() as int64;
+            }
+            json::Value? $attrs = $e->get('attrs');
+            if ($attrs != null) {
+                json::Value $given = guard $attrs;
+                json::Value $kept = json::object();
+                foreach ($given->members() as $k => const &$v) {
+                    string $text = '';
+                    if ($v->isStr()) {
+                        $text = $v->asStr() ?? '';
+                    } else if ($v->isObject() || $v->isArray()) {
+                        $text = json::dump($v);
+                    }
+                    if ($text->size() > SearchLogsTool::CUT) {
+                        string $short = SearchLogsTool::head($text);
+                        $kept[$k] = json::Value::str("{$short} [{$text->size()} bytes, ask with full]");
+                    } else {
+                        $kept[$k] = $v;
+                    }
+                }
+                $o['attrs'] = $kept;
+            }
+            $out[] = $o;
+        }
+        return $out;
+    }
+
+    private static function head(const string& $s) : string
+    {
+        usize $at = str::boundary($s, SearchLogsTool::CUT);
+        string $out = string($s->sub(0, $at));
+        $out->append('…');
+        return $out;
     }
 
     public static function put(nexus::Query& $p, const string& $name, const string& $value) : void

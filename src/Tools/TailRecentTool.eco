@@ -35,6 +35,9 @@ public class TailRecentTool : nexus::mcp::Tool
         foreach ($hits as const &$h) {
             $events[] = Render::event($h, $this->directory->nameOf($h->service));
         }
+        if (!$in->full) {
+            $events = SearchLogsTool::cut($events);
+        }
         return .ok(nexus::Response(json: json::object(['events' => $events])));
     }
 }
