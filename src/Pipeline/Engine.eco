@@ -68,6 +68,7 @@ public class Engine
     private uint64 $began = 0;
 
     private Tally $tally = Tally();
+    private Ids $ids = Ids();
 
     public constructor(const SedimentConfig& $config, Catalog $shared)
     {
@@ -178,12 +179,13 @@ public class Engine
         int32 $level = $this->config->level as int32;
 
         $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes);
-        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally);
-        $coordinator->resume($r->progress, $r->open, $r->nextBlock, $r->nextSegment);
+        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally, $this->ids);
+        $this->ids->seed($r->nextBlock, $r->nextSegment);
+        $coordinator->resume($r->progress, $r->open);
 
-        $done = thread::channel<Encoded>(256);
-        thread::sender<Encoded> $doneTx = $done->tx();
-        thread::receiver<Encoded> $doneRx = $done->rx();
+        $done = thread::channel<Publish>(256);
+        thread::sender<Publish> $doneTx = $done->tx();
+        thread::receiver<Publish> $doneRx = $done->rx();
         array<thread::sender<Job>> $jobs = [];
         int64 $i = 0;
         while ($i < $workers) {
@@ -196,8 +198,8 @@ public class Engine
             $this->encoders[] = $h;
             $i++;
         }
-        // the encoders' copies of `$doneTx` hold the coordinator's queue open; this one drops
-        // when start returns (close() would close it for every copy)
+        // the encoders' and the ticker's copies of `$doneTx` hold the coordinator's queue open;
+        // this one drops when start returns (close() would close it for every copy)
         try $coordinator->start(mv $doneRx);
 
         $batcher = Batcher($this->config->blockBytes, $this->config->flushAge, $jobs);
@@ -213,7 +215,7 @@ public class Engine
         });
 
         $this->began = $r->nextSeq;
-        $ticker = Ticker($batcher);
+        $ticker = Ticker($batcher, $doneTx);
         $ticker->start();
 
         {
@@ -626,34 +628,54 @@ internal class Snapshots
 }
 
 /**
- * Tells the batcher four times a second to cut buffers that waited long enough.
+ * Tells the batcher four times a second to cut buffers that waited long enough, and the
+ * coordinator once a second to seal segments that grew old.
  */
 #[atomic]
 internal class Ticker
 {
     private Batcher $batcher;
+
+    /**
+     * The coordinator's queue, until `stop` lets it go so the queue can close.
+     */
+    private thread::sender<Publish>? $coordinator;
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
-    public constructor(Batcher $batcher)
+    public constructor(Batcher $batcher, thread::sender<Publish> $coordinator)
     {
         $this->batcher = $batcher;
+        $this->coordinator = $coordinator;
     }
 
     public function start() : void
     {
         Ticker $self = $this;
         thread::handle $h = guard thread::spawn(function[$self]() : void {
+            int64 $n = 0;
             while ($self->alive()) {
                 thread::sleep(250);
                 if ($self->alive()) {
                     $self->batcher->tick();
+                    $n++;
+                    if ($n % 4 == 0) {
+                        $self->remind();
+                    }
                 }
             }
         }) else {
             return;
         };
         $this->worker = $h;
+    }
+
+    /**
+     * Sends the coordinator a tick.
+     */
+    public function remind() : void
+    {
+        $this->coordinator?->send(Publish::tick);
     }
 
     public const function alive() : bool
@@ -666,5 +688,7 @@ internal class Ticker
         $this->on->store(false);
         $this->worker?->join();
         $this->worker = null;
+        // dropped, not closed: closing would close the queue the encoders still send to
+        $this->coordinator = null;
     }
 }

@@ -100,7 +100,7 @@ public struct Encoder
     /**
      * An encoder thread: jobs from `$rx` until it closes, blocks to `$out`.
      */
-    public static function spawn(thread::receiver<Job> $rx, thread::sender<Encoded> $out, int32 $level, uint8 $mode) : result<thread::handle, thread::error>
+    public static function spawn(thread::receiver<Job> $rx, thread::sender<Publish> $out, int32 $level, uint8 $mode) : result<thread::handle, thread::error>
     {
         return thread::spawn(function[mv $rx, $out, $level, $mode]() : void {
             // the thread's own zstd context, for every block it compresses
@@ -109,7 +109,7 @@ public struct Encoder
                 Job $job = guard $rx->recv() else {
                     break;
                 };
-                $out->send(Encoder::encode($job, $level, $zstd, $mode));
+                $out->send(Publish::block(Encoder::encode($job, $level, $zstd, $mode)));
             }
         });
     }

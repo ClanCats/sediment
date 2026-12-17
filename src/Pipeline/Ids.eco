@@ -1,0 +1,47 @@
+namespace Sediment::Pipeline;
+
+/**
+ * The next block and segment ids, shared by everything that writes segments (the coordinator and
+ * the compactor), so two writers never hand out the same id. Recovery seeds them.
+ */
+#[atomic]
+public class Ids
+{
+    private atomic<int64> $block = atomic<int64>(1);
+    private atomic<int64> $segment = atomic<int64>(1);
+
+    /**
+     * Starts handing out block ids at `$block` and segment ids at `$segment`.
+     */
+    public function seed(int64 $block, int64 $segment) : void
+    {
+        $this->block->store($block);
+        $this->segment->store($segment);
+    }
+
+    /**
+     * A block id no one has had.
+     */
+    public function block() : int64
+    {
+        return $this->block->add(1);
+    }
+
+    /**
+     * A segment id no one has had.
+     */
+    public function segment() : int64
+    {
+        return $this->segment->add(1);
+    }
+}
+
+/**
+ * What reaches the coordinator: a block to publish, or the ticker's reminder to seal segments that
+ * grew old while their service sent nothing.
+ */
+public enum Publish
+{
+    case block(Encoded $e);
+    case tick;
+}

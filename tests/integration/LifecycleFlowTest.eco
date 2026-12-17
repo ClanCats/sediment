@@ -1,0 +1,56 @@
+/**
+ * The data's life after publishing: segments that grow old are sealed even when their service is
+ * quiet.
+ */
+
+use std::thread;
+use ecotest::expect;
+use Sediment::Catalog::Catalog;
+
+internal struct Life
+{
+    /**
+     * How many segments are in state `$state` now.
+     */
+    public static function segments(World $w, const string& $state) : int64
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $args = [.text($state)];
+        int64? $n = $catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = ?', $args)->or(null);
+        return $n ?? -1;
+    }
+
+    /**
+     * Waits until `$n` segments are in state `$state`; false after five seconds.
+     */
+    public static function until(World $w, const string& $state, int64 $n) : bool
+    {
+        int32 $tries = 0;
+        while ($tries < 500) {
+            if (Life::segments($w, $state) == $n) {
+                return true;
+            }
+            thread::sleep(10);
+            $tries++;
+        }
+        return false;
+    }
+}
+
+#[group: "integration"]
+test a_quiet_services_segment_is_sealed_once_it_is_old_and_the_next_block_starts_a_new_one
+{
+    map<string, string> $young = ['SEDIMENT_SEGMENT_AGE' => '300ms'];
+    $w = World($young);
+    int64 $first = $w->send('{"events":[{"msg":"one"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $first))->yes();
+    // nothing more arrives, and the tick seals it all the same
+    expect(Life::until($w, 'sealed', 1))->yes();
+    expect(Life::segments($w, 'open'))->is(0 as int64);
+
+    int64 $second = $w->send('{"events":[{"msg":"two"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $second))->yes();
+    expect(Life::segments($w, 'open') + Life::segments($w, 'sealed'))->is(2 as int64);
+    expect($w->events()->asArray()?->count() ?? 0)->is(2 as usize);
+    $w->stop();
+}
