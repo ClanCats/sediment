@@ -287,7 +287,7 @@ public class Coordinator
             return false;
         }
         Catalog $catalog = $this->catalog;
-        array<Redacted> $redacted = $this->tally->take();
+        array<Counted> $redacted = $this->tally->take();
         status<CatalogError> $r = $catalog->transaction(function[$catalog, $round, $redacted]() : status<CatalogError> {
             try $round->store($catalog);
             try Tally::store($catalog, $redacted);
@@ -322,7 +322,7 @@ public class Coordinator
         if ($this->fault->tripped()) {
             return;
         }
-        array<Redacted> $left = $this->tally->take();
+        array<Counted> $left = $this->tally->take();
         if ($left->empty()) {
             return;
         }

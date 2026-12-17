@@ -1,0 +1,67 @@
+namespace Sediment::Ingest;
+
+use std::thread;
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
+
+/**
+ * Bytes each service with a quota sent today (UTC), as events weigh, to hold against its
+ * `quota_bytes_day`. A service's count starts from what today's statistics already hold, so a
+ * restart does not hand out a second day's worth; batches in flight at the same moment may each
+ * still fit, which lets a service go a batch over at most.
+ */
+#[atomic]
+public class Quotas
+{
+    private Catalog $catalog;
+    private thread::mutex<map<int64, Sent>> $sent = thread::mutex<map<int64, Sent>>(map<int64, Sent>());
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    /**
+     * Whether `$bytes` more of service `$service` fit in `$quota` on `$day`.
+     */
+    public function room(int64 $service, const string& $day, int64 $quota, int64 $bytes) : bool
+    {
+        $held = $this->sent->lock();
+        if (!$held->value->has($service) || $held->value->get($service)->day != $day) {
+            array<sqlite::Value> $args = [.int($service), .text($day)];
+            int64? $stored = $this->catalog->scalar('SELECT raw_bytes FROM stats_daily WHERE service_id = ? AND day = ?', $args)->or(null);
+            $held->value[$service] = Sent($day, $stored ?? 0);
+        }
+        return $held->value->get($service)->bytes + $bytes <= $quota;
+    }
+
+    /**
+     * Counts `$bytes` of service `$service` taken on `$day`; nothing for a service `room` never
+     * asked about (it has no quota).
+     */
+    public function add(int64 $service, const string& $day, int64 $bytes) : void
+    {
+        $held = $this->sent->lock();
+        if ($held->value->has($service) && $held->value->get($service)->day == $day) {
+            $held->value->at($service)->bytes = $held->value->get($service)->bytes + $bytes;
+        }
+    }
+
+    /**
+     * Seconds until the next UTC midnight, when every quota starts over.
+     */
+    public static function untilMidnight() : int64
+    {
+        int64 $secs = Clock::now() / 1000000000;
+        return 86400 - $secs % 86400;
+    }
+}
+
+/**
+ * What a service sent on one day.
+ */
+internal struct Sent
+{
+    public string $day;
+    public int64 $bytes;
+}

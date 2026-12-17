@@ -27,6 +27,11 @@ public enum IngestError
      * The disk is at its critical mark; nothing is taken until it is under it again.
      */
     case full;
+
+    /**
+     * The service sent its `quota_bytes_day` today; it may send again in `$retryAfter` seconds.
+     */
+    case overQuota(int64 $retryAfter);
     case failed(string $why);
 }
 
@@ -44,6 +49,7 @@ public class IngestService
     private Directory $directory;
     private Producers $producers;
     private Redactor $redactor;
+    private Quotas $quotas;
     private int64 $maxEvent;
 
     /**
@@ -51,8 +57,9 @@ public class IngestService
      */
     public const usize $maxBatch;
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, const SedimentConfig& $config)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Quotas $quotas, const SedimentConfig& $config)
     {
+        $this->quotas = $quotas;
         $this->engine = $engine;
         $this->directory = $directory;
         $this->producers = $producers;
@@ -89,11 +96,13 @@ public class IngestService
             }
         }
         int64 $i = 0;
+        int64 $weight = 0;
         foreach ($batch->events as const &$e) {
             int64 $size = $e->weight() as int64;
             if ($size > $this->maxEvent) {
                 return .error(.tooLarge($i, $size, $this->maxEvent));
             }
+            $weight = $weight + $size;
             $i++;
         }
         if ($batch->events->empty()) {
@@ -118,6 +127,11 @@ public class IngestService
         if ($this->engine->pressure()->full()) {
             return .error(.full);
         }
+        string $today = Clock::day(Clock::now());
+        if ($service->quotaBytesDay > 0 && !$this->quotas->room($serviceId, $today, $service->quotaBytesDay, $weight)) {
+            $this->engine->tally()->reject($serviceId, $today, $count);
+            return .error(.overQuota(Quotas::untilMidnight()));
+        }
         $ack = guard $journal->submit(Record($serviceId, $producer, $batch->batch, 0, mv $events)) else ($refusal) {
             return match ($refusal) {
                 .busy => .error(.busy),
@@ -128,7 +142,8 @@ public class IngestService
         };
         // a retry the journal already had was counted the first time
         if (!$ack->duplicate) {
-            $this->engine->tally()->add($serviceId, Clock::day(Clock::now()), $redactions);
+            $this->engine->tally()->add($serviceId, $today, $redactions);
+            $this->quotas->add($serviceId, $today, $weight);
         }
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
     }
@@ -144,6 +159,7 @@ public function from(const Sediment::Ingest::IngestError& $e) : string
         .busy => 'busy',
         .down => 'ingestion is not running',
         .full => 'the disk is full',
+        .overQuota($secs) => "over the service's daily quota; retry in {$secs} s",
         .failed($why) => $why,
     };
 }

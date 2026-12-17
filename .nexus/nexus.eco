@@ -2410,6 +2410,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Ingest::Parsed>('Sediment::Ingest::Parsed');
     $g->name<Sediment::Ingest::Parse>('Sediment::Ingest::Parse');
     $g->name<Sediment::Ingest::Producers>('Sediment::Ingest::Producers');
+    $g->name<Sediment::Ingest::Quotas>('Sediment::Ingest::Quotas');
+    $g->name<Sediment::Ingest::Sent>('Sediment::Ingest::Sent');
     $g->name<Sediment::Ingest::Rule>('Sediment::Ingest::Rule');
     $g->name<Sediment::Ingest::Compiled>('Sediment::Ingest::Compiled');
     $g->name<Sediment::Ingest::Redactor>('Sediment::Ingest::Redactor');
@@ -2473,7 +2475,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Pipeline::Rebuilt>('Sediment::Pipeline::Rebuilt');
     $g->name<Sediment::Pipeline::Scanned>('Sediment::Pipeline::Scanned');
     $g->name<Sediment::Pipeline::Rebuild>('Sediment::Pipeline::Rebuild');
-    $g->name<Sediment::Pipeline::Redacted>('Sediment::Pipeline::Redacted');
+    $g->name<Sediment::Pipeline::Counted>('Sediment::Pipeline::Counted');
     $g->name<Sediment::Pipeline::Tally>('Sediment::Pipeline::Tally');
     $g->name<Sediment::Providers::AdminProvider>('Sediment::Providers::AdminProvider');
     $g->name<Sediment::Providers::IngestProvider>('Sediment::Providers::IngestProvider');

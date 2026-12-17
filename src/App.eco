@@ -5,7 +5,7 @@ use container::Container;
 use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
-use Sediment::Ingest::{IngestService, Producers, Redactor};
+use Sediment::Ingest::{IngestService, Producers, Quotas, Redactor};
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
@@ -68,7 +68,7 @@ public class App : nexus::Extension
             $tail->take($rs);
         });
         $s->bind<TailFeed>(put: $tail);
-        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), $config);
+        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), Quotas($catalog), $config);
         $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();

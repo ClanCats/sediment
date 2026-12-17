@@ -3,58 +3,72 @@ namespace Sediment::Pipeline;
 use std::thread;
 
 /**
- * Secrets masked in one service on one day, not yet in `stats_daily`.
+ * Secrets masked and events refused in one service on one day, not yet in `stats_daily`.
  */
-public struct Redacted
+public struct Counted
 {
     public int64 $service;
     public string $day;
-    public int64 $count;
+    public int64 $redactions = 0;
+    public int64 $rejected = 0;
 }
 
 /**
- * Redaction counts on their way to `stats_daily`. Ingestion adds to them on request threads; the
- * coordinator takes them into the transaction it publishes blocks in, so counting a batch costs
- * no catalog write of its own. Counts not yet taken are lost in a crash, which only makes the
- * statistics low.
+ * Redaction and rejection counts on their way to `stats_daily`. Ingestion adds to them on request
+ * threads; the coordinator takes them into the transaction it publishes blocks in, so counting a
+ * batch costs no catalog write of its own. Counts not yet taken are lost in a crash, which only
+ * makes the statistics low.
  */
 #[atomic]
 public class Tally
 {
-    private thread::mutex<map<string, Redacted>> $pending = thread::mutex<map<string, Redacted>>(map<string, Redacted>());
+    private thread::mutex<map<string, Counted>> $pending = thread::mutex<map<string, Counted>>(map<string, Counted>());
 
     /**
      * Counts `$n` secrets masked in service `$service` on `$day` (`YYYY-MM-DD`).
      */
     public function add(int64 $service, const string& $day, int64 $n) : void
     {
-        if ($n <= 0) {
+        $this->count($service, $day, $n, 0);
+    }
+
+    /**
+     * Counts `$n` events of service `$service` refused on `$day`, over its quota.
+     */
+    public function reject(int64 $service, const string& $day, int64 $n) : void
+    {
+        $this->count($service, $day, 0, $n);
+    }
+
+    private function count(int64 $service, const string& $day, int64 $redactions, int64 $rejected) : void
+    {
+        if ($redactions <= 0 && $rejected <= 0) {
             return;
         }
         string $key = "{$service}:{$day}";
         $held = $this->pending->lock();
-        if ($held->value->has($key)) {
-            $held->value->at($key)->count = $held->value->at($key)->count + $n;
-            return;
+        if (!$held->value->has($key)) {
+            $held->value[$key] = Counted($service, $day);
         }
-        $held->value[$key] = Redacted($service, $day, $n);
+        $held->value->at($key)->redactions = $held->value->get($key)->redactions + $redactions;
+        $held->value->at($key)->rejected = $held->value->get($key)->rejected + $rejected;
     }
 
     /**
      * Everything counted so far, which is then forgotten here.
      */
-    public function take() : array<Redacted>
+    public function take() : array<Counted>
     {
-        map<string, Redacted> $all = map<string, Redacted>();
+        map<string, Counted> $all = map<string, Counted>();
         {
             $held = $this->pending->lock();
             if ($held->value->empty()) {
                 return [];
             }
             $all = $held->value;
-            $held->value = map<string, Redacted>();
+            $held->value = map<string, Counted>();
         }
-        array<Redacted> $out = [];
+        array<Counted> $out = [];
         foreach ($all as $k => const &$r) {
             $out[] = $r;
         }
@@ -64,11 +78,11 @@ public class Tally
     /**
      * Adds `$counts` to `stats_daily`, inside the caller's transaction.
      */
-    public static function store(Sediment::Catalog::Catalog $catalog, const array<Redacted>& $counts) : status<Sediment::Catalog::CatalogError>
+    public static function store(Sediment::Catalog::Catalog $catalog, const array<Counted>& $counts) : status<Sediment::Catalog::CatalogError>
     {
         foreach ($counts as const &$r) {
-            array<sqlite::Value> $args = [.int($r->service), .text($r->day), .int($r->count)];
-            try $catalog->run('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args);
+            array<sqlite::Value> $args = [.int($r->service), .text($r->day), .int($r->redactions), .int($r->rejected)];
+            try $catalog->run('INSERT INTO stats_daily (service_id, day, redactions, rejected) VALUES (?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions, rejected = rejected + excluded.rejected', $args);
         }
         return .ok;
     }

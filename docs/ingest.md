@@ -103,7 +103,8 @@ after a lost answer can store the batch twice.
 | `401`, `403` | No token, an unknown or revoked one, or a reader's token. | Fix the token. Keep the batch and retry later. |
 | `413` | One event is bigger than `SEDIMENT_MAX_EVENT` (1 MiB), or the batch bigger than `SEDIMENT_MAX_BATCH` (8 MiB, inflated when gzipped). `index` names the event. Nothing of the batch was stored, and nothing is ever cut short. | Split the batch, or shorten the event. |
 | `415` | A `Content-Encoding` other than `gzip`. | Send gzip, or nothing. |
-| `503` | Busy, or the disk is full. `Retry-After` says when to come back. | Retry the same body after that. |
+| `429` | The service sent its daily quota (`quota_bytes_day`, events as they weigh, counted per UTC day). Nothing of the batch was stored. `Retry-After` is the seconds until midnight UTC. | Keep the batch (spool it) and retry after that. |
+| `503` | Busy (`Retry-After: 1`), not running (`5`), or the disk at its critical mark (`30`, "the disk is full"). | Retry the same body after that. |
 | `500` | The journal could not write. | Retry the same body later. |
 
 Retry with backoff: wait about half a second, double the wait after each failure up to about 30

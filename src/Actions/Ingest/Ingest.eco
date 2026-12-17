@@ -73,6 +73,7 @@ public class Ingest : nexus::Action
                 .busy => Ingest::later(1, 'too many batches are waiting; retry shortly'),
                 .down => Ingest::later(5, 'ingestion is not running'),
                 .full => Ingest::later(30, 'the disk is full; retry later'),
+                .overQuota($secs) => Ingest::later(429, $secs, "the service sent its quota for today; retry in {$secs} s"),
                 .failed($why) => Ingest::refuse(500, $why),
             });
         };
@@ -91,7 +92,12 @@ public class Ingest : nexus::Action
 
     private static function later(int64 $secs, const string& $why) : nexus::Response
     {
-        $r = nexus::Response(json: json::object(['error' => $why]), status: 503);
+        return Ingest::later(503, $secs, $why);
+    }
+
+    private static function later(int32 $status, int64 $secs, const string& $why) : nexus::Response
+    {
+        $r = nexus::Response(json: json::object(['error' => $why]), status: $status);
         $r->header('Retry-After', "{$secs}");
         return $r;
     }
