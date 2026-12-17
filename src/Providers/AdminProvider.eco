@@ -3,7 +3,7 @@ namespace Sediment::Providers;
 use container::Container;
 use Sediment::Actions::Admin::{CreateKey, CreateService, CreateUser, DeleteUser, ListKeys, ListUsers, RevokeKey, Scrape, Stats, UpdateService, UpdateUser};
 use Sediment::Actions::Auth::{CreateToken, ListTokens, RevokeToken};
-use Sediment::Auth::CatalogTokens;
+use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Metrics::Metrics;
@@ -29,7 +29,7 @@ public class AdminProvider : nexus::Provider
             ->route([.post], '/api/admin/users');
         $app->bindAction<UpdateUser>((Container $c) => UpdateUser($c->get<Users>(), $c->get<Directory>()))
             ->route([.patch], '/api/admin/users/{id}');
-        $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>()))
+        $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>(), $c->get<CatalogOAuth>()))
             ->route([.delete], '/api/admin/users/{id}');
         $app->bindAction<ListKeys>((Container $c) => ListKeys($c->get<CatalogTokens>(), $c->get<Directory>()))
             ->route([.get], '/api/admin/keys');

@@ -1,5 +1,6 @@
 namespace Sediment::Actions::Admin;
 
+use Sediment::Auth::{CatalogOAuth, Subject};
 use Sediment::Inputs::{NewUser, UserChange};
 use Sediment::Middleware::Caller;
 use Sediment::Services::{Directory, Role, Service, User, Users};
@@ -157,10 +158,12 @@ public class UpdateUser : nexus::Action
 public class DeleteUser : nexus::Action
 {
     private Users $users;
+    private CatalogOAuth $oauth;
 
-    public constructor(Users $users)
+    public constructor(Users $users, CatalogOAuth $oauth)
     {
         $this->users = $users;
+        $this->oauth = $oauth;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
@@ -174,6 +177,8 @@ public class DeleteUser : nexus::Action
             return .error(.notFound("user {$id}"));
         }
         try $this->users->remove($id);
+        // the assistants they connected go too: a refresh token would still mint access tokens
+        try $this->oauth->dropAll(Subject::ofUser($id));
         return .ok(nexus::Response::noContent());
     }
 }

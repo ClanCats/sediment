@@ -1,0 +1,175 @@
+/**
+ * Connecting an assistant with OAuth, end to end in process: register, authorize, the consent
+ * page's answer, the code traded with PKCE, the access token on `/mcp`, refresh rotation with
+ * reuse refused, the grants list and revoking, and grants kept in the catalog across a restart.
+ */
+
+use ecotest::expect;
+use ecotest::http::Reply;
+use nexus::oauth::Pkce;
+
+internal const VERIFIER = 'a-verifier-of-at-least-forty-three-characters-0123456789';
+internal const REDIRECT = 'http://127.0.0.1:33418/callback';
+
+internal struct Connect
+{
+    /**
+     * Query parameter `$name` of URL `$url`, decoded.
+     */
+    public static function param(const string& $url, const string& $name) : string
+    {
+        usize $q = $url->find('?');
+        if ($q >= $url->size()) {
+            return '';
+        }
+        $pairs = nexus::Query(parse: $url->sub($q + 1, $url->size() - $q - 1));
+        return $pairs->get($name) ?? '';
+    }
+
+    public static function register(World $w) : string
+    {
+        return $w->app->api()
+            ->post('/oauth/register', json: '{"client_name":"Test assistant","redirect_uris":["http://127.0.0.1:33418/callback"]}')
+            ->status(201)
+            ->capture('$.client_id');
+    }
+
+    /**
+     * Authorize for `$client`, answered by the admin (`$allow`): where the browser goes back to.
+     */
+    public static function approve(World $w, const string& $client, bool $allow) : string
+    {
+        string $challenge = Pkce::challenge(VERIFIER);
+        string $redirect = nexus::Percent::encode(REDIRECT);
+        string $query = "response_type=code&client_id={$client}&redirect_uri={$redirect}&code_challenge={$challenge}&code_challenge_method=S256&state=s1&resource=http%3A%2F%2Fapp%2Fmcp";
+        string $consent = $w->app->api()->get("/oauth/authorize?{$query}")
+            ->status(302)
+            ->header('Location', starts: 'http://app/oauth/consent?request=')
+            ->capture(header: 'Location');
+        string $id = Connect::param($consent, 'request');
+        $w->api->get("/oauth/requests/{$id}")->status(200)->json('$.client.name', 'Test assistant');
+        json::Value $o = json::object();
+        $o['allow'] = json::bool($allow);
+        return $w->api->post("/oauth/requests/{$id}", json: $o)->status(200)->capture('$.redirect');
+    }
+
+    public static function trade(World $w, const string& $client, const string& $back) : Reply
+    {
+        ordered_map<string, string> $form = [
+            'grant_type' => 'authorization_code',
+            'client_id' => $client,
+            'code' => Connect::param($back, 'code'),
+            'redirect_uri' => REDIRECT,
+            'code_verifier' => VERIFIER,
+        ];
+        return $w->app->api()->post('/oauth/token', form: $form);
+    }
+
+    public static function refresh(World $w, const string& $client, const string& $token) : Reply
+    {
+        ordered_map<string, string> $form = ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $token];
+        return $w->app->api()->post('/oauth/token', form: $form);
+    }
+
+    /**
+     * `list_services` over MCP with `$token`: the HTTP answer.
+     */
+    public static function services(World $w, const string& $token) : Reply
+    {
+        return $w->app->api()->bearer($token)
+            ->with('Accept', 'application/json, text/event-stream')
+            ->post('/mcp', json: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_services","arguments":{}}}');
+    }
+}
+
+#[group: "integration"]
+test the_metadata_names_sediment_as_issuer_and_mcp_as_resource
+{
+    $w = World();
+    $w->app->api()->get('/.well-known/oauth-authorization-server')->status(200)->json('$.issuer', 'http://app')->json('$.token_endpoint', 'http://app/oauth/token');
+    $w->app->api()->get('/.well-known/oauth-protected-resource/mcp')->status(200)->json('$.resource', 'http://app/mcp');
+    $w->app->api()->post('/mcp', json: '{"jsonrpc":"2.0","id":1,"method":"ping"}')->status(401);
+    $w->stop();
+}
+
+#[group: "integration"]
+test an_assistant_connects_reads_logs_and_refreshes_once_per_token
+{
+    $w = World();
+    $w->send('{"events":[{"msg":"hello"}]}');
+    string $client = Connect::register($w);
+    string $back = Connect::approve($w, $client, true);
+    expect(Connect::param($back, 'state'))->is('s1');
+    Reply $pair = Connect::trade($w, $client, $back)->status(200);
+    string $access = $pair->capture('$.access_token');
+    string $refresh = $pair->capture('$.refresh_token');
+    // the access token reads as the admin who said yes
+    Connect::services($w, $access)->status(200)->has('billing');
+    // and is no key for the REST API's ingest
+    $w->app->api()->bearer($access)->post('/api/ingest', json: '{"events":[{"msg":"x"}]}')->status(401);
+    // a refresh token is spent by its first use; reusing it ends the grant
+    Reply $next = Connect::refresh($w, $client, $refresh)->status(200);
+    string $access2 = $next->capture('$.access_token');
+    Connect::services($w, $access2)->status(200);
+    Connect::refresh($w, $client, $refresh)->status(400)->json('$.error', 'invalid_grant');
+    Connect::refresh($w, $client, $next->capture('$.refresh_token'))->status(400);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_denied_request_gives_no_code
+{
+    $w = World();
+    string $back = Connect::approve($w, Connect::register($w), false);
+    expect(Connect::param($back, 'error'))->is('access_denied');
+    expect(Connect::param($back, 'code'))->is('');
+    $w->stop();
+}
+
+#[group: "integration"]
+test grants_are_listed_revoked_and_kept_across_a_restart
+{
+    $old = World();
+    string $client = Connect::register($old);
+    Reply $pair = Connect::trade($old, $client, Connect::approve($old, $client, true))->status(200);
+    string $refresh = $pair->capture('$.refresh_token');
+    $old->api->get('/oauth/grants')->status(200)->count('$.items', 1);
+    $old->shut();
+    // a deploy: the assistant stays connected, its refresh token still works
+    $w = World(reboot: $old);
+    $w->api->get('/oauth/grants')->status(200)->count('$.items', 1);
+    Reply $next = Connect::refresh($w, $client, $refresh)->status(200);
+    string $access = $next->capture('$.access_token');
+    Connect::services($w, $access)->status(200);
+    string $grant = $w->api->get('/oauth/grants')->status(200)->capture('$.items[0].id');
+    $w->api->delete("/oauth/grants/{$grant}")->status(204);
+    $w->api->get('/oauth/grants')->status(200)->count('$.items', 0);
+    Connect::refresh($w, $client, $next->capture('$.refresh_token'))->status(400);
+    $w->stop();
+}
+
+#[group: "integration"]
+test an_assistant_of_a_deleted_user_reads_nothing
+{
+    $w = World();
+    $w->api->post('/api/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"admin"}')->status(201);
+    string $login = $w->app->api()->post('/api/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.token');
+    // the second admin connects an assistant
+    string $client = Connect::register($w);
+    string $challenge = Pkce::challenge(VERIFIER);
+    string $redirect = nexus::Percent::encode(REDIRECT);
+    string $consent = $w->app->api()->get("/oauth/authorize?response_type=code&client_id={$client}&redirect_uri={$redirect}&code_challenge={$challenge}&code_challenge_method=S256&state=s1&resource=http%3A%2F%2Fapp%2Fmcp")->status(302)->capture(header: 'Location');
+    string $id = Connect::param($consent, 'request');
+    json::Value $yes = json::object();
+    $yes['allow'] = json::bool(true);
+    string $back = $w->app->api()->bearer($login)->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
+    Reply $pair = Connect::trade($w, $client, $back)->status(200);
+    string $access = $pair->capture('$.access_token');
+    Connect::services($w, $access)->status(200)->json('$.result.isError', false);
+    string $who = $w->app->api()->bearer($login)->get('/api/me')->status(200)->capture('$.id');
+    $w->api->delete("/api/admin/users/{$who}")->status(204);
+    // the grant went with the user: its access token is refused, its refresh token mints nothing
+    Connect::services($w, $access)->status(401);
+    Connect::refresh($w, $client, $pair->capture('$.refresh_token'))->status(400);
+    $w->stop();
+}
