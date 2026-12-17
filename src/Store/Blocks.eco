@@ -1,7 +1,7 @@
 namespace Sediment::Store;
 
 use std::fs;
-use Sediment::Codec::{Event, RawBlock};
+use Sediment::Codec::{ColumnBlock, Event, RawBlock};
 use Sediment::Native::{Decompressor, File, Zstd, ZstdError};
 
 /**
@@ -25,7 +25,7 @@ public struct Blocks
         string $raw = '';
         if ($b->header->codec == 0) {
             $raw = $b->payload;
-        } else if ($b->header->codec == RawBlock::CODEC) {
+        } else if ($b->header->codec == RawBlock::CODEC || $b->header->codec == ColumnBlock::CODEC) {
             result<string, ZstdError> $r = .error(.corrupt);
             if ($zstd != null) {
                 Decompressor $d = guard $zstd;
@@ -40,7 +40,13 @@ public struct Blocks
         } else {
             return .error(.unknownCodec($b->header->id, $b->header->codec));
         }
-        array<Event> $events = guard RawBlock::decode($raw, $b->header->count) else {
+        array<Event>? $decoded = null;
+        if ($b->header->codec == ColumnBlock::CODEC) {
+            $decoded = ColumnBlock::decode($raw, $b->header->count);
+        } else {
+            $decoded = RawBlock::decode($raw, $b->header->count);
+        }
+        array<Event> $events = guard $decoded else {
             return .error(.undecodable($b->header->id));
         };
         return .ok($events);

@@ -160,7 +160,7 @@ public class Engine
             $ch = thread::channel<Job>(64);
             thread::receiver<Job> $rx = $ch->rx();
             $jobs[] = $ch->tx();
-            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level) else ($e) {
+            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level, Encoder::mode($this->config->codec)) else ($e) {
                 return .error(.thread($e->message()));
             };
             $this->encoders[] = $h;

@@ -1,0 +1,519 @@
+namespace Sediment::Codec;
+
+/**
+ * A dictionary written as it fills: each value is a reference, 0 for one not seen yet in this block
+ * (its bytes follow in `fresh`, and it takes the next id) or its id + 1. A value seen before costs
+ * one or two bytes, a new one a byte more than writing it out.
+ */
+internal struct DictOut
+{
+    public Out $refs = Out();
+    public Out $fresh = Out();
+    private map<string, uint64> $ids = map<string, uint64>();
+
+    /**
+     * Writes `$v`; its id in this dictionary.
+     */
+    public function put(const string& $v) : uint64
+    {
+        if ($this->ids->has($v)) {
+            uint64 $id = $this->ids->get($v);
+            $this->refs->uvar($id + 1);
+            return $id;
+        }
+        uint64 $id = $this->ids->count() as uint64;
+        $this->ids[$v] = $id;
+        $this->refs->uvar(0);
+        $this->fresh->blob($v);
+        return $id;
+    }
+}
+
+/**
+ * Reads what a `DictOut` wrote.
+ */
+internal struct DictIn
+{
+    public In $refs;
+    public In $fresh;
+    private array<string> $seen = [];
+
+    public constructor(In $refs, In $fresh)
+    {
+        $this->refs = $refs;
+        $this->fresh = $fresh;
+    }
+
+    /**
+     * The next value, and its id in `$id`.
+     */
+    public function get(uint64& $id) : string
+    {
+        uint64 $r = $this->refs->uvar();
+        if ($r == 0) {
+            string $v = $this->fresh->blob();
+            $id = $this->seen->count() as uint64;
+            $this->seen[] = $v;
+            return $v;
+        }
+        if ($r - 1 >= $this->seen->count() as uint64) {
+            $this->refs->fail();
+            $id = 0;
+            return '';
+        }
+        $id = $r - 1;
+        return $this->seen[($r - 1) as usize];
+    }
+
+    public const function ok() : bool
+    {
+        return $this->refs->ok() && $this->fresh->ok();
+    }
+
+    public const function done() : bool
+    {
+        return $this->refs->done() && $this->fresh->done();
+    }
+}
+
+/**
+ * Codec 2: a block's events as columns. Each field of every event goes to a stream of its own
+ * (times, severities, messages, attribute keys, values of each type), values that repeat go
+ * through dictionaries that fill as the block is written, and messages are cut into templates and
+ * arguments (`Template`), so what one logging call writes again and again is stored once. With
+ * `grouped`, events are written grouped by template, so like sits next to like in every stream;
+ * the decoder puts them back in seq order, which is the order a block holds them in.
+ *
+ *   u8 version 1 | u8 flags (1 grouped) | uvar count | uvar length of each of the `STREAMS` streams
+ *   | the streams, one after another
+ *
+ * The payload then goes through zstd like codec 1's, and the encoder keeps whichever is smaller.
+ */
+public struct ColumnBlock
+{
+    public const uint8 CODEC = 2;
+    public const uint8 VERSION = 1;
+    public const uint8 GROUPED = 1;
+    public const usize STREAMS = 23;
+
+    // the streams, in the order they are written
+    internal const usize TIMES = 0;
+    internal const usize INGEST = 1;
+    internal const usize SEQ = 2;
+    internal const usize SEVERITY = 3;
+    internal const usize FLAGS = 4;
+    internal const usize FIELD_REFS = 5;
+    internal const usize FIELD_NEW = 6;
+    internal const usize TRACE = 7;
+    internal const usize TPL_REFS = 8;
+    internal const usize TPL_NEW = 9;
+    internal const usize ARG_INT = 10;
+    internal const usize ARG_REFS = 11;
+    internal const usize ARG_NEW = 12;
+    internal const usize ATTR_COUNT = 13;
+    internal const usize KEY_REFS = 14;
+    internal const usize KEY_NEW = 15;
+    internal const usize KIND = 16;
+    internal const usize INTS = 17;
+    internal const usize FLOATS = 18;
+    internal const usize TEXT_REFS = 19;
+    internal const usize TEXT_NEW = 20;
+    internal const usize JSON_REFS = 21;
+    internal const usize JSON_NEW = 22;
+
+    /**
+     * The uncompressed payload for `$events` (in seq order), grouped by template unless
+     * `$grouped` is false.
+     */
+    public static function encode(const array<Event>& $events, bool $grouped = true) : string
+    {
+        // the decoder restores the order by seq, so only events whose seqs rise can be regrouped
+        usize $s = 1;
+        while ($grouped && $s < $events->count()) {
+            if ($events[$s]->seq <= $events[$s - 1]->seq) {
+                $grouped = false;
+            }
+            $s++;
+        }
+        // every message cut once, before the order is chosen
+        array<string> $tpls = arr::room<string>($events->count());
+        array<array<uint64>> $ints = arr::room<array<uint64>>($events->count());
+        array<array<string>> $texts = arr::room<array<string>>($events->count());
+        foreach ($events as const &$e) {
+            string $tpl = '';
+            array<uint64> $ni = [];
+            array<string> $nt = [];
+            Template::split($e->message, $tpl, $ni, $nt);
+            $tpls[] = mv $tpl;
+            $ints[] = mv $ni;
+            $texts[] = mv $nt;
+        }
+        array<usize> $order = ColumnBlock::order($tpls, $grouped);
+
+        $times = Out();
+        $ingest = Out();
+        $seq = Out();
+        $sev = Out();
+        $flags = Out();
+        $fields = DictOut();
+        $trace = Out();
+        $tplDict = DictOut();
+        $argInt = Out();
+        $argText = DictOut();
+        $count = Out();
+        $keys = DictOut();
+        $kind = Out();
+        $intVals = Out();
+        $floats = Out();
+        $textVals = DictOut();
+        $jsonVals = DictOut();
+        // each key's integers are written as the change from its last one
+        $lastInt = map<uint64, int64>();
+        $lastArg = map<uint64, int64>();
+        int64 $prevT = 0;
+        int64 $prevDelta = 0;
+        int64 $prevIngest = 0;
+        int64 $prevSeq = 0;
+        foreach ($order as $k) {
+            const Event& $e = &$events[$k];
+            int64 $delta = $e->t - $prevT;
+            $times->svar($delta - $prevDelta);
+            $prevT = $e->t;
+            $prevDelta = $delta;
+            $ingest->svar($e->ingest - $prevIngest);
+            $prevIngest = $e->ingest;
+            $seq->svar(($e->seq as int64) - $prevSeq);
+            $prevSeq = $e->seq as int64;
+            $sev->u8($e->severity->value());
+            uint8 $f = 0;
+            if (!$e->level->empty()) { $f = $f | Frame::HAS_LEVEL; }
+            if (!$e->instance->empty()) { $f = $f | Frame::HAS_INSTANCE; }
+            if (!$e->stream->empty()) { $f = $f | Frame::HAS_STREAM; }
+            if (!$e->trace->empty()) { $f = $f | Frame::HAS_TRACE; }
+            if (!$e->attrs->empty()) { $f = $f | Frame::HAS_ATTRS; }
+            $flags->u8($f);
+            if (($f & Frame::HAS_LEVEL) != 0) { $fields->put($e->level); }
+            if (($f & Frame::HAS_INSTANCE) != 0) { $fields->put($e->instance); }
+            if (($f & Frame::HAS_STREAM) != 0) { $fields->put($e->stream); }
+            if (($f & Frame::HAS_TRACE) != 0) { $trace->blob($e->trace); }
+            uint64 $tid = $tplDict->put($tpls[$k]);
+            // each integer slot of a template is written as the change from its last value
+            uint64 $slot = 0;
+            foreach ($ints[$k] as $v) {
+                uint64 $at = ColumnBlock::slot($tid, $slot);
+                int64 $last = 0;
+                if ($lastArg->has($at)) {
+                    $last = $lastArg->get($at);
+                }
+                $argInt->svar(($v as int64) - $last);
+                $lastArg[$at] = $v as int64;
+                $slot++;
+            }
+            foreach ($texts[$k] as const &$t) {
+                $argText->put($t);
+            }
+            if (($f & Frame::HAS_ATTRS) != 0) {
+                $count->uvar($e->attrs->count() as uint64);
+                foreach ($e->attrs as const &$a) {
+                    uint64 $key = $keys->put($a->key);
+                    match ($a->value) {
+                        .text($s) => {
+                            $kind->u8(Frame::TEXT);
+                            $textVals->put($s);
+                        },
+                        .int($i) => {
+                            $kind->u8(Frame::INT);
+                            int64 $last = 0;
+                            if ($lastInt->has($key)) {
+                                $last = $lastInt->get($key);
+                            }
+                            $intVals->svar($i - $last);
+                            $lastInt[$key] = $i;
+                        },
+                        .float($v) => {
+                            $kind->u8(Frame::FLOAT);
+                            $floats->f64($v);
+                        },
+                        .bool($b) => {
+                            if ($b) {
+                                $kind->u8(Frame::BOOL_TRUE);
+                            } else {
+                                $kind->u8(Frame::BOOL_FALSE);
+                            }
+                        },
+                        .none => {
+                            $kind->u8(Frame::NONE);
+                        },
+                        .json($raw) => {
+                            $kind->u8(Frame::JSON);
+                            $jsonVals->put($raw);
+                        },
+                    };
+                }
+            }
+        }
+
+        array<string> $streams = [
+            $times->bytes, $ingest->bytes, $seq->bytes, $sev->bytes, $flags->bytes,
+            $fields->refs->bytes, $fields->fresh->bytes, $trace->bytes,
+            $tplDict->refs->bytes, $tplDict->fresh->bytes,
+            $argInt->bytes, $argText->refs->bytes, $argText->fresh->bytes,
+            $count->bytes, $keys->refs->bytes, $keys->fresh->bytes, $kind->bytes,
+            $intVals->bytes, $floats->bytes,
+            $textVals->refs->bytes, $textVals->fresh->bytes,
+            $jsonVals->refs->bytes, $jsonVals->fresh->bytes,
+        ];
+        $out = Out();
+        usize $total = 0;
+        foreach ($streams as const &$s) {
+            $total = $total + $s->size();
+        }
+        $out->bytes->reserve($total + 128);
+        $out->u8(ColumnBlock::VERSION);
+        if ($grouped) {
+            $out->u8(ColumnBlock::GROUPED);
+        } else {
+            $out->u8(0);
+        }
+        $out->uvar($events->count() as uint64);
+        foreach ($streams as const &$s) {
+            $out->uvar($s->size() as uint64);
+        }
+        foreach ($streams as const &$s) {
+            $out->raw($s);
+        }
+        return $out->bytes;
+    }
+
+    /**
+     * The `$count` events of payload `$raw`, in seq order; null when it is damaged.
+     */
+    public static function decode(const string& $raw, uint32 $count) : array<Event>?
+    {
+        $head = In($raw);
+        if ($head->u8() != ColumnBlock::VERSION) {
+            return null;
+        }
+        bool $grouped = ($head->u8() & ColumnBlock::GROUPED) != 0;
+        if ($head->uvar() != $count as uint64) {
+            return null;
+        }
+        array<usize> $lengths = [];
+        usize $sum = 0;
+        usize $s = 0;
+        while ($s < ColumnBlock::STREAMS) {
+            uint64 $n = $head->uvar();
+            if ($n > $raw->size() as uint64) {
+                return null;
+            }
+            $lengths[] = $n as usize;
+            $sum = $sum + ($n as usize);
+            $s++;
+        }
+        if (!$head->ok() || $head->position() + $sum != $raw->size()) {
+            return null;
+        }
+        // a stream for each, cut from the payload in the order they were written
+        array<In> $in = [];
+        usize $at = $head->position();
+        foreach ($lengths as $n) {
+            $in[] = In($raw, $at, $n);
+            $at = $at + $n;
+        }
+        // an event takes at least a byte in each of the fixed streams
+        if (($count as usize) > $lengths[ColumnBlock::SEVERITY] || ($count as usize) > $lengths[ColumnBlock::FLAGS]) {
+            return null;
+        }
+        $fields = DictIn($in[ColumnBlock::FIELD_REFS], $in[ColumnBlock::FIELD_NEW]);
+        $tplDict = DictIn($in[ColumnBlock::TPL_REFS], $in[ColumnBlock::TPL_NEW]);
+        $argText = DictIn($in[ColumnBlock::ARG_REFS], $in[ColumnBlock::ARG_NEW]);
+        $keys = DictIn($in[ColumnBlock::KEY_REFS], $in[ColumnBlock::KEY_NEW]);
+        $textVals = DictIn($in[ColumnBlock::TEXT_REFS], $in[ColumnBlock::TEXT_NEW]);
+        $jsonVals = DictIn($in[ColumnBlock::JSON_REFS], $in[ColumnBlock::JSON_NEW]);
+        $lastInt = map<uint64, int64>();
+        $lastArg = map<uint64, int64>();
+        array<Event> $out = arr::room<Event>($count as usize);
+        int64 $prevT = 0;
+        int64 $prevDelta = 0;
+        int64 $prevIngest = 0;
+        int64 $prevSeq = 0;
+        uint64 $id = 0;
+        uint32 $i = 0;
+        while ($i < $count) {
+            $e = Event();
+            int64 $delta = $prevDelta + $in[ColumnBlock::TIMES]->svar();
+            $e->t = $prevT + $delta;
+            $prevT = $e->t;
+            $prevDelta = $delta;
+            $e->ingest = $prevIngest + $in[ColumnBlock::INGEST]->svar();
+            $prevIngest = $e->ingest;
+            $prevSeq = $prevSeq + $in[ColumnBlock::SEQ]->svar();
+            $e->seq = $prevSeq as uint64;
+            Severity? $sev = Severity::from($in[ColumnBlock::SEVERITY]->u8());
+            if ($sev == null) {
+                return null;
+            }
+            $e->severity = $sev ?? Severity::info;
+            uint8 $f = $in[ColumnBlock::FLAGS]->u8();
+            if (($f & Frame::HAS_LEVEL) != 0) { $e->level = $fields->get($id); }
+            if (($f & Frame::HAS_INSTANCE) != 0) { $e->instance = $fields->get($id); }
+            if (($f & Frame::HAS_STREAM) != 0) { $e->stream = $fields->get($id); }
+            if (($f & Frame::HAS_TRACE) != 0) { $e->trace = $in[ColumnBlock::TRACE]->blob(); }
+            uint64 $tid = 0;
+            string $tpl = $tplDict->get($tid);
+            $e->message = ColumnBlock::join($tpl, $tid, $lastArg, $in[ColumnBlock::ARG_INT], $argText);
+            if (($f & Frame::HAS_ATTRS) != 0) {
+                uint64 $n = $in[ColumnBlock::ATTR_COUNT]->uvar();
+                // every attribute takes at least a byte of kind
+                if ($n > $in[ColumnBlock::KIND]->left() as uint64) {
+                    return null;
+                }
+                uint64 $a = 0;
+                while ($a < $n) {
+                    uint64 $key = 0;
+                    string $name = $keys->get($key);
+                    uint8 $kind = $in[ColumnBlock::KIND]->u8();
+                    Value $v = .none;
+                    if ($kind == Frame::TEXT) {
+                        $v = .text($textVals->get($id));
+                    } else if ($kind == Frame::INT) {
+                        int64 $last = 0;
+                        if ($lastInt->has($key)) {
+                            $last = $lastInt->get($key);
+                        }
+                        int64 $iv = $last + $in[ColumnBlock::INTS]->svar();
+                        $lastInt[$key] = $iv;
+                        $v = .int($iv);
+                    } else if ($kind == Frame::FLOAT) {
+                        $v = .float($in[ColumnBlock::FLOATS]->f64());
+                    } else if ($kind == Frame::BOOL_FALSE) {
+                        $v = .bool(false);
+                    } else if ($kind == Frame::BOOL_TRUE) {
+                        $v = .bool(true);
+                    } else if ($kind == Frame::JSON) {
+                        $v = .json($jsonVals->get($id));
+                    } else if ($kind != Frame::NONE) {
+                        return null;
+                    }
+                    $e->attrs[] = Attr($name, $v);
+                    $a++;
+                }
+            }
+            $out[] = mv $e;
+            $i++;
+        }
+        foreach ($in as const &$stream) {
+            if (!$stream->ok()) {
+                return null;
+            }
+        }
+        foreach ([$fields, $tplDict, $argText, $keys, $textVals, $jsonVals] as const &$d) {
+            if (!$d->ok() || !$d->done()) {
+                return null;
+            }
+        }
+        usize $k = 0;
+        while ($k < ColumnBlock::STREAMS) {
+            if (!$in[$k]->done() && !ColumnBlock::dictionary($k)) {
+                return null;
+            }
+            $k++;
+        }
+        if ($grouped) {
+            $out->sort(by: (const Event& $a, const Event& $b) => $a->seq <=> $b->seq);
+        }
+        return $out;
+    }
+
+    /**
+     * Where template `$tid`'s integer slot `$slot` keeps its last value.
+     */
+    private static function slot(uint64 $tid, uint64 $slot) : uint64
+    {
+        return ($tid << 16) | ($slot & 65535);
+    }
+
+    /**
+     * Whether stream `$k` belongs to a dictionary, whose readers say themselves when they are done.
+     */
+    private static function dictionary(usize $k) : bool
+    {
+        return $k == ColumnBlock::FIELD_REFS || $k == ColumnBlock::FIELD_NEW || $k == ColumnBlock::TPL_REFS || $k == ColumnBlock::TPL_NEW
+            || $k == ColumnBlock::ARG_REFS || $k == ColumnBlock::ARG_NEW || $k == ColumnBlock::KEY_REFS || $k == ColumnBlock::KEY_NEW
+            || $k == ColumnBlock::TEXT_REFS || $k == ColumnBlock::TEXT_NEW || $k == ColumnBlock::JSON_REFS || $k == ColumnBlock::JSON_NEW;
+    }
+
+    /**
+     * The order events are written in: grouped by template, each group in the order its first
+     * event came, events in their own order within it; or simply as they are.
+     */
+    private static function order(const array<string>& $tpls, bool $grouped) : array<usize>
+    {
+        array<usize> $out = arr::room<usize>($tpls->count());
+        if (!$grouped) {
+            usize $i = 0;
+            while ($i < $tpls->count()) {
+                $out[] = $i;
+                $i++;
+            }
+            return $out;
+        }
+        $rank = map<string, usize>();
+        array<array<usize>> $groups = [];
+        usize $i = 0;
+        while ($i < $tpls->count()) {
+            if (!$rank->has($tpls[$i])) {
+                $rank[$tpls[$i]] = $groups->count();
+                $groups[] = [];
+            }
+            $groups[$rank->get($tpls[$i])][] = $i;
+            $i++;
+        }
+        foreach ($groups as const &$g) {
+            foreach ($g as $k) {
+                $out[] = $k;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Template `$tpl` with its slots filled from `$ints` and `$texts`: the message again.
+     */
+    private static function join(const string& $tpl, uint64 $tid, map<uint64, int64>& $lastArg, In& $ints, DictIn& $texts) : string
+    {
+        string $out = '';
+        $out->reserve($tpl->size() + 16);
+        uint64 $id = 0;
+        uint64 $slot = 0;
+        usize $i = 0;
+        while ($i < $tpl->size()) {
+            uint8 $c = $tpl->byte($i);
+            if ($c == Template::INT) {
+                uint64 $at = ColumnBlock::slot($tid, $slot);
+                int64 $last = 0;
+                if ($lastArg->has($at)) {
+                    $last = $lastArg->get($at);
+                }
+                int64 $v = $last + $ints->svar();
+                $lastArg[$at] = $v;
+                $slot++;
+                if ($v < 0) {
+                    // a slot only ever holds what `Template::number` took, never a negative
+                    $ints->fail();
+                    $v = 0;
+                }
+                $out->append("{$v}");
+            } else if ($c == Template::TEXT) {
+                $out->append($texts->get($id));
+            } else if ($c == Template::ESCAPE && $i + 1 < $tpl->size()) {
+                $i++;
+                $out->push($tpl->byte($i));
+            } else {
+                $out->push($c);
+            }
+            $i++;
+        }
+        return $out;
+    }
+}

@@ -1,0 +1,211 @@
+/**
+ * Codec 2: column blocks give every event back exactly, grouped or not, whatever its message
+ * holds, refuse damage, and shrink repetitive logs further than codec 1.
+ */
+
+use ecotest::expect;
+use Sediment::Codec::{Attr, ColumnBlock, Event, RawBlock, Severity, Value};
+use Sediment::Native::Zstd;
+
+/**
+ * Whether `$a` and `$b` are the same events: their codec 1 frames are the same bytes.
+ */
+internal function identical(const array<Event>& $a, const array<Event>& $b) : bool
+{
+    return $a->count() == $b->count() && RawBlock::encode($a) == RawBlock::encode($b);
+}
+
+internal function roundTrips(const array<Event>& $events) : bool
+{
+    foreach ([true, false] as $grouped) {
+        string $raw = ColumnBlock::encode($events, $grouped);
+        array<Event>? $back = ColumnBlock::decode($raw, $events->count() as uint32);
+        if ($back == null) {
+            return false;
+        }
+        array<Event> $got = guard $back;
+        if (!identical($events, $got)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+internal function message(uint64 $seq, const string& $msg) : Event
+{
+    $e = Event();
+    $e->t = 1797400000000000000 + ($seq as int64) * 1000000;
+    $e->ingest = $e->t + 5000;
+    $e->seq = $seq;
+    $e->message = $msg;
+    return $e;
+}
+
+/**
+ * A small pseudo-random generator, so a failure repeats.
+ */
+internal struct Dice
+{
+    public uint64 $state;
+
+    public function next(uint64 $below) : uint64
+    {
+        $this->state = $this->state * 6364136223846793005 + 1442695040888963407;
+        return ($this->state >> 33) % $below;
+    }
+}
+
+#[group: "unit"]
+test messages_come_back_byte_for_byte_whatever_they_hold
+{
+    array<string> $messages = [
+        '', 'plain words only', 'user 42 paid 9.50', 'id 007 and 0 and 10', '18446744073709551615 is too long for a slot',
+        'a "quoted value" and "" and "unclosed', "say \"x\\\"y\" here", "bytes \x01 \x02 \x03 and \x01\x02\x03 together",
+        "multi\nline 12\n  at Foo::bar(Foo.php:88)", 'ip 10.0.0.1:8080 uuid 3f9a1c0e-8b7d-2a41-9c3e-1f2a3b4c5d6e',
+        'ünïcödé 12 ✓ "naïve"', '-5 minus and 1e9 and 0x1F and v1.2.3', "\x00binary 99",
+        'trailing number 12345', '12345', '"', '""', '"a"',
+    ];
+    array<Event> $events = [];
+    uint64 $seq = 1;
+    foreach ($messages as const &$m) {
+        $events[] = message($seq, $m);
+        $seq++;
+    }
+    // bytes that are no UTF-8 at all
+    string $binary = 'raw ';
+    $binary->push(255);
+    $binary->push(254);
+    $binary->append(' 99 ');
+    $binary->push(128);
+    $events[] = message($seq, $binary);
+    expect(roundTrips($events))->yes();
+}
+
+#[group: "unit"]
+test every_field_and_attribute_kind_comes_back
+{
+    array<Event> $events = [];
+    uint64 $i = 1;
+    while ($i <= 40) {
+        Event $e = message($i, "request {$i} handled in {$i * 3} ms");
+        $e->severity = Severity::from(($i % 6) as uint8) ?? Severity::info;
+        if ($i % 3 == 0) { $e->level = 'NOTICE-ish'; }
+        if ($i % 2 == 0) { $e->instance = 'web-1'; } else { $e->instance = 'web-2'; }
+        if ($i % 5 == 0) { $e->stream = 'stderr'; }
+        if ($i % 4 == 0) { $e->trace = "req-{$i}"; }
+        // times that go back, repeat and jump
+        if ($i % 7 == 0) { $e->t = $e->t - 50000000000; }
+        if ($i % 11 == 0) { $e->t = 0; }
+        if ($i % 2 == 1) {
+            $e->attrs[] = Attr('ms', .int(($i as int64) * 17 - 300));
+            $e->attrs[] = Attr('ratio', .float(0.25 * ($i as float64)));
+            $e->attrs[] = Attr('cached', .bool($i % 3 == 0));
+            $e->attrs[] = Attr('user', .text("u{$i % 4}"));
+            $e->attrs[] = Attr('gone', .none);
+            $e->attrs[] = Attr('ctx', .json('{"a":[1,2]}'));
+            $e->attrs[] = Attr('ms', .int(-9223372036854775807));
+        }
+        $events[] = $e;
+        $i++;
+    }
+    expect(roundTrips($events))->yes();
+}
+
+#[group: "unit"]
+test one_event_and_ten_thousand_round_trip
+{
+    array<Event> $one = [message(1, 'alone 1')];
+    expect(roundTrips($one))->yes();
+    array<Event> $many = [];
+    uint64 $i = 1;
+    while ($i <= 10000) {
+        $many[] = message($i, "GET /api/items/{$i} 200 in {$i % 97} ms");
+        $i++;
+    }
+    expect(roundTrips($many))->yes();
+    array<Event> $none = [];
+    expect(roundTrips($none))->yes();
+}
+
+#[group: "unit"]
+test random_events_round_trip
+{
+    $dice = Dice(42);
+    array<string> $words = ['user', 'paid', 'order', '"quoted 1"', 'id', '007', '12', '9.50', "\x01", "\n", 'é', 'GET', '/api/x/9', ''];
+    int32 $round = 0;
+    while ($round < 30) {
+        array<Event> $events = [];
+        uint64 $n = 1 + $dice->next(200);
+        uint64 $i = 1;
+        while ($i <= $n) {
+            string $msg = '';
+            uint64 $w = $dice->next(8);
+            while ($w > 0) {
+                $msg->append($words[$dice->next($words->count() as uint64) as usize]);
+                $msg->append(' ');
+                $w--;
+            }
+            Event $e = message($i * 4 + $dice->next(3), $msg);
+            $e->t = ($dice->next(4000000000) as int64) - 2000000000;
+            if ($dice->next(2) == 0) {
+                $e->attrs[] = Attr($words[$dice->next(4) as usize], .int(($dice->next(1000000) as int64) - 500000));
+            }
+            if ($dice->next(3) == 0) {
+                $e->attrs[] = Attr('t', .text($words[$dice->next($words->count() as uint64) as usize]));
+            }
+            $events[] = $e;
+            $i++;
+        }
+        // a block's events are in seq order
+        $events->sort(by: (const Event& $a, const Event& $b) => $a->seq <=> $b->seq);
+        expect(roundTrips($events))->yes();
+        $round++;
+    }
+}
+
+#[group: "unit"]
+test a_damaged_payload_is_refused_at_every_cut
+{
+    array<Event> $events = [];
+    uint64 $i = 1;
+    while ($i <= 30) {
+        Event $e = message($i, "job {$i} done");
+        $e->attrs[] = Attr('n', .int($i as int64));
+        $events[] = $e;
+        $i++;
+    }
+    string $raw = ColumnBlock::encode($events);
+    usize $cut = 0;
+    while ($cut < $raw->size()) {
+        expect(ColumnBlock::decode(string($raw->sub(0, $cut)), 30) == null)->yes();
+        $cut++;
+    }
+    // a count that is not the block's
+    expect(ColumnBlock::decode($raw, 29) == null)->yes();
+    expect(ColumnBlock::decode('', 0) == null)->yes();
+}
+
+#[group: "unit"]
+test repetitive_logs_shrink_further_than_codec_1
+{
+    array<Event> $events = [];
+    uint64 $i = 1;
+    while ($i <= 5000) {
+        Event $e = message($i, "GET /api/items/{$i * 7} 200 in {$i % 97} ms");
+        if ($i % 10 == 0) {
+            $e = message($i, "order {$i} paid by user {$i % 50}");
+        }
+        $e->instance = 'web-1';
+        $e->attrs[] = Attr('status', .int(200));
+        $e->attrs[] = Attr('path', .text('/api/items'));
+        $events[] = $e;
+        $i++;
+    }
+    usize $one = Zstd::compress(RawBlock::encode($events), 3)->or('')->size();
+    usize $two = Zstd::compress(ColumnBlock::encode($events), 3)->or('')->size();
+    usize $ungrouped = Zstd::compress(ColumnBlock::encode($events, false), 3)->or('')->size();
+    expect($two > 0)->yes();
+    // columns and template slots take repetition zstd cannot see in frames; grouping adds more
+    expect($two * 10 < $one)->yes();
+    expect($two < $ungrouped)->yes();
+}

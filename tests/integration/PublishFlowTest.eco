@@ -119,3 +119,90 @@ test redactions_are_counted_once_and_a_retry_adds_none
     $w->stop();
     expect(Publish::redactions($w))->is(3 as int64);
 }
+
+internal struct Codecs
+{
+    /**
+     * How many published blocks use codec `$codec`.
+     */
+    public static function blocks(World $w, int64 $codec) : int64
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $args = [.int($codec)];
+        int64? $n = $catalog->scalar('SELECT COUNT(*) FROM blocks WHERE codec = ?', $args)->or(null);
+        return $n ?? -1;
+    }
+
+    /**
+     * `sediment check` on `$w`'s folder (stopped): its exit code.
+     */
+    public static function check(World $w) : int32
+    {
+        return Codecs::run($w, 'check');
+    }
+
+    /**
+     * `sediment <command>` on `$w`'s folder (stopped): its exit code.
+     */
+    public static function run(World $w, const string& $command) : int32
+    {
+        string $env = '';
+        foreach ($w->vars as $k => const &$v) {
+            $env->append("{$k}={$v}\n");
+        }
+        std::fs::path $file = $w->data / 'check.env';
+        guard std::fs::writefile($file, $env);
+        array<string> $argv = ['sediment', $command, '--env-file', $file->string()];
+        return nexus::Console::run(Sediment::extensions(), $argv);
+    }
+}
+
+#[group: "integration"]
+test column_blocks_bring_every_event_back_exactly_through_query_export_and_check
+{
+    map<string, string> $columns = ['SEDIMENT_CODEC' => '2', 'SEDIMENT_BLOCK_BYTES' => '4096'];
+    $w = World($columns);
+    // the batch of the exact round trip test, then repetitive lines
+    json::Value $ack = $w->send(BATCH);
+    int64 $last = $w->send(Publish::batch(200, 'GET /api/items 200 in'))->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect(Codecs::blocks($w, 2) > 0)->yes();
+    expect(Codecs::blocks($w, 1))->is(0 as int64);
+    json::Value $events = $w->events();
+    expect($events->asArray()?->count() ?? 0)->is(202 as usize);
+    json::Value $e = $events->at(0) ?? json::object();
+    expect($e->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456789Z');
+    expect($e->get('message')?->asStr() ?? '')->is("slow query\n  at Repo::find");
+    expect(json::dump($e->get('attrs') ?? json::object()))->is('{"ms":1834,"ratio":0.25,"cached":false,"who":"42","gone":null,"ctx":{"a":[1,2]}}');
+    expect(($events->at(2) ?? json::object())->get('message')?->asStr() ?? '')->is('GET /api/items 200 in 0');
+    // a search by text and by attribute reads the columns too
+    ordered_map<string, string> $q = ['service' => 'billing', 'q' => 'in 17', 'limit' => '10'];
+    json::Value $found = $w->api->get('/api/events', query: $q)->status(200)->document();
+    expect(($found->get('events')?->asArray()?->count() ?? 0) >= 1)->yes();
+    // and the export streams them all
+    ordered_map<string, string> $all = ['service' => 'billing', 'format' => 'ndjson'];
+    result<ecotest::http::Response, ecotest::http::TransportError> $answer = $w->api->get('/api/export', query: $all)->status(200)->response;
+    ecotest::http::Response $res = guard $answer else {
+        die('no export answer');
+    };
+    string $lines = $res->body;
+    expect(str::lines($lines)->count())->is(202 as usize);
+    $w->stop();
+    expect(Codecs::check($w))->is(0);
+    // a rebuild counts the same raw bytes (the events as frames) for column blocks
+    array<string> $before = Publish::totals($w);
+    expect(Codecs::run($w, 'rebuild-catalog'))->is(0);
+    array<string> $after = Publish::totals($w);
+    expect($after[0])->is($before[0]);
+}
+
+#[group: "integration"]
+test auto_picks_columns_for_repetitive_logs
+{
+    map<string, string> $big = ['SEDIMENT_BLOCK_BYTES' => '262144'];
+    $w = World($big);
+    int64 $last = $w->send(Publish::batch(2000, 'GET /api/items 200 in'))->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect(Codecs::blocks($w, 2) > 0)->yes();
+    $w->stop();
+}

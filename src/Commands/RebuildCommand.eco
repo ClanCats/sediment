@@ -4,9 +4,10 @@ use std::fs;
 use std::io;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Config::SedimentConfig;
-use Sediment::Native::Lock;
+use Sediment::Codec::{ColumnBlock, RawBlock};
+use Sediment::Native::{Decompressor, File, Lock};
 use Sediment::Pipeline::Coordinator;
-use Sediment::Store::{Located, Scan, SegmentPaths, SegmentReader};
+use Sediment::Store::{Blocks, Located, Scan, SegmentPaths, SegmentReader};
 
 /**
  * `rebuild-catalog`: forgets every segment and block the catalog knows and finds them again from
@@ -71,8 +72,16 @@ public class RebuildCommand : nexus::Command
                 $newest[$svc] = $s->header->id;
             }
         }
+        // the raw size the catalog counts is the events as codec 1 frames; a column block has to be
+        // read to know it
+        array<array<int64>> $frames = [];
+        usize $k = 0;
+        while ($k < $scans->count()) {
+            $frames[] = RebuildCommand::frames($scans[$k], fs::path($paths[$k]));
+            $k++;
+        }
         int64 $blocks = 0;
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $scans, $paths, $newest]() : status<CatalogError> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $scans, $paths, $newest, $frames]() : status<CatalogError> {
             array<sqlite::Value> $none = [];
             try $catalog->run('DELETE FROM blocks', $none);
             try $catalog->run('DELETE FROM segments', $none);
@@ -94,8 +103,11 @@ public class RebuildCommand : nexus::Command
                 }
                 array<sqlite::Value> $seg = [.int($s->header->id as int64), .int($svc), .text($paths[$i]), .text($state), .int($s->header->created / 1000000000), .int($s->end), .int($minIngest), .int($maxIngest)];
                 try $catalog->run('INSERT INTO segments (id, service_id, path, state, created_at, bytes, min_ingest, max_ingest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', $seg);
-                foreach ($s->blocks as const &$b) {
-                    try Coordinator::record($catalog, $b->header, $s->header->id as int64, $b->offset, $svc, $b->bloom);
+                usize $j = 0;
+                while ($j < $s->blocks->count()) {
+                    const Located& $b = &$s->blocks[$j];
+                    try Coordinator::record($catalog, $b->header, $s->header->id as int64, $b->offset, $svc, $b->bloom, $frames[$i][$j]);
+                    $j++;
                 }
                 $i++;
             }
@@ -111,5 +123,38 @@ public class RebuildCommand : nexus::Command
         }
         io::println("{$scans->count()} segments, {$blocks} blocks found");
         return 0;
+    }
+
+    /**
+     * Each block of `$s` as codec 1 frames, in bytes: its raw length, or for a column block the
+     * frames its events make once decoded (the raw length still, when it cannot be read).
+     */
+    private static function frames(const Scan& $s, const fs::path& $path) : array<int64>
+    {
+        array<int64> $out = [];
+        File? $file = null;
+        match (File::open($path, .read)) {
+            .ok($f) => {
+                $file = $f;
+            },
+            .error($e) => {},
+        };
+        $zstd = Decompressor();
+        foreach ($s->blocks as const &$b) {
+            int64 $n = $b->header->rawLen as int64;
+            if ($b->header->codec == ColumnBlock::CODEC && $file != null) {
+                File $f = guard $file;
+                match (Blocks::events($f, $b->offset, $b->header->length(), $zstd)) {
+                    .ok($events) => {
+                        $n = RawBlock::encode($events)->size() as int64;
+                    },
+                    .error($e) => {
+                        io::eprintln("{$path}: block {$b->header->id} could not be read: {$e}");
+                    },
+                };
+            }
+            $out[] = $n;
+        }
+        return $out;
     }
 }

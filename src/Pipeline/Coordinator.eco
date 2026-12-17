@@ -163,17 +163,18 @@ public class Coordinator
 
     /**
      * Records block `$h` (its id already set) of service `$service`, at `$offset` in segment
-     * `$segment`, and moves the service's published seq up to its last event. Runs inside the
-     * caller's transaction; the coordinator and `rebuild-catalog` both write blocks through it.
+     * `$segment`, its events `$frames` bytes as codec 1 frames, and moves the service's published
+     * seq up to its last event. Runs inside the caller's transaction; the coordinator and
+     * `rebuild-catalog` both write blocks through it.
      */
-    public static function record(Catalog $catalog, const BlockHeader& $h, int64 $segment, int64 $offset, int64 $service, const string& $bloom) : status<CatalogError>
+    public static function record(Catalog $catalog, const BlockHeader& $h, int64 $segment, int64 $offset, int64 $service, const string& $bloom, int64 $frames) : status<CatalogError>
     {
         array<sqlite::Value> $row = [
             .int($h->id as int64), .int($segment), .int($offset), .int($h->length()), .int($service),
             .int($h->minT), .int($h->maxT), .int($h->minIngest), .int($h->maxIngest),
             .int($h->firstSeq as int64), .int($h->lastSeq as int64), .int($h->count as int64),
             .int($h->sevMask as int64), .int($h->codec as int64), .int($h->level as int64),
-            .int($h->rawLen as int64), .int(($h->storedLen + $h->bloomLen) as int64), Catalog::blob($bloom),
+            .int($frames), .int(($h->storedLen + $h->bloomLen) as int64), Catalog::blob($bloom),
         ];
         try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
         array<sqlite::Value> $prog = [.int($service), .int($h->lastSeq as int64)];
@@ -338,6 +339,7 @@ internal struct Round
     public array<int64> $segmentIds = [];
     public array<int64> $offsets = [];
     public array<int64> $lengths = [];
+    public array<int64> $frames = [];
     public map<int64, OpenSegment> $segments = map<int64, OpenSegment>();
 
     public function add(const Encoded& $e, OpenSegment $seg, int64 $offset, int64 $length) : void
@@ -347,6 +349,7 @@ internal struct Round
         $this->segmentIds[] = $seg->id;
         $this->offsets[] = $offset;
         $this->lengths[] = $length;
+        $this->frames[] = $e->block->frames;
         $this->segments[$seg->id] = $seg;
     }
 
@@ -365,12 +368,12 @@ internal struct Round
         usize $i = 0;
         while ($i < $this->headers->count()) {
             const BlockHeader& $h = &$this->headers[$i];
-            try Coordinator::record($catalog, $h, $this->segmentIds[$i], $this->offsets[$i], $h->service as int64, $this->blooms[$i]);
+            try Coordinator::record($catalog, $h, $this->segmentIds[$i], $this->offsets[$i], $h->service as int64, $this->blooms[$i], $this->frames[$i]);
             array<sqlite::Value> $seg = [.int($h->minIngest), .int($h->maxIngest), .int($this->segmentIds[$i])];
             try $catalog->run('UPDATE segments SET min_ingest = MIN(COALESCE(min_ingest, ?1), ?1), max_ingest = MAX(COALESCE(max_ingest, ?2), ?2) WHERE id = ?3', $seg);
-            array<sqlite::Value> $stat = [.int($h->service as int64), .text(Clock::day($h->minIngest)), .int($h->count as int64), .int($h->rawLen as int64), .int($this->lengths[$i])];
+            array<sqlite::Value> $stat = [.int($h->service as int64), .text(Clock::day($h->minIngest)), .int($h->count as int64), .int($this->frames[$i]), .int($this->lengths[$i])];
             try $catalog->run('INSERT INTO stats_daily (service_id, day, events, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $stat);
-            array<sqlite::Value> $total = [.int($h->service as int64), .int($h->count as int64), .int($h->rawLen as int64), .int($this->lengths[$i]), .int($h->maxT), .int($h->lastSeq as int64)];
+            array<sqlite::Value> $total = [.int($h->service as int64), .int($h->count as int64), .int($this->frames[$i]), .int($this->lengths[$i]), .int($h->maxT), .int($h->lastSeq as int64)];
             try $catalog->run('INSERT INTO service_totals (service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (service_id) DO UPDATE SET blocks = blocks + 1, events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes, max_t = MAX(max_t, excluded.max_t), last_seq = MAX(last_seq, excluded.last_seq)', $total);
             $i++;
         }

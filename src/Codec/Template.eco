@@ -1,0 +1,131 @@
+namespace Sediment::Codec;
+
+/**
+ * A message cut into its template and its arguments, so the messages one logging call writes share
+ * one template and differ only in arguments: `user 42 paid 9.50` is `user \x01 paid \x02` with the
+ * number 42 and the text `9.50`.
+ *
+ * A word (letters, digits, `_`, `.`, `-`) with a digit in it is an argument: a decimal number
+ * without leading zeros (at most 18 digits) is an integer slot (`\x01`), any other such word a
+ * text slot (`\x02`), as it is the text between double quotes on one line. Everything else stays in
+ * the template, and a message's own bytes 1, 2 and 3 are escaped with 3. Joining a template with
+ * its arguments gives the message back byte for byte, whatever it held.
+ */
+public struct Template
+{
+    public const uint8 INT = 1;
+    public const uint8 TEXT = 2;
+    public const uint8 ESCAPE = 3;
+
+    /**
+     * The longest quoted text taken as one argument.
+     */
+    public const usize QUOTED = 256;
+
+    /**
+     * Cuts `$msg`: its template into `$tpl`, its arguments appended to `$ints` and `$texts` in
+     * the order their slots come.
+     */
+    public static function split(const string& $msg, string& $tpl, array<uint64>& $ints, array<string>& $texts) : void
+    {
+        usize $n = $msg->size();
+        usize $i = 0;
+        while ($i < $n) {
+            uint8 $c = $msg->byte($i);
+            if (Template::word($c)) {
+                usize $j = $i;
+                bool $digit = false;
+                while ($j < $n && Template::word($msg->byte($j))) {
+                    uint8 $d = $msg->byte($j);
+                    if ($d >= 48 && $d <= 57) {
+                        $digit = true;
+                    }
+                    $j++;
+                }
+                string $w = string($msg->sub($i, $j - $i));
+                if (!$digit) {
+                    $tpl->append($w);
+                } else {
+                    uint64? $v = Template::number($w);
+                    if ($v != null) {
+                        $tpl->push(Template::INT);
+                        $ints[] = $v ?? 0;
+                    } else {
+                        $tpl->push(Template::TEXT);
+                        $texts[] = $w;
+                    }
+                }
+                $i = $j;
+                continue;
+            }
+            if ($c == 34) {
+                usize $close = Template::quoteEnd($msg, $i + 1);
+                if ($close > $i + 1) {
+                    $tpl->push(34);
+                    $tpl->push(Template::TEXT);
+                    $texts[] = string($msg->sub($i + 1, $close - $i - 1));
+                    $tpl->push(34);
+                    $i = $close + 1;
+                    continue;
+                }
+            }
+            if ($c >= 1 && $c <= 3) {
+                $tpl->push(Template::ESCAPE);
+            }
+            $tpl->push($c);
+            $i++;
+        }
+    }
+
+    /**
+     * Whether `$c` belongs to a word: an ASCII letter or digit, `_`, `.` or `-`.
+     */
+    private static function word(uint8 $c) : bool
+    {
+        return ($c >= 48 && $c <= 57) || ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || $c == 95 || $c == 46 || $c == 45;
+    }
+
+    /**
+     * Where the double quote that closes the one before `$from` is: on the same line and at most
+     * `QUOTED` bytes on; `$from - 1` when there is none.
+     */
+    private static function quoteEnd(const string& $msg, usize $from) : usize
+    {
+        usize $j = $from;
+        while ($j < $msg->size() && $j - $from <= Template::QUOTED) {
+            uint8 $c = $msg->byte($j);
+            if ($c == 34) {
+                return $j;
+            }
+            if ($c == 10 || $c == 13 || $c == 92) {
+                // a line end, or an escaped quote this simple scan cannot follow
+                break;
+            }
+            $j++;
+        }
+        return $from - 1;
+    }
+
+    /**
+     * `$w` as an integer when it is one written the one way an integer prints: digits, no leading
+     * zero, at most 18 of them.
+     */
+    private static function number(const string& $w) : uint64?
+    {
+        usize $n = $w->size();
+        if ($n == 0 || $n > 18 || ($n > 1 && $w->byte(0) == 48)) {
+            return null;
+        }
+        uint64 $v = 0;
+        usize $i = 0;
+        while ($i < $n) {
+            uint8 $d = $w->byte($i);
+            if ($d < 48 || $d > 57) {
+                return null;
+            }
+            $v = $v * 10 + (($d - 48) as uint64);
+            $i++;
+        }
+        return $v;
+    }
+}

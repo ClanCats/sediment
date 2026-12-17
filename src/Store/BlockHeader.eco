@@ -123,11 +123,18 @@ public struct Block
     public BlockHeader $header;
 
     /**
-     * The payload as stored (compressed for codec 1).
+     * The payload as stored (compressed for codecs 1 and 2).
      */
     public string $payload;
 
     public string $bloom = '';
+
+    /**
+     * How many bytes the events take as codec 1 frames, whatever the codec: the raw size the
+     * catalog and the statistics count, so ratios compare across codecs. Not on disk; the header's
+     * `rawLen` is the codec's own payload size before zstd.
+     */
+    public int64 $frames = 0;
 
     public function seal() : void
     {

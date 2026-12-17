@@ -1,8 +1,8 @@
 namespace Sediment::Pipeline;
 
 use std::thread;
-use Sediment::Codec::{Event, RawBlock};
-use Sediment::Native::Compressor;
+use Sediment::Codec::{ColumnBlock, Event, RawBlock};
+use Sediment::Native::{Compressor, ZstdError};
 use Sediment::Query::Bloom;
 use Sediment::Store::{Block, BlockHeader};
 
@@ -17,12 +17,43 @@ public struct Encoded
 }
 
 /**
- * Turns a job's events into a block: the header's ranges and severity mask, the raw payload, zstd
- * over it, and the Bloom filter of its traces and attribute values. Several run at once, each on a thread of its own.
+ * Turns a job's events into a block: the header's ranges and severity mask, the payload (frames or
+ * columns through zstd, whichever is smaller, as `SEDIMENT_CODEC` allows), and the Bloom filter of
+ * its traces and attribute values. Several run at once, each on a thread of its own.
  */
 public struct Encoder
 {
-    public static function encode(const Job& $job, int32 $level, Compressor $zstd) : Encoded
+    /**
+     * The codec setting as the encoder takes it: 1 or 2 for that codec alone, 0 for both.
+     */
+    public static function mode(const string& $codec) : uint8
+    {
+        if ($codec == '1') {
+            return RawBlock::CODEC;
+        }
+        if ($codec == '2') {
+            return ColumnBlock::CODEC;
+        }
+        return 0;
+    }
+
+    /**
+     * Takes `$packed` (codec `$codec`, `$raw` before zstd) as the block's payload when it is smaller
+     * than the payload so far.
+     */
+    private static function keep(BlockHeader& $h, string& $payload, const string& $raw, result<string, ZstdError> $packed, uint8 $codec) : void
+    {
+        string $p = guard $packed else {
+            return;
+        };
+        if ($p->size() < $payload->size()) {
+            $payload = $p;
+            $h->codec = $codec;
+            $h->rawLen = $raw->size() as uint32;
+        }
+    }
+
+    public static function encode(const Job& $job, int32 $level, Compressor $zstd, uint8 $mode = 0) : Encoded
     {
         $h = BlockHeader();
         $h->codec = RawBlock::CODEC;
@@ -46,26 +77,21 @@ public struct Encoder
             if ($e->ingest > $h->maxIngest) { $h->maxIngest = $e->ingest; }
             $h->sevMask = $h->sevMask | $e->severity->bit();
         }
+        // frames, columns or both, whichever is smaller once compressed; raw frames when zstd
+        // would not shrink them (tiny or random blocks, or zstd refusing)
         string $raw = RawBlock::encode($job->events);
         $h->rawLen = $raw->size() as uint32;
-        string $payload = '';
-        match ($zstd->compress($raw, $level)) {
-            .ok($packed) => {
-                if ($packed->size() < $raw->size()) {
-                    $payload = $packed;
-                } else {
-                    // tiny or random blocks: zstd's frame costs more than it saves
-                    $h->codec = 0;
-                    $payload = $raw;
-                }
-            },
-            .error($e) => {
-                // zstd refusing means no memory or a bad level: keep the bytes as they are
-                $h->codec = 0;
-                $payload = $raw;
-            },
-        };
+        $h->codec = 0;
+        string $payload = $raw;
+        if ($mode != ColumnBlock::CODEC) {
+            Encoder::keep($h, $payload, $raw, $zstd->compress($raw, $level), RawBlock::CODEC);
+        }
+        if ($mode != RawBlock::CODEC) {
+            string $columns = ColumnBlock::encode($job->events);
+            Encoder::keep($h, $payload, $columns, $zstd->compress($columns, $level), ColumnBlock::CODEC);
+        }
         $b = Block($h, $payload);
+        $b->frames = $raw->size() as int64;
         $b->bloom = Bloom::build($job->events);
         $b->seal();
         return Encoded($job->service, $job->ordinal, $b);
@@ -74,16 +100,16 @@ public struct Encoder
     /**
      * An encoder thread: jobs from `$rx` until it closes, blocks to `$out`.
      */
-    public static function spawn(thread::receiver<Job> $rx, thread::sender<Encoded> $out, int32 $level) : result<thread::handle, thread::error>
+    public static function spawn(thread::receiver<Job> $rx, thread::sender<Encoded> $out, int32 $level, uint8 $mode) : result<thread::handle, thread::error>
     {
-        return thread::spawn(function[mv $rx, $out, $level]() : void {
+        return thread::spawn(function[mv $rx, $out, $level, $mode]() : void {
             // the thread's own zstd context, for every block it compresses
             $zstd = Compressor();
             while (true) {
                 Job $job = guard $rx->recv() else {
                     break;
                 };
-                $out->send(Encoder::encode($job, $level, $zstd));
+                $out->send(Encoder::encode($job, $level, $zstd, $mode));
             }
         });
     }

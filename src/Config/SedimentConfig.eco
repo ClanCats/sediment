@@ -42,6 +42,13 @@ public struct SedimentConfig
     public int64 $compactLevel = 9;
 
     /**
+     * How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and
+     * keeps whichever is smaller, `1` or `2` only that one, for hosts short of CPU.
+     */
+    #[nexus::env]
+    public string $codec = 'auto';
+
+    /**
      * Threads compressing blocks and scanning them for queries; zero means half the cores.
      */
     #[nexus::env]
