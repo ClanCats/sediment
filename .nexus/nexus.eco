@@ -260,7 +260,7 @@ public struct UpdateServiceDispatch
      */
     public static function about() : string
     {
-        return '`PATCH /api/admin/services/{name}`: retention, quota and redaction rules. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
+        return '`PATCH /api/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
     }
 
     /**
@@ -271,7 +271,7 @@ public struct UpdateServiceDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Admin::UpdateServiceDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send; 0 for no quota."},"redact":{"description":"Redaction rules, `[{\\"pattern\\": \\"...\\", \\"replace\\": \\"...\\"}]`, POSIX extended regular expressions."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send; 0 for no quota."},"redact":{"description":"Redaction rules, `[{\\"pattern\\": \\"...\\", \\"replace\\": \\"...\\"}]`, POSIX extended regular expressions."},"filter":{"type":"string","description":"The filter level: `off`, `quick` or `heavy`."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -1409,10 +1409,18 @@ public struct ServiceChangeDecoder
             $xRedact = guard $rRedact;
             $okRedact = mv $xRedact;
         }
+        // filter
+        $v->at('filter', 'string', '');
+        string? $okFilter = null;
+        $rFilter = $f->string('filter', required: false);
+        if ($rFilter != null) {
+            $xFilter = guard $rFilter;
+            $okFilter = mv $xFilter;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Inputs::ServiceChange($retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $redact: mv $okRedact);
+        return Sediment::Inputs::ServiceChange($retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $redact: mv $okRedact, $filter: mv $okFilter);
     }
 }
 

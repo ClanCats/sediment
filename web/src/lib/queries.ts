@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, patch, post } from './api'
-import type { EventPage, Grant, Key, Me, RedactRule, ServerStats, Service, Token, User } from './types'
+import type { EventPage, FilterLevel, Grant, Key, Me, RedactRule, ServerStats, Service, Token, User } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -55,7 +55,7 @@ export function useCreateService() {
 export function useUpdateService() {
   const done = useInvalidate(keys.services)
   return useMutation({
-    mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[] }) => patch<Service>(`/api/admin/services/${encodeURIComponent(name)}`, body),
+    mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel }) => patch<Service>(`/api/admin/services/${encodeURIComponent(name)}`, body),
     onSuccess: done,
   })
 }

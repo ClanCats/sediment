@@ -3,6 +3,7 @@ namespace Sediment::Services;
 use std::thread;
 use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Filter::Level;
 
 /**
  * A source of logs, named once and referred to by its id everywhere else: in tokens, journal
@@ -30,6 +31,11 @@ public struct Service
 
     public int64 $createdAt = 0;
 
+    /**
+     * How hard secrets are kept out of its events, before its rules apply.
+     */
+    public Level $filter = Level::quick;
+
     public const function toJson() : json::Value
     {
         return json::object([
@@ -38,6 +44,7 @@ public struct Service
             'retention_days' => $this->retentionDays,
             'quota_bytes_day' => $this->quotaBytesDay,
             'redact' => json::parse($this->redact)->or(json::arr()),
+            'filter' => $this->filter->name(),
             'created_at' => $this->createdAt,
         ]);
     }
@@ -119,7 +126,7 @@ public class Directory
             }
         }
         array<sqlite::Value> $args = [.int($id)];
-        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE id = ?', $args);
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE id = ?', $args);
     }
 
     /**
@@ -134,22 +141,22 @@ public class Directory
     public function named(const string& $name) : Service?
     {
         array<sqlite::Value> $args = [.text($name)];
-        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE name = ?', $args);
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE name = ?', $args);
     }
 
     public function all() : result<array<Service>, CatalogError>
     {
         array<sqlite::Value> $none = [];
-        return $this->catalog->rows<Service>('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services ORDER BY name', $none, (const sqlite::Statement& $st) => Directory::row($st));
+        return $this->catalog->rows<Service>('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services ORDER BY name', $none, (const sqlite::Statement& $st) => Directory::row($st));
     }
 
     /**
-     * Changes a service's retention, quota and redaction rules.
+     * Changes a service's retention, quota, filter level and redaction rules.
      */
     public function update(const Service& $s) : status<CatalogError>
     {
-        array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->id)];
-        try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ? WHERE id = ?', $args);
+        array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .text($s->filter->name()), .int($s->id)];
+        try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ?, filter = ? WHERE id = ?', $args);
         $held = $this->cache->lock();
         $held->value->remove($s->id);
         return .ok;
@@ -174,7 +181,8 @@ public class Directory
 
     private static function row(const sqlite::Statement& $st) : Service
     {
-        return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0);
+        Level $filter = Level::parse($st->text(6) ?? 'quick') ?? Level::quick;
+        return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0, $filter);
     }
 }
 

@@ -38,12 +38,16 @@ export type EventPage = {
 
 export type RedactRule = { pattern: string; replace?: string }
 
+/** How hard the server keeps secrets out of a service's events, before its own rules apply. */
+export type FilterLevel = 'off' | 'quick' | 'heavy'
+
 export type Service = {
   id: number
   name: string
   retention_days: number
   quota_bytes_day: number
   redact: RedactRule[]
+  filter: FilterLevel
   created_at: number
   events: number
   raw_bytes: number

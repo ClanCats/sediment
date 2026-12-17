@@ -107,7 +107,7 @@ public class IngestService
             };
         };
         array<Event> $events = mv $batch->events;
-        int64 $redactions = $this->redactor->apply($serviceId, $service->redact, $events);
+        int64 $redactions = $this->redactor->apply($serviceId, $service->filter, $service->redact, $events);
         int64 $count = $events->count() as int64;
         $journal = guard $this->engine->journal() else {
             return .error(.down);

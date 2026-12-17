@@ -32,6 +32,11 @@ public struct ServiceChange
      * Redaction rules, `[{"pattern": "...", "replace": "..."}]`, POSIX extended regular expressions.
      */
     public json::Value? $redact = null;
+
+    /**
+     * The filter level: `off`, `quick` or `heavy`.
+     */
+    public string? $filter = null;
 }
 
 /**

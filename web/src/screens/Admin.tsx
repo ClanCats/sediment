@@ -5,7 +5,7 @@ import { errorText } from '@/lib/api'
 import { bytes, count, ratio, stamp } from '@/lib/format'
 import { useMe } from '@/lib/me'
 import { useCreateKey, useCreateService, useCreateUser, useDeleteUser, useKeys, useRevokeKey, useServices, useStats, useUpdateService, useUpdateUser, useUsers } from '@/lib/queries'
-import type { Service, User } from '@/lib/types'
+import type { FilterLevel, Service, User } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -369,6 +369,7 @@ function ServicesTab() {
               <th className={th}>Service</th>
               <th className={th}>Kept</th>
               <th className={th}>Quota a day</th>
+              <th className={th}>Filter</th>
               <th className={th}>Redaction</th>
               <th className="w-[40px]" />
             </tr>
@@ -379,6 +380,7 @@ function ServicesTab() {
                 <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{s.name}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.retention_days ? `${s.retention_days} days` : 'server default'}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.quota_bytes_day ? bytes(s.quota_bytes_day) : 'none'}</td>
+                <td className="py-2 pr-4 font-mono text-[12px]">{s.filter}</td>
                 <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.redact.length ? `${s.redact.length} rule${s.redact.length > 1 ? 's' : ''}` : 'none'}</td>
                 <td className="py-1 text-right">
                   <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}>
@@ -395,11 +397,18 @@ function ServicesTab() {
   )
 }
 
+const filterHint: Record<FilterLevel, string> = {
+  off: 'Only the rules below apply.',
+  quick: 'Attributes named like password, token, secret, api key or cookie are masked, nested ones too. Cheap.',
+  heavy: 'Quick, plus the message and every text value are searched for tokens in URLs, Bearer headers, secret JSON pairs, print_r dumps, JWTs, private keys and known token shapes. Costs CPU on long messages.',
+}
+
 function ServiceDialog({ service, onClose }: { service: Service; onClose: () => void }) {
   const update = useUpdateService()
   const [days, setDays] = useState(String(service.retention_days || ''))
   const [quotaMb, setQuotaMb] = useState(service.quota_bytes_day ? String(Math.round(service.quota_bytes_day / 1048576)) : '')
   const [rules, setRules] = useState<Pair[]>(service.redact.map((r) => ({ name: r.pattern, value: r.replace ?? '[redacted]' })))
+  const [filter, setFilter] = useState<FilterLevel>(service.filter)
   const [error, setError] = useState('')
 
   async function save(e: React.FormEvent) {
@@ -411,6 +420,7 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
         retention_days: Number(days) || 0,
         quota_bytes_day: Math.round((Number(quotaMb) || 0) * 1048576),
         redact: rules.filter((r) => r.name.trim()).map((r) => ({ pattern: r.name, replace: r.value })),
+        filter,
       })
       onClose()
     } catch (err) {
@@ -434,6 +444,18 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
               <Input type="number" min={0} className="font-mono" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} />
             </Field>
           </div>
+          <Field label="Secret filter" hint={filterHint[filter]}>
+            <Select value={filter} onValueChange={(v) => setFilter(v as FilterLevel)}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="off">Off: nothing is masked</SelectItem>
+                <SelectItem value="quick">Quick: values of secret keys</SelectItem>
+                <SelectItem value="heavy">Heavy: secret keys and secrets in the text</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
           <div>
             <span className="mb-1 block text-[12px] font-medium text-foreground">Redaction rules</span>
             <p className="mb-2 text-[12px] text-muted-foreground">Each match in a message or text attribute is replaced before the batch is written, so only the masked form is ever stored. POSIX extended regular expressions.</p>

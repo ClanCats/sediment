@@ -52,6 +52,29 @@ test redaction_rules_mask_events_before_they_are_stored
 }
 
 #[group: "integration"]
+test the_filter_level_masks_keys_at_quick_and_text_at_heavy
+{
+    $w = World();
+    int64 $first = $w->send('{"events":[{"msg":"GET /x?access_token=abcdef123456","attrs":{"password":"hunter2","ctx":{"apiKey":"k-1","user":42}}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $first))->yes();
+    json::Value $quick = $w->events()->at(0) ?? json::object();
+    expect($quick->get('message')?->asStr() ?? '')->is('GET /x?access_token=abcdef123456');
+    json::Value $qa = $quick->get('attrs') ?? json::object();
+    expect($qa->get('password')?->asStr() ?? '')->is('[redacted]');
+    expect(json::dump($qa->get('ctx') ?? json::object()))->is('{"apiKey":"[redacted]","user":42}');
+    $w->api->patch('/api/admin/services/billing', json: '{"filter":"loud"}')->status(422);
+    $w->api->patch('/api/admin/services/billing', json: '{"filter":"heavy"}')->status(200)->json('$.filter', 'heavy');
+    int64 $second = $w->send('{"events":[{"msg":"GET /x?access_token=abcdef123456"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $second))->yes();
+    expect(($w->events()->at(1) ?? json::object())->get('message')?->asStr() ?? '')->is('GET /x?access_token=[redacted]');
+    $w->api->patch('/api/admin/services/billing', json: '{"filter":"off"}')->status(200);
+    int64 $third = $w->send('{"events":[{"msg":"off","attrs":{"password":"hunter2"}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $third))->yes();
+    expect((($w->events()->at(2) ?? json::object())->get('attrs') ?? json::object())->get('password')?->asStr() ?? '')->is('hunter2');
+    $w->stop();
+}
+
+#[group: "integration"]
 test a_reader_sees_only_the_services_they_are_limited_to
 {
     $w = World();
