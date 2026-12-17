@@ -196,6 +196,10 @@ public class Users
         }
         int64 $id = $st->int(0) ?? 0;
         string $hash = $st->text(1) ?? '';
+        // done reading: a statement left on its row keeps this connection's read snapshot open
+        // through the slow password check, and once the pipeline commits meanwhile, the token
+        // write below is refused busy for as long as it stays open
+        $st->reset();
         if (!$this->passwords->verify($password, $hash)) {
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
         }
