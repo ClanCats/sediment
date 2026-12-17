@@ -6,6 +6,7 @@ use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Event;
 use Sediment::Native::{Decompressor, File};
+use Sediment::Metrics::Metrics;
 use Sediment::Store::{Blocks, Readers, StoreError};
 
 /**
@@ -127,15 +128,17 @@ public class Search
     private time::duration $timeout;
     private int64 $workers;
     private Readers $readers;
+    private Metrics $metrics;
     private thread::mutex<int64> $active = thread::mutex<int64>(0);
     private thread::condition $free = thread::condition();
     private array<thread::sender<ReadJob>> $pool = [];
     private thread::mutex<array<thread::handle>> $threads = thread::mutex<array<thread::handle>>(array<thread::handle>());
     private atomic<uint64> $turn = atomic<uint64>(0);
 
-    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers, Readers $readers)
+    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers, Readers $readers, Metrics $metrics)
     {
         $this->readers = $readers;
+        $this->metrics = $metrics;
         $this->catalog = $catalog;
         $this->maxBytes = $maxBytes;
         $this->timeout = $timeout;
@@ -204,6 +207,17 @@ public class Search
         int64 $ticket = $this->enter();
         result<Page, SearchError> $r = $this->scan($q, $services);
         $this->leave($ticket);
+        $this->metrics->queries->add(1);
+        match ($r) {
+            .ok($p) => {
+                $this->metrics->blocksRead->add($p->opened);
+                $this->metrics->blocksSkipped->add($p->skipped);
+                if ($p->partial) {
+                    $this->metrics->partial->add(1);
+                }
+            },
+            else => {},
+        };
         return $r;
     }
 
@@ -226,6 +240,7 @@ public class Search
         int64 $ticket = $this->enter();
         result<array<string>, SearchError> $r = $this->flow($q, $services, $emit);
         $this->leave($ticket);
+        $this->metrics->queries->add(1);
         return $r;
     }
 

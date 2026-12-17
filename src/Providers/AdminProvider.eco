@@ -1,11 +1,12 @@
 namespace Sediment::Providers;
 
 use container::Container;
-use Sediment::Actions::Admin::{CreateKey, CreateService, CreateUser, DeleteUser, ListKeys, ListUsers, RevokeKey, Stats, UpdateService, UpdateUser};
+use Sediment::Actions::Admin::{CreateKey, CreateService, CreateUser, DeleteUser, ListKeys, ListUsers, RevokeKey, Scrape, Stats, UpdateService, UpdateUser};
 use Sediment::Actions::Auth::{CreateToken, ListTokens, RevokeToken};
 use Sediment::Auth::CatalogTokens;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
+use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, Keys, Users};
 use Sediment::Tail::TailFeed;
@@ -36,8 +37,10 @@ public class AdminProvider : nexus::Provider
             ->route([.post], '/api/admin/keys');
         $app->bindAction<RevokeKey>((Container $c) => RevokeKey($c->get<CatalogTokens>()))
             ->route([.delete], '/api/admin/keys/{id}');
-        $app->bindAction<Stats>((Container $c) => Stats($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<SedimentConfig>()))
+        $app->bindAction<Stats>((Container $c) => Stats($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
             ->route([.get], '/api/admin/stats');
+        $app->bindAction<Scrape>((Container $c) => Scrape($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
+            ->route([.get], '/metrics');
         $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<CatalogTokens>()))
             ->route([.get], '/api/tokens');
         $app->bindAction<CreateToken>((Container $c) => CreateToken($c->get<Users>()))

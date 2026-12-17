@@ -4,6 +4,8 @@ use std::fs;
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
+use Sediment::Intake::IntakeStats;
+use Sediment::Metrics::Metrics;
 use Sediment::Lifecycle::{Compacted, Usage};
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
@@ -20,10 +22,12 @@ public class Stats : nexus::Action
     private Engine $engine;
     private Catalog $catalog;
     private TailFeed $tail;
+    private Metrics $metrics;
     private SedimentConfig $config;
 
-    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, SedimentConfig $config)
+    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
     {
+        $this->metrics = $metrics;
         $this->engine = $engine;
         $this->catalog = $catalog;
         $this->tail = $tail;
@@ -105,6 +109,12 @@ public class Stats : nexus::Action
             $o['compaction'] = json::object(['at' => $c->at, 'service' => $c->service, 'segments' => $c->from->count() as int64, 'blocks_in' => $c->blocksIn, 'blocks_out' => $c->blocksOut, 'bytes_in' => $c->bytesIn, 'bytes_out' => $c->bytesOut]);
         }
         $o['tails'] = $this->tail->count();
+        // the line intake's counters, when it runs
+        IntakeStats? $intake = $this->metrics->intake();
+        if ($intake != null) {
+            IntakeStats $i = guard $intake;
+            $o['intake'] = json::object(['connections' => $i->connections, 'open' => $i->open, 'lines' => $i->lines, 'stored' => $i->stored, 'bad_token' => $i->badToken, 'too_long' => $i->tooLong, 'failed' => $i->failed, 'refused' => $i->refused]);
+        }
         json::Value $settings = json::object();
         $settings['data'] = $this->config->data;
         $settings['block_bytes'] = $this->config->blockBytes;

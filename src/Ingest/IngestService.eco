@@ -4,6 +4,7 @@ use Sediment::Catalog::Catalog;
 use Sediment::Codec::{Clock, Event};
 use Sediment::Config::SedimentConfig;
 use Sediment::Journal::{Ack, Journal, Record, Refusal};
+use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, Service};
 
@@ -14,6 +15,11 @@ public struct Accepted
     public uint64 $last;
     public bool $duplicate;
     public int64 $redactions;
+
+    /**
+     * What its events weigh, as quotas count them.
+     */
+    public int64 $bytes = 0;
 }
 
 public enum IngestError
@@ -50,6 +56,7 @@ public class IngestService
     private Producers $producers;
     private Redactor $redactor;
     private Quotas $quotas;
+    private Metrics $metrics;
     private int64 $maxEvent;
 
     /**
@@ -57,9 +64,10 @@ public class IngestService
      */
     public const usize $maxBatch;
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Quotas $quotas, const SedimentConfig& $config)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config)
     {
         $this->quotas = $quotas;
+        $this->metrics = $metrics;
         $this->engine = $engine;
         $this->directory = $directory;
         $this->producers = $producers;
@@ -76,6 +84,56 @@ public class IngestService
      * address), the instance of events that name none when the batch has no producer either.
      */
     public function accept(int64 $serviceId, mv Parsed $batch, const string& $origin) : result<Accepted, IngestError>
+    {
+        result<Accepted, IngestError> $r = $this->take($serviceId, mv $batch, $origin);
+        $this->count($r);
+        return $r;
+    }
+
+    /**
+     * Counts what `accept` answered, for `/metrics`.
+     */
+    private function count(const result<Accepted, IngestError>& $r) : void
+    {
+        match ($r) {
+            .ok($a) => {
+                if ($a->duplicate) {
+                    $this->metrics->duplicates->add(1);
+                } else if ($a->count > 0) {
+                    $this->metrics->batches->add(1);
+                    $this->metrics->events->add($a->count);
+                    $this->metrics->bytes->add($a->bytes);
+                }
+            },
+            .error($e) => {
+                match ($e) {
+                    .tooLarge($index, $size, $limit) => {
+                        $this->metrics->tooLarge->add(1);
+                    },
+                    .bad($why) => {
+                        $this->metrics->bad->add(1);
+                    },
+                    .busy => {
+                        $this->metrics->busy->add(1);
+                    },
+                    .down => {
+                        $this->metrics->down->add(1);
+                    },
+                    .full => {
+                        $this->metrics->full->add(1);
+                    },
+                    .overQuota($secs) => {
+                        $this->metrics->overQuota->add(1);
+                    },
+                    .failed($why) => {
+                        $this->metrics->failed->add(1);
+                    },
+                };
+            },
+        };
+    }
+
+    private function take(int64 $serviceId, mv Parsed $batch, const string& $origin) : result<Accepted, IngestError>
     {
         $service = guard $this->directory->byId($serviceId) else {
             return .error(.bad('the token names a service that no longer exists'));
@@ -145,7 +203,7 @@ public class IngestService
             $this->engine->tally()->add($serviceId, $today, $redactions);
             $this->quotas->add($serviceId, $today, $weight);
         }
-        return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
+        return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions, $weight));
     }
 }
 

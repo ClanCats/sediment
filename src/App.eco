@@ -10,6 +10,7 @@ use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::Services::{Directory, Keys, Users};
+use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
 
@@ -68,7 +69,9 @@ public class App : nexus::Extension
             $tail->take($rs);
         });
         $s->bind<TailFeed>(put: $tail);
-        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), Quotas($catalog), $config);
+        $metrics = Metrics();
+        $s->bind<Metrics>(put: $metrics);
+        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), Quotas($catalog), $metrics, $config);
         $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
@@ -100,6 +103,7 @@ public class App : nexus::Extension
                 return .error(.extension('sediment', $e));
             };
             $this->intake = $intake;
+            $kernel->services->get<Metrics>()->watch($intake);
         }
         return .ok;
     }

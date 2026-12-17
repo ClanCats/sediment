@@ -170,6 +170,55 @@ public struct RevokeKeyDispatch
 }
 
 /**
+ * Runs Sediment::Actions::Admin::Scrape.
+ */
+public struct ScrapeDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Admin::Scrape::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Admin::Scrape>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Admin::Scrape unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /metrics`: the server\'s counters and gauges in Prometheus\' text format, for an admin token (`token:create --user`). Counters count since the start; the totals, the disk and the queue are read as the scrape asks.';
+    }
+
+    /**
+     * What Sediment::Actions::Admin::Scrape offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Admin::ScrapeDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::Scrape', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Admin::ScrapeDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Admin::Scrape::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Admin::Scrape>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
  * Runs Sediment::Actions::Admin::CreateService.
  */
 public struct CreateServiceDispatch
@@ -2294,6 +2343,10 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Admin::RevokeKeyDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Admin::RevokeKey>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Admin::Scrape>('Sediment::Actions::Admin::Scrape', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Admin::ScrapeDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Admin::Scrape>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
     $g->action<Sediment::Actions::Admin::CreateService>('Sediment::Actions::Admin::CreateService', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Admin::CreateServiceDispatch::dispatch($payload);
     });
@@ -2379,6 +2432,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Tools::ServiceStatsTool>('Sediment::Tools::ServiceStatsTool');
     $g->name<Sediment::Tools::TailRecentTool>('Sediment::Tools::TailRecentTool');
     $g->name<Sediment::Actions::Admin::TokenJson>('Sediment::Actions::Admin::TokenJson');
+    $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
     $g->name<Sediment::Actions::Admin::Access>('Sediment::Actions::Admin::Access');
     $g->name<Sediment::Actions::Services::Volume>('Sediment::Actions::Services::Volume');
     $g->name<Sediment::App>('Sediment::App');
@@ -2456,6 +2510,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Lifecycle::Pressure>('Sediment::Lifecycle::Pressure');
     $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
     $g->name<Sediment::Lifecycle::Retire>('Sediment::Lifecycle::Retire');
+    $g->name<Sediment::Metrics::Metrics>('Sediment::Metrics::Metrics');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');
     $g->name<Sediment::Middleware::RequireProducer>('Sediment::Middleware::RequireProducer');
     $g->name<Sediment::Middleware::Caller>('Sediment::Middleware::Caller');
@@ -2805,6 +2860,7 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Admin::ListKeys>(Sediment::Actions::Admin::ListKeysDispatch::offer());
     $o->add<Sediment::Actions::Admin::CreateKey>(Sediment::Actions::Admin::CreateKeyDispatch::offer());
     $o->add<Sediment::Actions::Admin::RevokeKey>(Sediment::Actions::Admin::RevokeKeyDispatch::offer());
+    $o->add<Sediment::Actions::Admin::Scrape>(Sediment::Actions::Admin::ScrapeDispatch::offer());
     $o->add<Sediment::Actions::Admin::CreateService>(Sediment::Actions::Admin::CreateServiceDispatch::offer());
     $o->add<Sediment::Actions::Admin::UpdateService>(Sediment::Actions::Admin::UpdateServiceDispatch::offer());
     $o->add<Sediment::Actions::Admin::Stats>(Sediment::Actions::Admin::StatsDispatch::offer());

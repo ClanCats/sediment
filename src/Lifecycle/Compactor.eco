@@ -59,6 +59,13 @@ public class Compactor
     private thread::handle? $worker = null;
     private thread::mutex<Compacted?> $last = thread::mutex<Compacted?>(null);
 
+    /**
+     * Compactions done since the start, and the bytes they read and wrote.
+     */
+    public atomic<int64> $runs = atomic<int64>(0);
+    public atomic<int64> $bytesIn = atomic<int64>(0);
+    public atomic<int64> $bytesOut = atomic<int64>(0);
+
     public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const SedimentConfig& $config)
     {
         $this->data = $data;
@@ -170,6 +177,9 @@ public class Compactor
             $g = $this->last->lock();
             $g->value = $done;
         }
+        $this->runs->add(1);
+        $this->bytesIn->add($done->bytesIn);
+        $this->bytesOut->add($done->bytesOut);
         return $done;
     }
 

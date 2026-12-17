@@ -491,3 +491,28 @@ test a_restore_refuses_a_backup_whose_files_changed
     expect($r->failed())->yes();
     expect(fs::exists($tmp / 'restored')->or(true))->no();
 }
+
+#[group: "integration"]
+test metrics_answer_admins_in_prometheus_text_and_refuse_everyone_else
+{
+    $w = World();
+    string $batch = Publish::batch(2, 'counted', 1);
+    int64 $last = $w->send($batch)->get('last_seq')?->asInt() ?? 0;
+    $w->send($batch);
+    expect($w->settle('billing', $last))->yes();
+    $w->events();
+    // a reader (whose making sends one event of service `web`) is refused
+    $w->app->api()->bearer(reader($w))->get('/metrics')->status(403);
+    $w->ingest->get('/metrics')->status(403);
+    $w->app->api()->get('/metrics')->status(401);
+    $w->api->get('/metrics')->status(200)->header('Content-Type', starts: 'text/plain')
+        ->has('sediment_up 1')
+        ->has('sediment_ingest_batches_total{result="accepted"} 2')
+        ->has('sediment_ingest_batches_total{result="duplicate"} 1')
+        ->has('sediment_ingest_events_total 3')
+        ->has('sediment_events{service="billing"} 2')
+        ->has('sediment_queries_total 1')
+        ->has('sediment_disk_state 0')
+        ->has('# TYPE sediment_ingest_events_total counter');
+    $w->stop();
+}

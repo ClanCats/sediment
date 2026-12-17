@@ -1,0 +1,68 @@
+namespace Sediment::Metrics;
+
+use std::thread;
+use Sediment::Intake::{IntakeStats, LineIntake};
+
+/**
+ * Counters of what the server did since it started, for `/metrics`: bumped where it happens, on
+ * whatever thread, read when Prometheus scrapes. What the catalog or the engine knows already
+ * (totals, the disk, the journal queue) is read at the scrape instead.
+ */
+#[atomic]
+public class Metrics
+{
+    /**
+     * Batches taken (new), taken again (duplicates), and their events and bytes (as events weigh).
+     */
+    public atomic<int64> $batches = atomic<int64>(0);
+    public atomic<int64> $duplicates = atomic<int64>(0);
+    public atomic<int64> $events = atomic<int64>(0);
+    public atomic<int64> $bytes = atomic<int64>(0);
+
+    /**
+     * Batches refused, by why.
+     */
+    public atomic<int64> $tooLarge = atomic<int64>(0);
+    public atomic<int64> $overQuota = atomic<int64>(0);
+    public atomic<int64> $full = atomic<int64>(0);
+    public atomic<int64> $busy = atomic<int64>(0);
+    public atomic<int64> $down = atomic<int64>(0);
+    public atomic<int64> $bad = atomic<int64>(0);
+    public atomic<int64> $failed = atomic<int64>(0);
+
+    /**
+     * Queries and exports, the blocks they read and the ones their Bloom filters let them skip,
+     * and the pages a budget or the timeout cut short.
+     */
+    public atomic<int64> $queries = atomic<int64>(0);
+    public atomic<int64> $blocksRead = atomic<int64>(0);
+    public atomic<int64> $blocksSkipped = atomic<int64>(0);
+    public atomic<int64> $partial = atomic<int64>(0);
+
+    private thread::mutex<LineIntake?> $intake = thread::mutex<LineIntake?>(null);
+
+    /**
+     * The line intake, once it runs, so its counters are read with the rest.
+     */
+    public function watch(LineIntake $intake) : void
+    {
+        $g = $this->intake->lock();
+        $g->value = $intake;
+    }
+
+    /**
+     * What the line intake counted; null when it does not run.
+     */
+    public function intake() : IntakeStats?
+    {
+        LineIntake? $i = null;
+        {
+            $g = $this->intake->lock();
+            $i = $g->value;
+        }
+        LineIntake $running = guard $i else {
+            return null;
+        };
+        return $running->stats();
+    }
+}
