@@ -13,7 +13,8 @@ use Sediment::Store::Readers;
  * sealed segments whose service's retention ran out; every ten seconds it measures the disk, and
  * at `HIGH_WATER` retires the oldest sealed segments of any service until it is 5 points under
  * the mark, while at `CRITICAL` ingestion answers 503; once a second it removes the files of
- * retired segments no running query can still read. It writes on the publishing connection, whose
+ * retired segments no running query can still read; once an hour it forgets the batches older
+ * than `DEDUP_WINDOW` (a retry after that is stored again). It writes on the publishing connection, whose
  * gate keeps its transactions apart from the coordinator's.
  *
  * Each job is a method of its own, given the time it is to act as of, so tests run them directly.
@@ -29,6 +30,7 @@ public class Keeper
     private int64 $budget;
     private int64 $highWater;
     private int64 $critical;
+    private int64 $dedupSecs;
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
@@ -42,6 +44,7 @@ public class Keeper
         $this->budget = $config->diskBudget;
         $this->highWater = $config->highWater;
         $this->critical = $config->critical;
+        $this->dedupSecs = ($config->dedupWindow->as_millis() / 1000) as int64;
     }
 
     public function start() : void
@@ -55,6 +58,9 @@ public class Keeper
                 }
                 if ($n % 240 == 0) {
                     $self->retain(Clock::now());
+                }
+                if ($n % 14400 == 0) {
+                    $self->prune(Clock::now());
                 }
                 if ($n % 4 == 0) {
                     $self->sweep();
@@ -127,6 +133,28 @@ public class Keeper
             nexus::Logger::process()->info('segment expired', ['segment' => $id, 'service' => $got->service, 'reason' => "{$reason}", 'events' => $got->events, 'bytes' => $got->storedBytes]);
         }
         return $got;
+    }
+
+    /**
+     * Forgets the batch numbers recorded longer ago than `DEDUP_WINDOW` as of `$now`, in chunks so
+     * the journal, which records them on a connection of its own, never waits long. Answers how
+     * many went.
+     */
+    public function prune(int64 $now) : int64
+    {
+        array<sqlite::Value> $before = [.int($now / 1000000000 - $this->dedupSecs)];
+        int64 $n = 0;
+        while (true) {
+            int64 $gone = guard $this->catalog->changed('DELETE FROM dedup WHERE rowid IN (SELECT rowid FROM dedup WHERE at < ? LIMIT 10000)', $before) else ($e) {
+                nexus::Logger::process()->warn('old batch numbers could not be forgotten', ['error' => "{$e}"]);
+                return $n;
+            };
+            $n = $n + $gone;
+            if ($gone < 10000) {
+                return $n;
+            }
+        }
+        return $n;
     }
 
     /**

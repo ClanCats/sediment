@@ -279,3 +279,18 @@ test a_service_over_its_daily_quota_gets_429_and_a_retry_of_a_stored_batch_does_
     expect(Life::count($w, 'SELECT SUM(rejected) FROM stats_daily'))->is(3 as int64);
     $w->stop();
 }
+
+#[group: "integration"]
+test batch_numbers_are_forgotten_after_the_dedup_window_and_kept_inside_it
+{
+    $w = World();
+    string $batch = Publish::batch(2, 'once', 7);
+    $w->send($batch);
+    // inside the window: nothing is forgotten, and a retry is still a duplicate
+    expect(Life::keeper($w)->prune(Clock::now()))->is(0 as int64);
+    expect($w->send($batch)->get('duplicate')?->asBool() ?? true)->yes();
+    // a day and an hour later the number is gone: the same batch is stored again
+    expect(Life::keeper($w)->prune(Clock::now() + 25 * 3600000000000))->is(1 as int64);
+    expect($w->send($batch)->get('duplicate')?->asBool() ?? true)->no();
+    $w->stop();
+}
