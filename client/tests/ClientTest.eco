@@ -23,6 +23,18 @@ test an_event_is_written_as_the_ingest_api_takes_it
     expect($now->json(Filter(.quick), 42))->is('{"t":42,"level":"info","msg":"x"}');
 }
 
+test level_helpers_and_inline_attrs_match_the_long_form
+{
+    $long = Event('warn', 'x', trace: 'r', t: 1);
+    $long->with('n', 1 as int64);
+    $long->with('password', 'hunter2');
+    $long->with('ok', true);
+    $short = Event::warn('x', trace: 'r', attrs: ['n' => 1, 'password' => 'hunter2', 'ok' => true], t: 1);
+    expect($short->json(Filter(.quick), 0))->is($long->json(Filter(.quick), 0));
+    expect($short->json(Filter(.quick), 0))->is('{"t":1,"level":"warn","msg":"x","trace":"r","attrs":{"n":1,"password":"[redacted]","ok":true}}');
+    expect(Event::fatal('y', t: 2)->json(Filter(.quick), 0))->is('{"t":2,"level":"fatal","msg":"y"}');
+}
+
 test a_heavy_filter_masks_secrets_in_the_message_too
 {
     $e = Event('error', 'GET /v1/x?access_token=abcdef123456 failed', t: 1);
@@ -79,6 +91,34 @@ test the_spool_numbers_batches_and_keeps_them_across_restarts
     expect($mem->producer == $producer)->no();
 }
 
+test a_batch_goes_out_gzipped_and_comes_back_whole
+{
+    string $body = Wire::body('host-1', 7, '{"env":"prod"}', ['{"msg":"a"}', '{"msg":"b"}']);
+    string $many = '';
+    int32 $i = 0;
+    while ($i < 200) {
+        $many->append($body);
+        $i++;
+    }
+    string $packed = Wire::gzip($many, 3) ?? '';
+    expect($packed->empty())->no();
+    expect($packed->size() * 5 < $many->size())->yes();
+    expect((Wire::gunzip($packed, $many->size()) ?? '') == $many)->yes();
+    // no gzip, and more than allowed, come back as nothing
+    expect(Wire::gunzip('not gzip', 100) == null)->yes();
+    expect(Wire::gunzip($packed, 10) == null)->yes();
+    // the spool keeps a batch's packed bytes for its retries, only while it is the oldest
+    $s = Spool();
+    $s->producer = 'host-1';
+    array<string> $one = ['{"msg":"a"}'];
+    $s->cut($one);
+    int64 $seq = $s->first()->seq;
+    $s->pack($seq + 1, 'other');
+    expect($s->first()->packed->empty())->yes();
+    $s->pack($seq, $packed);
+    expect($s->first()->packed == $packed)->yes();
+}
+
 test retries_back_off_up_to_the_limit_with_jitter
 {
     int64 $first = Wire::backoff(1, .secs(4))->as_millis();
@@ -100,7 +140,7 @@ test a_full_spool_drops_the_oldest_batches_and_counts_them
     $c = Client($o);
     int32 $i = 0;
     while ($i < 200) {
-        $c->push(Event('info', "event number {$i} with some padding to fill the spool"));
+        $c->push(.info("event number {$i} with some padding to fill the spool"));
         $i++;
     }
     thread::sleep(300);
@@ -147,8 +187,8 @@ test a_flush_that_times_out_leaves_every_event_queued
     $o = Options('http://127.0.0.1:1', 'sed_x');
     $o->timeout = .millis(200);
     $c = Client($o);
-    $c->push(Event('info', 'one'));
-    $c->push(Event('info', 'two'));
+    $c->push(.info('one'));
+    $c->push(.info('two'));
     expect($c->flush(.millis(300))->failed())->yes();
     expect($c->stats()->queued)->is(1 as int64);
     expect($c->stats()->sent)->is(0 as int64);
@@ -161,7 +201,7 @@ test closing_from_two_threads_at_once_is_safe
     $o = Options('http://127.0.0.1:1', 'sed_x');
     $o->timeout = .millis(200);
     $c = Client($o);
-    $c->push(Event('info', 'x'));
+    $c->push(.info('x'));
     thread::handle $other = guard thread::spawn(function[$c]() : void {
         $c->close(.zero());
     });

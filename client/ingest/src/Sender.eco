@@ -49,7 +49,7 @@ public class Sender
      */
     public function deliver(const string& $body, function<bool()> $stop) : Sent
     {
-        string $packed = Bytes::gzip($body, 3) ?? '';
+        string $packed = Wire::gzip($body, 3) ?? '';
         int64 $attempt = 0;
         while (true) {
             time::duration $wait = .zero();

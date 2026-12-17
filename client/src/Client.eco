@@ -382,7 +382,13 @@ public class Client
                 thread::sleep(20);
                 continue;
             };
-            Outcome $out = Wire::send($http, $b->body);
+            // gzipped once, at the first try; the retries send the same bytes
+            if ($b->packed->empty()) {
+                $b->packed = Wire::gzip($b->body, 3) ?? '';
+                $s = $this->spool->lock();
+                $s->value->pack($b->seq, $b->packed);
+            }
+            Outcome $out = Wire::send($http, $b->body, $b->packed);
             bool $done = false;
             match ($out) {
                 .sent => {

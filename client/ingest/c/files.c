@@ -1,14 +1,13 @@
 /*
  * What the ingester needs from the system beyond the standard library:
  * a file's identity (device and inode, so a renamed or rotated file is
- * still the same file), reads at an offset, and gzip for request bodies.
+ * still the same file) and reads at an offset.
  */
 
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <zlib.h>
 
 static void sedi_fill(const struct stat *st, uint64_t *dev, uint64_t *ino, int64_t *size, int64_t *mtime)
 {
@@ -67,31 +66,4 @@ int64_t sedi_pread(int32_t fd, uint8_t *buf, uint64_t n, int64_t offset)
     }
 
     return (int64_t)got;
-}
-
-uint64_t sedi_gzip_bound(uint64_t n)
-{
-    return (uint64_t)compressBound((uLong)n) + 32;
-}
-
-/* one gzip stream of in into out (room for cap): its size, or -1 */
-int64_t sedi_gzip(const uint8_t *in, uint64_t n, uint8_t *out, uint64_t cap, int32_t level)
-{
-    z_stream s;
-
-    memset(&s, 0, sizeof s);
-    if (deflateInit2(&s, level, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-        return -1;
-    }
-
-    s.next_in = (Bytef *)in;
-    s.avail_in = (uInt)n;
-    s.next_out = out;
-    s.avail_out = (uInt)cap;
-
-    int r = deflate(&s, Z_FINISH);
-    uint64_t got = (uint64_t)s.total_out;
-    deflateEnd(&s);
-
-    return r == Z_STREAM_END ? (int64_t)got : -1;
 }

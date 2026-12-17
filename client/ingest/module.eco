@@ -23,9 +23,8 @@
 #[depends: ".."]
 #[depends: "../filter"]
 
-// file identity, reads at an offset, gzip
+// file identity and reads at an offset (gzip comes with sediment-client)
 #[cc: sources "c/*.c"]
-#[link: lib "z"]
 
 #[sources: "src/*.eco"]
 

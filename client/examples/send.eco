@@ -3,7 +3,7 @@
 //
 //   sediment-send <url> <token> <count> [spool folder] [run id] [wait ms]
 
-use Sediment::Client::{Client, Event, FlushError, Options};
+use Sediment::Client::{Client, FlushError, Options};
 
 internal function arg(int32 $n, const string& $otherwise) : string
 {
@@ -32,10 +32,7 @@ $o->flushAfter = .millis(200);
 $c = Client($o);
 int64 $i = 0;
 while ($i < $count) {
-    $e = Event('info', "event {$i} of {$run}", trace: $run);
-    $e->with('i', $i);
-    $e->with('password', 'hunter2');
-    $c->push($e);
+    $c->push(.info("event {$i} of {$run}", trace: $run, attrs: ['i' => $i, 'password' => 'hunter2']));
     $i++;
 }
 status<FlushError> $flushed = $c->flush(.millis($wait));

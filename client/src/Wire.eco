@@ -2,6 +2,12 @@ namespace Sediment::Client;
 
 use std::time;
 
+internal extern {
+    function sedc_gzip_bound(uint64 $n) : uint64;
+    function sedc_gzip(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap, int32 $level) : int64;
+    function sedc_gunzip(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap) : int64;
+}
+
 /**
  * How one try of a batch went.
  */
@@ -90,6 +96,39 @@ public struct Wire
         }
         string $retryAfter = $r->headers->get('Retry-After') ?? '';
         return .retry($why, .secs(str::int(string(str::trim($retryAfter))) ?? 0));
+    }
+
+    /**
+     * `$raw` as one gzip stream at `$level` (1 fast to 9 small), the way batches go out; null when
+     * zlib refuses.
+     */
+    public static function gzip(const string& $raw, int32 $level) : string?
+    {
+        uint64 $cap = sedc_gzip_bound($raw->size() as uint64);
+        string $out = '';
+        $out->reserve($cap as usize);
+        int64 $n = sedc_gzip($raw->data(), $raw->size() as uint64, $out->spare(), $cap, $level);
+        if ($n < 0) {
+            return null;
+        }
+        $out->commit($n as usize);
+        return $out;
+    }
+
+    /**
+     * The bytes of gzip stream `$packed`, at most `$max` of them; null when it is no gzip or holds
+     * more.
+     */
+    public static function gunzip(const string& $packed, usize $max) : string?
+    {
+        string $out = '';
+        $out->reserve($max + 1);
+        int64 $n = sedc_gunzip($packed->data(), $packed->size() as uint64, $out->spare(), ($max + 1) as uint64);
+        if ($n < 0 || ($n as usize) > $max) {
+            return null;
+        }
+        $out->commit($n as usize);
+        return $out;
     }
 
     /**

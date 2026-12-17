@@ -60,15 +60,66 @@ public struct Event
     public array<Attr> $attrs = [];
 
     /**
-     * An event of `$level` saying `$message`, of trace `$trace`, at `$t` (zero: when it is pushed).
+     * An event of `$level` saying `$message`, of trace `$trace`, with attributes `$attrs` in the
+     * order written, at `$t` (zero: when it is pushed).
      */
-
-    public constructor(const string& $level, const string& $message, trace: const string& $trace = '', t: int64 $t = 0)
+    public constructor(const string& $level, const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0)
     {
         $this->level = $level;
         $this->message = $message;
         $this->trace = $trace;
         $this->t = $t;
+        foreach ($attrs as $key => const &$value) {
+            $this->attrs[] = Attr($key, $value);
+        }
+    }
+
+    /**
+     * A trace event saying `$message`, as the constructor takes the rest.
+     */
+    public static function trace(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('trace', $message, trace: $trace, attrs: $attrs, t: $t);
+    }
+
+    /**
+     * A debug event saying `$message`, as the constructor takes the rest.
+     */
+    public static function debug(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('debug', $message, trace: $trace, attrs: $attrs, t: $t);
+    }
+
+    /**
+     * An info event saying `$message`, as the constructor takes the rest.
+     */
+    public static function info(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('info', $message, trace: $trace, attrs: $attrs, t: $t);
+    }
+
+    /**
+     * A warn event saying `$message`, as the constructor takes the rest.
+     */
+    public static function warn(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('warn', $message, trace: $trace, attrs: $attrs, t: $t);
+    }
+
+    /**
+     * An error event saying `$message`, as the constructor takes the rest.
+     */
+    public static function error(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('error', $message, trace: $trace, attrs: $attrs, t: $t);
+    }
+
+    /**
+     * A fatal event saying `$message`, as the constructor takes the rest.
+     */
+    public static function fatal(const string& $message, trace: const string& $trace = '', attrs: const ordered_map<string, json::Value>& $attrs = [], t: int64 $t = 0) : Event
+    {
+        return Event('fatal', $message, trace: $trace, attrs: $attrs, t: $t);
     }
 
     /**

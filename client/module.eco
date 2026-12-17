@@ -2,13 +2,14 @@
  * sediment-client: ship log events to a sediment server from any Echo program.
  *
  *   $c = Sediment::Client::Client('http://logs:3290', $token, spool: 'var/sediment-spool');
- *   $c->push(Sediment::Client::Event('info', 'payment done', trace: $requestId));
+ *   $c->push(.info('payment done', trace: $requestId, attrs: ['order_id' => $orderId]));
  *   ...
  *   $c->close();   // sends what is left (a few seconds at most), then stops
  *
  * Events are batched on a thread of the client's own by size, count and age. A batch keeps its
  * (producer, batch) number through every retry, so the server stores it once however often it is
- * sent. While the server is down or busy, batches wait in a bounded spool (on disk with `spool`,
+ * sent, and goes out gzipped (packed at its first try, the same bytes for every retry). While the
+ * server is down or busy, batches wait in a bounded spool (on disk with `spool`,
  * else in memory) and go out oldest first once it answers again; retries back off exponentially
  * with jitter. Secrets are filtered before an event leaves the process (sediment-filter, level
  * quick by default: values of secret-looking keys; heavy also searches the text). Every batch
@@ -28,8 +29,9 @@
 
 #[depends: "filter"]
 
-// the host name for the resource
+// the host name for the resource, and gzip for request bodies
 #[cc: sources "c/*.c"]
+#[link: lib "z"]
 
 #[sources: "src/*.eco"]
 

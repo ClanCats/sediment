@@ -26,6 +26,11 @@ internal struct Batch
      * The file it is kept in; null in memory.
      */
     public fs::path? $file = null;
+
+    /**
+     * The body gzipped, made at its first try and kept for the retries; empty until then.
+     */
+    public string $packed = '';
 }
 
 /**
@@ -188,6 +193,16 @@ internal struct Spool
     public const function first() : const Batch&
     {
         return $this->queue[0];
+    }
+
+    /**
+     * Keeps `$packed` as batch `$seq`'s gzipped body when it is still the oldest.
+     */
+    public function pack(int64 $seq, const string& $packed) : void
+    {
+        if (!$this->queue->empty() && $this->queue[0]->seq == $seq) {
+            $this->queue[0]->packed = $packed;
+        }
     }
 
     /**

@@ -406,8 +406,9 @@ Sediment::Client::Nexus::Extension(),
 // plus SEDIMENT_URL, SEDIMENT_TOKEN and optionally SEDIMENT_SPOOL in the environment
 ```
 
-The client batches on its own thread, retries each batch with the same number until the server
-takes it, and keeps unsent batches in a bounded spool. The spool is on disk with `spool`, so the
+The client batches on its own thread, sends each batch gzipped (packed once, at its first try),
+retries it with the same number until the server takes it, and keeps unsent batches in a bounded
+spool. The spool is on disk with `spool`, so the
 batches survive a restart. When the spool is full the oldest batches are dropped and counted, or,
 with `Overflow::block`, `push` waits for room.
 
