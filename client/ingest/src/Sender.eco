@@ -1,6 +1,7 @@
 namespace Sediment::Ingester;
 
 use std::time;
+use Sediment::Client::Wire;
 
 /**
  * How one batch went in the end.
@@ -31,7 +32,6 @@ public enum Sent
 public class Sender
 {
     private curl::Client $http;
-    private time::duration $maxBackoff = .secs(30);
 
     /**
      * Retries and the last trouble, for `--verbose` and the summary.
@@ -41,31 +41,7 @@ public class Sender
 
     public constructor(const string& $url, const string& $token)
     {
-        $this->http = curl::Client();
-        $this->http->timeout(30000);
-        $this->http->connectTimeout(5000);
-        $this->http->header('Authorization', "Bearer {$token}");
-        $this->http->userAgent('sediment-ingest/0.1');
-        $this->http->baseUrl = $url;
-    }
-
-    /**
-     * The batch body: producer, number, resource and the events (each one JSON object).
-     */
-    public static function body(const string& $producer, int64 $batch, const string& $resource, const array<string>& $events) : string
-    {
-        string $body = '{"producer":';
-        $body->append(json::dump(json::Value::str($producer)));
-        $body->append(',"batch":');
-        $body->append("{$batch}");
-        if (!$resource->empty()) {
-            $body->append(',"resource":');
-            $body->append($resource);
-        }
-        $body->append(',"events":[');
-        $body->append(str::join($events, ','));
-        $body->append(']}');
-        return $body;
+        $this->http = Wire::http($url, $token, 30000, 'sediment-ingest/0.1');
     }
 
     /**
@@ -76,32 +52,22 @@ public class Sender
         string $packed = Bytes::gzip($body, 3) ?? '';
         int64 $attempt = 0;
         while (true) {
-            $req = curl::Request::postJson('api/ingest', $body);
-            if (!$packed->empty()) {
-                $req->body = $packed;
-                $req->headers->set('Content-Encoding', 'gzip');
-            }
             time::duration $wait = .zero();
-            match ($this->http->send($req)) {
-                .ok($r) => {
-                    if ($r->status >= 200 && $r->status < 300) {
-                        return .stored;
-                    }
-                    string $why = "{$r->status}: {$r->body}";
-                    if ($r->status == 400 || $r->status == 413 || $r->status == 415 || $r->status == 422) {
-                        return .refused($why);
-                    }
-                    $this->lastError = $why;
-                    string $after = $r->headers->get('Retry-After') ?? '';
-                    $wait = .secs(str::int(string(str::trim($after))) ?? 0);
+            match (Wire::send($this->http, $body, $packed)) {
+                .sent => {
+                    return .stored;
                 },
-                .error($e) => {
-                    $this->lastError = "no answer: {$e->message()}";
+                .refused($why) => {
+                    return .refused($why);
+                },
+                .retry($why, $after) => {
+                    $this->lastError = $why;
+                    $wait = $after;
                 },
             };
             $attempt++;
             $this->retries++;
-            time::duration $delay = Sender::backoff($attempt, $this->maxBackoff);
+            time::duration $delay = Wire::backoff($attempt, .secs(30));
             if ($wait > $delay) {
                 $delay = $wait;
             }
@@ -120,31 +86,5 @@ public class Sender
             }
         }
         return .stopped;
-    }
-
-    /**
-     * 500 ms doubled per try up to `$most`, then a random point in its upper half.
-     */
-    public static function backoff(int64 $attempt, time::duration $most) : time::duration
-    {
-        int64 $maxMs = $most->as_millis();
-        int64 $d = 500;
-        int64 $i = 1;
-        while ($i < $attempt && $d < $maxMs) {
-            $d = $d * 2;
-            $i++;
-        }
-        if ($d > $maxMs) {
-            $d = $maxMs;
-        }
-        int64 $half = $d / 2;
-        if ($half <= 0) {
-            return .millis($d);
-        }
-        int64 $noise = (time::timestamp::now()->unix_nanos() / 1000) % $half;
-        if ($noise < 0) {
-            $noise = 0 - $noise;
-        }
-        return .millis($half + $noise);
     }
 }

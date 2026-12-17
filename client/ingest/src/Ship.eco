@@ -1,5 +1,6 @@
 namespace Sediment::Ingester;
 
+use Sediment::Client::Wire;
 use Sediment::Filter::{Filter, Level};
 
 /**
@@ -159,7 +160,7 @@ public class Ship
             return .stored;
         }
         Sender $s = guard $this->sender;
-        string $body = Sender::body($this->producer, $batch, $resource, $events);
+        string $body = Wire::body($this->producer, $batch, $resource, $events);
         Sent $r = $s->deliver($body, $stop);
         match ($r) {
             .refused($why) => {

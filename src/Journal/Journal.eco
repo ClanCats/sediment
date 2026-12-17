@@ -125,7 +125,7 @@ public class Journal
     private int64 $fileBytes;
 
     private thread::mutex<int64> $depth = thread::mutex<int64>(0);
-    private thread::mutex<bool> $open = thread::mutex<bool>(false);
+    private atomic<bool> $open = atomic<bool>(false);
     private thread::sender<Submission>? $tx = null;
     private thread::handle? $worker = null;
 
@@ -173,8 +173,7 @@ public class Journal
         };
         $this->tx = $tx;
         $this->worker = $h;
-        $g = $this->open->lock();
-        $g->value = true;
+        $this->open->store(true);
         return .ok;
     }
 
@@ -183,10 +182,7 @@ public class Journal
      */
     public function stop() : void
     {
-        {
-            $g = $this->open->lock();
-            $g->value = false;
-        }
+        $this->open->store(false);
         $this->tx?->close();
         $this->tx = null;
         $this->worker?->join();
@@ -199,11 +195,8 @@ public class Journal
      */
     public function submit(mv Record $record) : result<Ack, Refusal>
     {
-        {
-            $g = $this->open->lock();
-            if (!$g->value || $this->fault->tripped()) {
-                return .error(.down);
-            }
+        if (!$this->open->load() || $this->fault->tripped()) {
+            return .error(.down);
         }
         {
             $d = $this->depth->lock();
@@ -304,8 +297,8 @@ public class Journal
         usize $i = 0;
         while ($i < $group->count()) {
             Record& $r = &$group[$i]->record;
-            if ($r->producer > 0 && $r->batch > 0) {
-                string $key = "{$r->producer}:{$r->batch}";
+            if ($r->numbered()) {
+                string $key = $r->key();
                 Ack? $before = null;
                 if ($seen->has($key)) {
                     $before = $seen->get($key);
@@ -330,8 +323,8 @@ public class Journal
                 }
                 $this->next = $this->next + 1;
             }
-            if ($r->producer > 0 && $r->batch > 0) {
-                $seen["{$r->producer}:{$r->batch}"] = Ack($first: $r->firstSeq(), $last: $r->lastSeq());
+            if ($r->numbered()) {
+                $seen[$r->key()] = Ack($first: $r->firstSeq(), $last: $r->lastSeq());
             }
             $out->append($r->encode());
             $fresh[] = $i;
@@ -400,35 +393,50 @@ public class Journal
 
     private function remember(const array<Submission>& $group, const array<usize>& $fresh, int64 $now) : void
     {
-        Catalog $catalog = $this->catalog;
         array<sqlite::Value> $rows = [];
         foreach ($fresh as $k) {
-            const Record& $r = &$group[$k]->record;
-            if ($r->producer > 0 && $r->batch > 0) {
-                $rows[] = .int($r->producer);
-                $rows[] = .int($r->batch);
-                $rows[] = .int($r->firstSeq() as int64);
-                $rows[] = .int($r->lastSeq() as int64);
-            }
+            Journal::number($rows, $group[$k]->record, $now);
         }
-        if ($rows->empty()) {
+        guard Journal::keep($this->catalog, $rows) else ($e) {
+            // the records are durable; recovery writes the batch numbers again from the journal
+            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 5) as int64, 'error' => "{$e}"]);
+            return;
+        };
+    }
+
+    /**
+     * Adds record `$r`'s dedup row to `$rows` when it is numbered, as accepted at `$ingest`.
+     */
+    public static function number(array<sqlite::Value>& $rows, const Record& $r, int64 $ingest) : void
+    {
+        if (!$r->numbered()) {
             return;
         }
-        int64 $secs = $now / 1000000000;
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $rows, $secs]() : status<CatalogError> {
+        $rows[] = .int($r->producer);
+        $rows[] = .int($r->batch);
+        $rows[] = .int($r->firstSeq() as int64);
+        $rows[] = .int($r->lastSeq() as int64);
+        $rows[] = .int($ingest / 1000000000);
+    }
+
+    /**
+     * Keeps the batch numbers `number` gathered in `$rows`, in one transaction; a batch
+     * remembered already is left as it is.
+     */
+    public static function keep(Catalog $catalog, const array<sqlite::Value>& $rows) : status<CatalogError>
+    {
+        if ($rows->empty()) {
+            return .ok;
+        }
+        return $catalog->transaction(function[$catalog, $rows]() : status<CatalogError> {
             usize $j = 0;
-            while ($j + 4 <= $rows->count()) {
-                array<sqlite::Value> $args = [$rows[$j], $rows[$j + 1], $rows[$j + 2], $rows[$j + 3], .int($secs)];
+            while ($j + 5 <= $rows->count()) {
+                array<sqlite::Value> $args = [$rows[$j], $rows[$j + 1], $rows[$j + 2], $rows[$j + 3], $rows[$j + 4]];
                 try $catalog->run('INSERT OR IGNORE INTO dedup (producer_id, batch, first_seq, last_seq, at) VALUES (?, ?, ?, ?, ?)', $args);
-                $j = $j + 4;
+                $j = $j + 5;
             }
             return .ok;
         });
-        guard $r else ($e) {
-            // the records are durable; recovery writes the batch numbers again from the journal
-            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 4) as int64, 'error' => "{$e}"]);
-            return;
-        };
     }
 
     private function append(const string& $bytes) : status<FileError>

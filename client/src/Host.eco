@@ -32,18 +32,6 @@ public struct Host
         if (std::env::argc() < 1) {
             return '';
         }
-        string $path = string(std::env::arg(0));
-        usize $slash = $path->size();
-        usize $i = 0;
-        while ($i < $path->size()) {
-            if ($path->byte($i) == 47) {
-                $slash = $i;
-            }
-            $i++;
-        }
-        if ($slash == $path->size()) {
-            return $path;
-        }
-        return string($path->sub($slash + 1, $path->size() - $slash - 1));
+        return std::fs::path(string(std::env::arg(0)))->basename();
     }
 }

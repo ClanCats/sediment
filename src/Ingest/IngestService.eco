@@ -131,3 +131,16 @@ public class IngestService
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
     }
 }
+
+namespace str;
+
+public function from(const Sediment::Ingest::IngestError& $e) : string
+{
+    return match ($e) {
+        .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
+        .bad($why) => $why,
+        .busy => 'busy',
+        .down => 'ingestion is not running',
+        .failed($why) => $why,
+    };
+}

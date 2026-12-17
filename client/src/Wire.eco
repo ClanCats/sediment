@@ -1,0 +1,121 @@
+namespace Sediment::Client;
+
+use std::time;
+
+/**
+ * How one try of a batch went.
+ */
+public enum Outcome
+{
+    /**
+     * The server stored it, or knew it already.
+     */
+    case sent;
+
+    /**
+     * The server refused the batch itself; sending it again would not help.
+     */
+    case refused(string $why);
+
+    /**
+     * It did not go through; try again, not before `$after` (zero when the server named no time).
+     */
+    case retry(string $why, time::duration $after);
+}
+
+/**
+ * sediment's ingest protocol as every Echo sender speaks it: the batch body, one try of
+ * `POST /api/ingest` and what its answer means, and the wait before the next try. The client and
+ * the ingester both send through it.
+ */
+public struct Wire
+{
+    /**
+     * An HTTP client for the server at `$url`, sending as `$agent` with ingest token `$token`.
+     */
+    public static function http(const string& $url, const string& $token, int32 $timeoutMs, const string& $agent) : curl::Client
+    {
+        $http = curl::Client();
+        $http->timeout($timeoutMs);
+        $http->connectTimeout(5000);
+        $http->header('Authorization', "Bearer {$token}");
+        $http->userAgent($agent);
+        $http->baseUrl = $url;
+        return $http;
+    }
+
+    /**
+     * The batch body: producer, number, resource (a JSON object, or empty for none) and the events
+     * (each one JSON object).
+     */
+    public static function body(const string& $producer, int64 $batch, const string& $resource, const array<string>& $events) : string
+    {
+        string $body = '{"producer":';
+        $body->append(json::dump(json::Value::str($producer)));
+        $body->append(',"batch":');
+        $body->append("{$batch}");
+        if (!$resource->empty()) {
+            $body->append(',"resource":');
+            $body->append($resource);
+        }
+        $body->append(',"events":[');
+        $body->append(str::join($events, ','));
+        $body->append(']}');
+        return $body;
+    }
+
+    /**
+     * One try of `$body`, sent as `$packed` (its gzip) when that is not empty. 2xx is sent; 400,
+     * 413, 415 and 422 refuse the batch itself, so it is dropped. Anything else (no answer,
+     * 401/403 while a token is being fixed, 429, 5xx) is tried again, after `Retry-After` when the
+     * server says.
+     */
+    public static function send(curl::Client $http, const string& $body, const string& $packed = '') : Outcome
+    {
+        // relative, so a path on the base URL (`https://host/logs`) is kept
+        $req = curl::Request::postJson('api/ingest', $body);
+        if (!$packed->empty()) {
+            $req->body = $packed;
+            $req->headers->set('Content-Encoding', 'gzip');
+        }
+        curl::Response $r = guard $http->send($req) else ($e) {
+            return .retry("no answer: {$e->message()}", .zero());
+        };
+        if ($r->status >= 200 && $r->status < 300) {
+            return .sent;
+        }
+        string $why = "{$r->status}: {$r->body}";
+        if ($r->status == 400 || $r->status == 413 || $r->status == 415 || $r->status == 422) {
+            return .refused($why);
+        }
+        string $retryAfter = $r->headers->get('Retry-After') ?? '';
+        return .retry($why, .secs(str::int(string(str::trim($retryAfter))) ?? 0));
+    }
+
+    /**
+     * The wait before try `$attempt + 1`: 500 ms doubled per try, at most `$most`.
+     * Then a random point in its upper half, so producers that failed together do not retry together.
+     */
+    public static function backoff(int64 $attempt, time::duration $most) : time::duration
+    {
+        int64 $maxMs = $most->as_millis();
+        int64 $d = 500;
+        int64 $i = 1;
+        while ($i < $attempt && $d < $maxMs) {
+            $d = $d * 2;
+            $i++;
+        }
+        if ($d > $maxMs) {
+            $d = $maxMs;
+        }
+        int64 $half = $d / 2;
+        if ($half <= 0) {
+            return .millis($d);
+        }
+        int64 $noise = (time::timestamp::now()->unix_nanos() / 1000) % $half;
+        if ($noise < 0) {
+            $noise = 0 - $noise;
+        }
+        return .millis($half + $noise);
+    }
+}

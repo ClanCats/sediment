@@ -42,10 +42,13 @@ export function stream(url: string, on: (m: SseMessage) => void, onState?: (live
           const { value, done } = await reader.read()
           if (done) break
           buf += decoder.decode(value, { stream: true })
-          let nl: number
-          while ((nl = buf.search(/\r\n|\n|\r/)) >= 0) {
-            const line = buf.slice(0, nl)
-            buf = buf.slice(buf[nl] === '\r' && buf[nl + 1] === '\n' ? nl + 2 : nl + 1)
+          // walk the lines forward and cut the buffer once per chunk, not once per line
+          const eol = /\r\n|\n|\r/g
+          let start = 0
+          let m: RegExpExecArray | null
+          while ((m = eol.exec(buf))) {
+            const line = buf.slice(start, m.index)
+            start = eol.lastIndex
             if (line === '') {
               if (data.length) {
                 if (id) lastId = id
@@ -65,6 +68,7 @@ export function stream(url: string, on: (m: SseMessage) => void, onState?: (live
             else if (field === 'event') event = val
             else if (field === 'id') id = val
           }
+          buf = buf.slice(start)
         }
       } catch {
         // dropped or aborted

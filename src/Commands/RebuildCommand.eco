@@ -5,7 +5,8 @@ use std::io;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Config::SedimentConfig;
 use Sediment::Native::Lock;
-use Sediment::Store::{Located, Scan, SegmentReader};
+use Sediment::Pipeline::Coordinator;
+use Sediment::Store::{Located, Scan, SegmentPaths, SegmentReader};
 
 /**
  * `rebuild-catalog`: forgets every segment and block the catalog knows and finds them again from
@@ -42,24 +43,10 @@ public class RebuildCommand : nexus::Command
             return 1;
         };
         Catalog $catalog = $kernel->services->get<Catalog>();
-        array<fs::path> $found = [];
-        fs::dir $root = guard fs::opendir($data / 'segments') else {
+        array<fs::path> $found = guard SegmentPaths::all($data) else {
             io::eprintln('there is no segments folder');
             return 1;
         };
-        foreach ($root as const &$sdir) {
-            if (!$sdir->is_directory()) {
-                continue;
-            }
-            fs::dir $inner = guard fs::opendir($sdir->path()) else {
-                continue;
-            };
-            foreach ($inner as const &$f) {
-                if ($f->path()->string()->ends('.seg')) {
-                    $found[] = $f->path();
-                }
-            }
-        }
         // the same folder rebuilds the same way whatever order the file system lists it in
         $found->sort();
         // `$paths[$i]` is where `$scans[$i]` came from: a segment left out leaves out its path too
@@ -107,17 +94,7 @@ public class RebuildCommand : nexus::Command
                 array<sqlite::Value> $seg = [.int($s->header->id as int64), .int($svc), .text($paths[$i]), .text($state), .int($s->header->created / 1000000000), .int($s->end), .int($minIngest), .int($maxIngest)];
                 try $catalog->run('INSERT INTO segments (id, service_id, path, state, created_at, bytes, min_ingest, max_ingest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', $seg);
                 foreach ($s->blocks as const &$b) {
-                    const Sediment::Store::BlockHeader& $h = &$b->header;
-                    array<sqlite::Value> $row = [
-                        .int($h->id as int64), .int($s->header->id as int64), .int($b->offset), .int($h->length()), .int($svc),
-                        .int($h->minT), .int($h->maxT), .int($h->minIngest), .int($h->maxIngest),
-                        .int($h->firstSeq as int64), .int($h->lastSeq as int64), .int($h->count as int64),
-                        .int($h->sevMask as int64), .int($h->codec as int64), .int($h->level as int64),
-                        .int($h->rawLen as int64), .int(($h->storedLen + $h->bloomLen) as int64), Catalog::blob($b->bloom),
-                    ];
-                    try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
-                    array<sqlite::Value> $prog = [.int($svc), .int($h->lastSeq as int64)];
-                    try $catalog->run('INSERT INTO progress (service_id, published_seq) VALUES (?, ?) ON CONFLICT (service_id) DO UPDATE SET published_seq = MAX(published_seq, excluded.published_seq)', $prog);
+                    try Coordinator::record($catalog, $b->header, $s->header->id as int64, $b->offset, $svc, $b->bloom);
                 }
                 $i++;
             }

@@ -53,30 +53,7 @@ internal class Conn
     public constructor(tcp::Stream $stream)
     {
         $this->stream = $stream;
-        $this->origin = Conn::host("{$stream->peer}");
-    }
-
-    /**
-     * `address:port` or `[v6]:port` without the port.
-     */
-    public static function host(const string& $peer) : string
-    {
-        if ($peer->size() > 0 && $peer->byte(0) == 91) {
-            usize $close = 1;
-            while ($close < $peer->size() && $peer->byte($close) != 93) {
-                $close++;
-            }
-            return string($peer->sub(1, $close - 1));
-        }
-        usize $colon = $peer->size();
-        usize $i = 0;
-        while ($i < $peer->size()) {
-            if ($peer->byte($i) == 58) {
-                $colon = $i;
-            }
-            $i++;
-        }
-        return string($peer->sub(0, $colon));
+        $this->origin = $stream->peer->host();
     }
 }
 
@@ -213,16 +190,8 @@ public class LineIntake
     public function stop() : void
     {
         $this->stopping->store(true);
-        tcp::Poller? $p = $this->poller;
-        if ($p != null) {
-            tcp::Poller $poller = guard $p;
-            $poller->wake();
-        }
-        thread::handle? $r = $this->reader;
-        if ($r != null) {
-            thread::handle $h = guard $r;
-            $h->join();
-        }
+        $this->poller?->wake();
+        $this->reader?->join();
         thread::handle? $c = $this->committer;
         if ($c != null) {
             thread::handle $h = guard $c;
@@ -437,9 +406,9 @@ public class LineIntake
         if ($end > 0 && $raw->byte($end - 1) == 13) {
             $end--;
         }
-        usize $space = 0;
-        while ($space < $end && $raw->byte($space) != 32) {
-            $space++;
+        usize $space = $raw->find(' ');
+        if ($space > $end) {
+            $space = $end;
         }
         if ($end == 0) {
             return true;
@@ -557,22 +526,12 @@ public class LineIntake
                     continue;
                 }
                 $this->failed->add($count);
-                $this->log->warn('sediment: line intake dropped a batch', ['service' => "{$j->service}", 'events' => "{$count}", 'error' => LineIntake::why($r->failure())]);
+                $this->log->warn('sediment: line intake dropped a batch', ['service' => "{$j->service}", 'events' => "{$count}", 'error' => "{$r->failure()}"]);
                 break;
             }
         }
     }
 
-    private static function why(const Sediment::Ingest::IngestError& $e) : string
-    {
-        return match ($e) {
-            .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
-            .bad($why) => $why,
-            .busy => 'busy',
-            .down => 'ingestion is not running',
-            .failed($why) => $why,
-        };
-    }
 }
 
 internal struct Pump

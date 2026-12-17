@@ -4,7 +4,6 @@ use Sediment::Catalog::Catalog;
 use Sediment::Middleware::Caller;
 use Sediment::Query::Render;
 use Sediment::Services::{Directory, Service};
-use Sediment::Store::BlockHeader;
 
 /**
  * What one service has stored.
@@ -54,10 +53,10 @@ public class ListServices : nexus::Action
     public static function list(Directory $directory, Catalog $catalog, const Caller& $c) : result<json::Value, nexus::Problem>
     {
         array<Service> $all = try $directory->all();
-        // one pass over the blocks for every service, not a query each; stored bytes count every
-        // block's header too
-        array<sqlite::Value> $header = [.int(BlockHeader::SIZE as int64)];
-        array<Volume> $volumes = try $catalog->rows<Volume>('SELECT service_id, COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + ?), 0), COUNT(*), MAX(max_t) FROM blocks GROUP BY service_id', $header, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5)));
+        // one pass over the blocks for every service, not a query each; a block's length is all
+        // of it on disk: header, payload and Bloom filter
+        array<sqlite::Value> $none = [];
+        array<Volume> $volumes = try $catalog->rows<Volume>('SELECT service_id, COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(length), 0), COUNT(*), MAX(max_t) FROM blocks GROUP BY service_id', $none, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5)));
         $byService = map<int64, Volume>();
         foreach ($volumes as const &$v) {
             $byService[$v->service] = $v;

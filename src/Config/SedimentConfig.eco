@@ -1,5 +1,6 @@
 namespace Sediment::Config;
 
+use std::thread;
 use std::time;
 
 /**
@@ -154,4 +155,19 @@ public struct SedimentConfig
      */
     #[nexus::env]
     public string $fault = '';
+
+    /**
+     * The worker threads to run: `workers`, or half the cores (at least one) when it is zero.
+     */
+    public const function threads() : int64
+    {
+        if ($this->workers > 0) {
+            return $this->workers;
+        }
+        int64 $half = (thread::concurrency() / 2) as int64;
+        if ($half < 1) {
+            return 1;
+        }
+        return $half;
+    }
 }

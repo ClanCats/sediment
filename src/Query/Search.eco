@@ -13,7 +13,6 @@ use Sediment::Store::{Blocks, StoreError};
  */
 public struct Candidate
 {
-    public int64 $id;
     public int64 $service;
     public string $path;
     public int64 $offset;
@@ -107,12 +106,6 @@ public class Search
         $this->maxBytes = $maxBytes;
         $this->timeout = $timeout;
         $this->workers = $workers;
-        if ($this->workers <= 0) {
-            $this->workers = (thread::concurrency() / 2) as int64;
-            if ($this->workers < 1) {
-                $this->workers = 1;
-            }
-        }
     }
 
     /**
@@ -149,10 +142,11 @@ public class Search
 
         // a trace or attribute filter asks each block's Bloom filter before the block is opened
         array<string> $keys = Bloom::keys($q);
-        string $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
+        string $sql = 'SELECT b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes';
         if (!$keys->empty()) {
-            $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes, b.bloom FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
+            $sql->append(', b.bloom');
         }
+        $sql->append(' FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (');
         array<sqlite::Value> $args = [];
         usize $i = 0;
         while ($i < $services->count()) {
@@ -202,9 +196,9 @@ public class Search
                     $more = false;
                     break;
                 }
-                $c = Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, $st->int(7) ?? 0);
+                $c = Candidate($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0);
                 $page->candidates++;
-                if (!$keys->empty() && !Bloom::may($st->blob(8) ?? '', $keys)) {
+                if (!$keys->empty() && !Bloom::may($st->blob(7) ?? '', $keys)) {
                     $page->skipped++;
                     continue;
                 }

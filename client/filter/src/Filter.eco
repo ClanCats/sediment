@@ -47,7 +47,7 @@ public enum Level : uint8
 }
 
 /**
- * A value with its secrets masked, and how many were.
+ * A text or value with its secrets masked (or its replacements made), and how many were.
  */
 public struct Scrubbed
 {
@@ -107,6 +107,9 @@ public class Filter
 
     private array<string> $words = ['passwd', 'pwd', 'token', 'authorization', 'auth', 'cookie', 'api_key', 'apikey', 'private_key', 'session', 'credentials', 'credential', 'signature'];
     private array<string> $tails = [];
+
+    // what `mentions` looks for: every secret word is one of these or contains one
+    private array<string> $hints = ['password', 'secret', 'passwd', 'pwd', 'token', 'auth', 'cookie', 'key', 'session', 'credential', 'signature'];
     private array<string> $extra = [];
     private array<Pattern> $patterns;
 
@@ -274,15 +277,14 @@ public class Filter
      */
     private const function mentions(const string& $raw) : bool
     {
-        string $low = str::lower($raw);
-        if ($low->contains('password') || $low->contains('secret') || $low->contains('passwd') || $low->contains('pwd')) {
-            return true;
-        }
-        if ($low->contains('token') || $low->contains('auth') || $low->contains('cookie') || $low->contains('key') || $low->contains('session') || $low->contains('credential') || $low->contains('signature')) {
-            return true;
+        // found in place, ASCII case ignored, without a lowercased copy of the whole value
+        foreach ($this->hints as const &$h) {
+            if (Regex::find($raw, $h, 0) != null) {
+                return true;
+            }
         }
         foreach ($this->extra as const &$x) {
-            if ($low->contains($x)) {
+            if (Regex::find($raw, $x, 0) != null) {
                 return true;
             }
         }

@@ -56,25 +56,39 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     body = JSON.stringify(init.body)
   }
   const res = await fetch(path, { method: init.method ?? 'GET', headers, body })
-  if (res.status === 401 && headers.Authorization) signOut()
   if (res.status === 204) return undefined as T
-  const text = await res.text()
-  let doc: any = null
-  try {
-    doc = text ? JSON.parse(text) : null
-  } catch {
-    doc = null
-  }
-  if (!res.ok) {
-    const fields: FieldError[] = (doc?.errors ?? doc?.fields ?? []).map((e: any) => ({
-      field: e.field ?? e.name ?? '',
-      code: e.code ?? '',
-      message: e.message ?? e.detail ?? '',
-    }))
-    const message = doc?.detail || doc?.title || `${res.status} ${res.statusText}`
-    throw new ApiError(res.status, message, fields)
-  }
+  const doc = parse(await res.text())
+  if (!res.ok) throw failure(res, headers, doc)
   return doc as T
+}
+
+// a file to save, such as an export; fails the way `api` does
+export async function download(path: string): Promise<Blob> {
+  const headers = authHeaders('*/*')
+  const res = await fetch(path, { headers })
+  if (!res.ok) throw failure(res, headers, parse(await res.text()))
+  return res.blob()
+}
+
+function parse(text: string): any {
+  try {
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
+// a refused request as an ApiError, with the problem's detail and field errors; a 401 on a
+// request that carried a token signs out
+function failure(res: Response, headers: Record<string, string>, doc: any): ApiError {
+  if (res.status === 401 && headers.Authorization) signOut()
+  const fields: FieldError[] = (doc?.errors ?? doc?.fields ?? []).map((e: any) => ({
+    field: e.field ?? e.name ?? '',
+    code: e.code ?? '',
+    message: e.message ?? e.detail ?? '',
+  }))
+  const message = doc?.detail || doc?.title || `${res.status} ${res.statusText}`
+  return new ApiError(res.status, message, fields)
 }
 
 export const get = <T,>(path: string) => api<T>(path)

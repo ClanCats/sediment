@@ -209,27 +209,6 @@ internal struct Pending
 }
 
 /**
- * How one try of a batch went.
- */
-internal enum Outcome
-{
-    /**
-     * The server stored it, or knew it already.
-     */
-    case sent;
-
-    /**
-     * The server refused the batch itself; sending it again would not help.
-     */
-    case refused(string $why);
-
-    /**
-     * It did not go through; try again, not before `$after` (zero when the server named no time).
-     */
-    case retry(string $why, time::duration $after);
-}
-
-/**
  * Ships events to sediment.
  * `push` never waits on the network (with `Overflow::block` it waits for room in the spool).
  * A thread of the client's own cuts batches and sends them, oldest first, retrying each with the same number until the server takes it.
@@ -380,12 +359,7 @@ public class Client
      */
     private function run() : void
     {
-        $http = curl::Client();
-        $http->timeout($this->options->timeout->as_millis() as int32);
-        $http->connectTimeout(5000);
-        $http->header('Authorization', "Bearer {$this->options->token}");
-        $http->userAgent('sediment-client/0.1');
-        $http->baseUrl = $this->options->url;
+        $http = Wire::http($this->options->url, $this->options->token, $this->options->timeout->as_millis() as int32, 'sediment-client/0.1');
         int64 $attempt = 0;
         time::instant $nextTry = time::instant::now();
         while (true) {
@@ -408,7 +382,7 @@ public class Client
                 thread::sleep(20);
                 continue;
             };
-            Outcome $out = Client::send($http, $b->body);
+            Outcome $out = Wire::send($http, $b->body);
             bool $done = false;
             match ($out) {
                 .sent => {
@@ -426,7 +400,7 @@ public class Client
                 },
                 .retry($why, $after) => {
                     $attempt++;
-                    time::duration $delay = Client::backoff($attempt, $this->options->maxBackoff);
+                    time::duration $delay = Wire::backoff($attempt, $this->options->maxBackoff);
                     if ($after > $delay) {
                         $delay = $after;
                     }
@@ -608,55 +582,6 @@ public class Client
             return Spool();
         };
         return Spool($dir);
-    }
-
-    /**
-     * The wait before try `$attempt + 1`: 500 ms doubled per try, at most `$most`.
-     * Then a random point in its upper half, so producers that failed together do not retry together.
-     */
-    internal static function backoff(int64 $attempt, time::duration $most) : time::duration
-    {
-        int64 $maxMs = $most->as_millis();
-        int64 $d = 500;
-        int64 $i = 1;
-        while ($i < $attempt && $d < $maxMs) {
-            $d = $d * 2;
-            $i++;
-        }
-        if ($d > $maxMs) {
-            $d = $maxMs;
-        }
-        int64 $half = $d / 2;
-        if ($half <= 0) {
-            return .millis($d);
-        }
-        int64 $noise = (time::timestamp::now()->unix_nanos() / 1000) % $half;
-        if ($noise < 0) {
-            $noise = 0 - $noise;
-        }
-        return .millis($half + $noise);
-    }
-
-    /**
-     * One try of `$body`. 2xx is sent; 400, 413 and 422 refuse the batch itself, so it is dropped.
-     * Anything else (no answer, 401/403 while a token is being fixed, 429, 5xx) is tried again, after `Retry-After` when the server says.
-     */
-    private static function send(curl::Client $http, const string& $body) : Outcome
-    {
-        // relative, so a path on the base URL (`https://host/logs`) is kept
-        $req = curl::Request::postJson('api/ingest', $body);
-        curl::Response $r = guard $http->send($req) else ($e) {
-            return .retry("no answer: {$e->message()}", .zero());
-        };
-        if ($r->status >= 200 && $r->status < 300) {
-            return .sent;
-        }
-        string $why = "{$r->status}: {$r->body}";
-        if ($r->status == 400 || $r->status == 413 || $r->status == 422) {
-            return .refused($why);
-        }
-        string $retryAfter = $r->headers->get('Retry-After') ?? '';
-        return .retry($why, .secs(str::int(string(str::trim($retryAfter))) ?? 0));
     }
 }
 

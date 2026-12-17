@@ -151,17 +151,7 @@ internal struct Spool
     {
         int64 $seq = $this->next;
         $this->next = $seq + 1;
-        string $body = '{"producer":';
-        $body->append(json::dump(json::Value::str($this->producer)));
-        $body->append(',"batch":');
-        $body->append("{$seq}");
-        if (!$this->resource->empty()) {
-            $body->append(',"resource":');
-            $body->append($this->resource);
-        }
-        $body->append(',"events":[');
-        $body->append(str::join($lines, ','));
-        $body->append(']}');
+        string $body = Wire::body($this->producer, $seq, $this->resource, $lines);
         int64 $count = $lines->count() as int64;
         fs::path? $file = null;
         if ($this->folder != null) {

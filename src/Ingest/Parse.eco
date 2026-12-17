@@ -109,14 +109,8 @@ public struct Parse
     {
         $out = Parsed();
         int64 $i = 0;
-        usize $at = 0;
-        while ($at < $body->size()) {
-            usize $end = $at;
-            while ($end < $body->size() && $body->byte($end) != 10) {
-                $end++;
-            }
-            string $line = string(str::trim(string($body->sub($at, $end - $at))));
-            $at = $end + 1;
+        foreach (str::lines($body) as const &$raw) {
+            string $line = string(str::trim($raw));
             if ($line->empty()) {
                 continue;
             }

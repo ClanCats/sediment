@@ -184,17 +184,9 @@ public struct Files
         // a range in flight when the last run stopped goes again exactly as it was
         if ($spot->inflight > $spot->offset) {
             Chunk $c = Files::read($f, $spot->offset, $spot->inflight, ($spot->inflight - $spot->offset) as usize, $ship->options, true);
-            array<string> $events = [];
-            foreach ($c->records as const &$r) {
-                $events[] = $ship->encode($r);
-            }
-            Sent $s = $ship->send($events, Ship::number($key, $spot->gen, $spot->offset, $spot->inflight), $resource, $stop);
-            if (Files::stopped($s)) {
+            if (!Files::fly($ship, $key, $spot, $c->records, $c->records->count(), $spot->inflight, $resource, $state, $stop)) {
                 return false;
             }
-            $spot->offset = $spot->inflight;
-            $spot->inflight = 0;
-            $state->save();
         }
         while ($spot->offset < $to) {
             if ($stop()) {
@@ -205,23 +197,34 @@ public struct Files
                 return true;
             }
             usize $take = Files::batch($c->records, $ship->options->batchBytes);
-            array<string> $events = arr::room<string>($take);
-            usize $i = 0;
-            while ($i < $take) {
-                $events[] = $ship->encode($c->records[$i]);
-                $i++;
-            }
-            int64 $end = $c->records[$take - 1]->end;
-            $spot->inflight = $end;
-            $state->save();
-            Sent $s = $ship->send($events, Ship::number($key, $spot->gen, $spot->offset, $end), $resource, $stop);
-            if (Files::stopped($s)) {
+            if (!Files::fly($ship, $key, $spot, $c->records, $take, $c->records[$take - 1]->end, $resource, $state, $stop)) {
                 return false;
             }
-            $spot->offset = $end;
-            $spot->inflight = 0;
-            $state->save();
         }
+        return true;
+    }
+
+    /**
+     * Sends the first `$take` of `$records` as the batch `[$spot->offset, $end)`: in flight in the
+     * state before it goes, done once stored. False when the ingester is stopping.
+     */
+    private static function fly(Ship $ship, const string& $key, Spot& $spot, const array<Record>& $records, usize $take, int64 $end, const string& $resource, State $state, function<bool()> $stop) : bool
+    {
+        array<string> $events = arr::room<string>($take);
+        usize $i = 0;
+        while ($i < $take) {
+            $events[] = $ship->encode($records[$i]);
+            $i++;
+        }
+        $spot->inflight = $end;
+        $state->save();
+        Sent $s = $ship->send($events, Ship::number($key, $spot->gen, $spot->offset, $end), $resource, $stop);
+        if (Files::stopped($s)) {
+            return false;
+        }
+        $spot->offset = $end;
+        $spot->inflight = 0;
+        $state->save();
         return true;
     }
 

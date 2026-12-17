@@ -21,17 +21,12 @@ public struct Filter
 
     public const function wants(int64 $service, const Event& $e, const string& $needle) : bool
     {
-        bool $seen = false;
         foreach ($this->services as $s) {
             if ($s == $service) {
-                $seen = true;
-                break;
+                return $this->query->matches($e, $needle);
             }
         }
-        if (!$seen) {
-            return false;
-        }
-        return $this->query->matches($e, $needle);
+        return false;
     }
 }
 
@@ -223,17 +218,12 @@ internal class TailState
 
     public function recent(const Filter& $filter, int64 $limit) : array<Hit>
     {
-        string $needle = $filter->query->needle();
         array<Hit> $out = [];
         $held = $this->ring->lock();
         const Ring& $r = &$held->value;
-        usize $i = $r->entries->count();
-        while ($i > $r->head && ($out->count() as int64) < $limit) {
-            $i--;
+        foreach ($r->newest($filter, $filter->query->needle(), $limit) as $i) {
             const Entry& $e = &$r->entries[$i];
-            if ($filter->wants($e->service, $e->event, $needle)) {
-                $out[] = Hit($e->service, $e->event);
-            }
+            $out[] = Hit($e->service, $e->event);
         }
         return $out;
     }
@@ -263,12 +253,24 @@ internal class TailState
             $held = $this->subs->lock();
             $subs = $held->value;
         }
+        // each entry is rendered once, for the first subscriber that wants it, and shared
+        array<nexus::ServerEvent?> $rendered = [];
+        foreach ($entries as const &$e) {
+            $rendered->push(null);
+        }
         foreach ($subs as const &$sub) {
             array<nexus::ServerEvent> $out = [];
-            foreach ($entries as const &$e) {
+            usize $k = 0;
+            while ($k < $entries->count()) {
+                const Entry& $e = &$entries[$k];
                 if ($sub->filter->wants($e->service, $e->event, $sub->needle)) {
-                    $out[] = $this->event($e->service, $e->event);
+                    if ($rendered[$k] == null) {
+                        $rendered[$k] = $this->event($e->service, $e->event);
+                    }
+                    nexus::ServerEvent $ev = guard $rendered[$k];
+                    $out[] = $ev;
                 }
+                $k++;
             }
             if ($out->empty()) {
                 continue;
@@ -281,7 +283,6 @@ internal class TailState
     {
         string $needle = $filter->query->needle();
         array<nexus::ServerEvent> $out = [];
-        array<nexus::ServerEvent> $older = [];
         {
             $held = $this->ring->lock();
             const Ring& $r = &$held->value;
@@ -303,21 +304,15 @@ internal class TailState
                     $i++;
                 }
             } else if ($backlog > 0) {
-                // the newest wanted ones, collected backwards, sent oldest first
-                usize $i = $r->entries->count();
-                while ($i > $r->head && ($older->count() as int64) < $backlog) {
-                    $i--;
-                    const Entry& $e = &$r->entries[$i];
-                    if ($filter->wants($e->service, $e->event, $needle)) {
-                        $older[] = $this->event($e->service, $e->event);
-                    }
+                // the newest wanted ones, sent oldest first
+                array<usize> $picked = $r->newest($filter, $needle, $backlog);
+                usize $k = $picked->count();
+                while ($k > 0) {
+                    $k--;
+                    const Entry& $e = &$r->entries[$picked[$k]];
+                    $out[] = $this->event($e->service, $e->event);
                 }
             }
-        }
-        usize $k = $older->count();
-        while ($k > 0) {
-            $k--;
-            $out[] = $older[$k];
         }
         {
             $held = $this->subs->lock();
@@ -399,6 +394,23 @@ internal struct Ring
     public usize $head = 0;
     public int64 $bytes = 0;
     public uint64 $floor = 0;
+
+    /**
+     * Where the newest `$limit` entries `$filter` wants are, newest first.
+     */
+    public const function newest(const Filter& $filter, const string& $needle, int64 $limit) : array<usize>
+    {
+        array<usize> $out = [];
+        usize $i = $this->entries->count();
+        while ($i > $this->head && ($out->count() as int64) < $limit) {
+            $i--;
+            const Entry& $e = &$this->entries[$i];
+            if ($filter->wants($e->service, $e->event, $needle)) {
+                $out[] = $i;
+            }
+        }
+        return $out;
+    }
 
     public function push(const Entry& $e, int64 $limit) : void
     {

@@ -106,21 +106,35 @@ function UsersTab() {
         </table>
       )}
       {editing && <UserDialog user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleting?.email}?</AlertDialogTitle>
-            <AlertDialogDescription>They are signed out everywhere, and their personal tokens and connected apps stop working. Their logs stay.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => deleting && remove.mutate(deleting.id)}>
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Confirm
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.email}?`}
+        description="They are signed out everywhere, and their personal tokens and connected apps stop working. Their logs stay."
+        action="Delete"
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </>
+  )
+}
+
+// a destructive step asked once more; Keep backs out
+function Confirm({ open, onClose, title, description, action, onConfirm }: { open: boolean; onClose: () => void; title: string; description: string; action: string; onConfirm: () => void }) {
+  return (
+    <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            {action}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -318,20 +332,14 @@ function KeysTab() {
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke this token?</AlertDialogTitle>
-            <AlertDialogDescription>The producer using it gets 401 from its next batch. What it sent before stays.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => revoking && revoke.mutate(revoking)}>
-              Revoke
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Confirm
+        open={!!revoking}
+        onClose={() => setRevoking(null)}
+        title="Revoke this token?"
+        description="The producer using it gets 401 from its next batch. What it sent before stays."
+        action="Revoke"
+        onConfirm={() => revoking && revoke.mutate(revoking)}
+      />
     </>
   )
 }
@@ -483,7 +491,8 @@ function ServerTab() {
   if (stats.isLoading) return <Loading what="the server's state" />
   if (stats.isError) return <Failure error={stats.error} retry={() => stats.refetch()} />
   const s = stats.data!
-  const used = s.disk_total && s.disk_free !== undefined ? 1 - s.disk_free / s.disk_total : null
+  const used = s.disk_total && s.disk_free !== undefined ? 1 - s.disk_free / s.disk_total : 0
+  const pct = Math.round(used * 100)
   return (
     <>
       <SettingRow title="Write path" help="Accepting batches, cutting blocks, writing segments. A fault stops it so nothing is published out of order; ingestion answers 503 until a restart.">
@@ -506,10 +515,10 @@ function ServerTab() {
         ) : (
           <div className="max-w-[420px]">
             <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-              <div className="h-full" style={{ width: `${Math.round((used ?? 0) * 100)}%`, background: (used ?? 0) > 0.9 ? 'var(--negative)' : (used ?? 0) > 0.8 ? 'var(--warning)' : 'var(--primary)' }} />
+              <div className="h-full" style={{ width: `${pct}%`, background: used > 0.9 ? 'var(--negative)' : used > 0.8 ? 'var(--warning)' : 'var(--primary)' }} />
             </div>
             <p className="font-mono text-[12.5px] text-muted-foreground">
-              {bytes(s.disk_free)} free of {bytes(s.disk_total)} ({Math.round((used ?? 0) * 100)}% used)
+              {bytes(s.disk_free)} free of {bytes(s.disk_total)} ({pct}% used)
             </p>
           </div>
         )}

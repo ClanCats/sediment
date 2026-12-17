@@ -1,6 +1,7 @@
 namespace Sediment::Query;
 
 use Sediment::Codec::{Attr, Clock, Event, Frame, Out, Severity, Value};
+use Sediment::Filter::Regex;
 
 /**
  * Where a page ended: the event time and seq of its last event. The next page starts just past
@@ -169,6 +170,10 @@ public struct Query
         }
         if ($hay->size() < $needle->size()) {
             return false;
+        }
+        // an ASCII needle is found in place, without a lowercased copy of every field
+        if ($needle->size() == $needle->count()) {
+            return Regex::find($hay, $needle, 0) != null;
         }
         return str::lower($hay)->contains($needle);
     }

@@ -23,7 +23,7 @@ public class QueryProvider : nexus::Provider
         $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
         $app->bind<Search>(shared: function(Container $c) : Search {
             SedimentConfig $config = $c->get<SedimentConfig>();
-            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->workers);
+            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->threads());
         });
         $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>()))
             ->route([.post], '/api/auth/login');

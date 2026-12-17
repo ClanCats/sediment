@@ -19,7 +19,6 @@ public struct Record
  */
 public struct Reader
 {
-    public Format $format;
     public bool $join;
     private string $pending = '';
     private bool $has = false;
@@ -29,7 +28,6 @@ public struct Reader
 
     public constructor(Format $format, bool $join)
     {
-        $this->format = $format;
         $this->join = $join && $format != Format::sediment && $format != Format::json;
     }
 

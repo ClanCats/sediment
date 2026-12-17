@@ -31,7 +31,6 @@ public class Coordinator
     private int64 $segmentAgeNs;
     private thread::handle? $worker = null;
     private thread::mutex<map<int64, uint64>> $shared = thread::mutex<map<int64, uint64>>(map<int64, uint64>());
-    private function<void(int64, const BlockHeader&)> $published;
 
     // only the coordinator thread touches these once it runs
     private map<int64, uint64> $done = map<int64, uint64>();
@@ -50,7 +49,6 @@ public class Coordinator
         $this->fault = $fault;
         $this->segmentBytes = $segmentBytes;
         $this->segmentAgeNs = $segmentAgeNs;
-        $this->published = function(int64 $service, const BlockHeader& $h) : void {};
     }
 
     /**
@@ -65,14 +63,6 @@ public class Coordinator
         $this->nextSegment = $nextSegment;
         $g = $this->shared->lock();
         $g->value = $progress;
-    }
-
-    /**
-     * Called on the coordinator thread after every publication, for the tail and the metrics.
-     */
-    public function onPublished(function<void(int64, const BlockHeader&)> $hook) : void
-    {
-        $this->published = $hook;
     }
 
     /**
@@ -142,6 +132,26 @@ public class Coordinator
         $this->expected[$service] = $want;
     }
 
+    /**
+     * Records block `$h` (its id already set) of service `$service`, at `$offset` in segment
+     * `$segment`, and moves the service's published seq up to its last event. Runs inside the
+     * caller's transaction; the coordinator and `rebuild-catalog` both write blocks through it.
+     */
+    public static function record(Catalog $catalog, const BlockHeader& $h, int64 $segment, int64 $offset, int64 $service, const string& $bloom) : status<CatalogError>
+    {
+        array<sqlite::Value> $row = [
+            .int($h->id as int64), .int($segment), .int($offset), .int($h->length()), .int($service),
+            .int($h->minT), .int($h->maxT), .int($h->minIngest), .int($h->maxIngest),
+            .int($h->firstSeq as int64), .int($h->lastSeq as int64), .int($h->count as int64),
+            .int($h->sevMask as int64), .int($h->codec as int64), .int($h->level as int64),
+            .int($h->rawLen as int64), .int(($h->storedLen + $h->bloomLen) as int64), Catalog::blob($bloom),
+        ];
+        try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+        array<sqlite::Value> $prog = [.int($service), .int($h->lastSeq as int64)];
+        try $catalog->run('INSERT INTO progress (service_id, published_seq) VALUES (?, ?) ON CONFLICT (service_id) DO UPDATE SET published_seq = MAX(published_seq, excluded.published_seq)', $prog);
+        return .ok;
+    }
+
     private function publish(Encoded& $e) : void
     {
         if ($this->fault->tripped()) {
@@ -167,7 +177,6 @@ public class Coordinator
             return;
         }
         const BlockHeader& $h = &$e->block->header;
-        int64 $blockId = $this->nextBlock;
         int64 $length = $bytes->size() as int64;
         int64 $segId = $seg->id;
         int64 $segSize = $seg->size();
@@ -175,19 +184,10 @@ public class Coordinator
         BlockHeader $hc = $e->block->header;
         string $bloom = $e->block->bloom;
         Catalog $catalog = $this->catalog;
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $hc, $bloom, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<CatalogError> {
-            array<sqlite::Value> $row = [
-                .int($blockId), .int($segId), .int($offset), .int($length), .int($service),
-                .int($hc->minT), .int($hc->maxT), .int($hc->minIngest), .int($hc->maxIngest),
-                .int($hc->firstSeq as int64), .int($hc->lastSeq as int64), .int($hc->count as int64),
-                .int($hc->sevMask as int64), .int($hc->codec as int64), .int($hc->level as int64),
-                .int($hc->rawLen as int64), .int(($hc->storedLen + $hc->bloomLen) as int64), Catalog::blob($bloom),
-            ];
-            try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $hc, $bloom, $segId, $offset, $length, $segSize, $service, $day]() : status<CatalogError> {
+            try Coordinator::record($catalog, $hc, $segId, $offset, $service, $bloom);
             array<sqlite::Value> $segRow = [.int($segSize), .int($hc->minIngest), .int($hc->maxIngest), .int($segId)];
             try $catalog->run('UPDATE segments SET bytes = ?, min_ingest = MIN(COALESCE(min_ingest, ?2), ?2), max_ingest = MAX(COALESCE(max_ingest, ?3), ?3) WHERE id = ?4', $segRow);
-            array<sqlite::Value> $prog = [.int($service), .int($hc->lastSeq as int64)];
-            try $catalog->run('INSERT INTO progress (service_id, published_seq) VALUES (?, ?) ON CONFLICT (service_id) DO UPDATE SET published_seq = MAX(published_seq, excluded.published_seq)', $prog);
             array<sqlite::Value> $stat = [.int($service), .text($day), .int($hc->count as int64), .int($hc->rawLen as int64), .int($length)];
             try $catalog->run('INSERT INTO stats_daily (service_id, day, events, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $stat);
             return .ok;
@@ -206,7 +206,6 @@ public class Coordinator
             $g->value[$service] = $h->lastSeq;
         }
         $this->files->reclaim($this->done, $this->journal->current());
-        $this->published($service, $h);
     }
 
     /**

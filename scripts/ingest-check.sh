@@ -39,7 +39,7 @@ ingest="$root/client/ingest/ecobuild/sediment-ingest"
 count() {
     sleep 3
     curl -sf -G "http://127.0.0.1:$port/api/events" -H "Authorization: Bearer $admin" \
-        --data-urlencode service=checked --data-urlencode range=all --data-urlencode limit=5000 \
+        --data-urlencode service=checked --data-urlencode limit=5000 \
         --data-urlencode "q=$1" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))'
 }
 

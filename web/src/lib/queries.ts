@@ -57,6 +57,8 @@ export function useUpdateService() {
   return useMutation({
     mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel }) => patch<Service>(`/api/admin/services/${encodeURIComponent(name)}`, body),
     onSuccess: done,
+    // the dialog shows the error itself
+    meta: { quiet: true },
   })
 }
 

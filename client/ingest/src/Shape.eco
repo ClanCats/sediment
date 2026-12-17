@@ -59,27 +59,16 @@ public struct Shape
      */
     public static function event(const string& $text, Format $format) : json::Value
     {
-        bool $object = !$text->empty() && $text->byte(0) == 123;
-        if ($format == Format::sediment) {
-            if ($object) {
-                match (json::parse($text)) {
-                    .ok($doc) => {
-                        if ($doc->isObject()) {
-                            return $doc;
-                        }
-                    },
-                    .error($e) => {},
-                };
-            }
-            return Shape::text($text);
-        }
         if ($format == Format::text) {
             return Shape::text($text);
         }
-        if ($object) {
+        if (!$text->empty() && $text->byte(0) == 123) {
             match (json::parse($text)) {
                 .ok($doc) => {
                     if ($doc->isObject()) {
+                        if ($format == Format::sediment) {
+                            return $doc;
+                        }
                         return Shape::generic($doc);
                     }
                 },
@@ -87,7 +76,7 @@ public struct Shape
             };
             return Shape::text($text);
         }
-        if (Shape::monologHead($text)) {
+        if ($format != Format::sediment && Shape::monologHead($text)) {
             json::Value? $m = Shape::monolog($text);
             if ($m != null) {
                 json::Value $line = guard $m;
@@ -138,13 +127,7 @@ public struct Shape
             } else if ($k == 'stream') {
                 $out['stream'] = Shape::str($v);
             } else if (($k == 'attrs' || $k == 'context' || $k == 'extra' || $k == 'fields') && $v->isObject()) {
-                foreach ($v->members() as $ak => const &$av) {
-                    if ($trace->empty() && (Shape::traceKey($ak) || ($k == 'extra' && $ak == 'uid'))) {
-                        $trace = Shape::str($av);
-                        continue;
-                    }
-                    $attrs[$ak] = $av;
-                }
+                Shape::absorb($attrs, $trace, $v, $k == 'extra');
             } else if (($k == 'context' || $k == 'extra') && $v->isArray() && ($v->asArray()?->empty() ?? false)) {
                 // Monolog writes an empty context or extra as []
             } else {
@@ -221,26 +204,16 @@ public struct Shape
             $backwards[] = $c->value;
             $msg = $c->before;
         }
-        array<json::Value> $tail = [];
+        $out['msg'] = $msg;
+        string $trace = '';
+        // context first, then extra: the last one taken is the leftmost
         usize $b = $backwards->count();
         while ($b > 0) {
             $b--;
-            $tail[] = $backwards[$b];
-        }
-        $out['msg'] = $msg;
-        string $trace = '';
-        usize $i = 0;
-        while ($i < $tail->count()) {
-            const json::Value& $part = &$tail[$i];
-            bool $extra = $tail->count() == 2 && $i == 1;
+            const json::Value& $part = &$backwards[$b];
+            bool $extra = $backwards->count() == 2 && $b == 0;
             if ($part->isObject()) {
-                foreach ($part->members() as $k => const &$v) {
-                    if ($trace->empty() && (Shape::traceKey($k) || ($extra && $k == 'uid'))) {
-                        $trace = Shape::str($v);
-                        continue;
-                    }
-                    $attrs[$k] = $v;
-                }
+                Shape::absorb($attrs, $trace, $part, $extra);
             } else if (!($part->asArray()?->empty() ?? true)) {
                 string $name = 'context';
                 if ($extra) {
@@ -248,7 +221,6 @@ public struct Shape
                 }
                 $attrs[$name] = $part;
             }
-            $i++;
         }
         if (!$trace->empty()) {
             $out['trace'] = $trace;
@@ -611,19 +583,31 @@ public struct Shape
         return json::dump($v);
     }
 
+    /**
+     * Moves the members of context or extra object `$part` into `$attrs`. The first trace-like key
+     * (or `uid` in the extra) becomes the trace when there is none yet.
+     */
+    private static function absorb(json::Value& $attrs, string& $trace, const json::Value& $part, bool $extra) : void
+    {
+        foreach ($part->members() as $k => const &$v) {
+            if ($trace->empty() && (Shape::traceKey($k) || ($extra && $k == 'uid'))) {
+                $trace = Shape::str($v);
+                continue;
+            }
+            $attrs[$k] = $v;
+        }
+    }
+
     public static function first(const string& $s, const string& $needle, usize $from = 0) : usize?
     {
-        if ($needle->empty() || $s->size() < $needle->size()) {
+        if ($needle->empty()) {
             return null;
         }
-        usize $i = $from;
-        while ($i + $needle->size() <= $s->size()) {
-            if ($s->byte($i) == $needle->byte(0) && string($s->sub($i, $needle->size())) == $needle) {
-                return $i;
-            }
-            $i++;
+        usize $at = $s->find($needle, $from);
+        if ($at >= $s->size()) {
+            return null;
         }
-        return null;
+        return $at;
     }
 
     public static function last(const string& $s, const string& $needle) : usize?

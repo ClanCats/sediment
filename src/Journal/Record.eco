@@ -26,6 +26,22 @@ public struct Record
     public int64 $ingest = 0;
     public array<Event> $events = [];
 
+    /**
+     * Whether the record carries a producer and batch number, and so is deduplicated by them.
+     */
+    public const function numbered() : bool
+    {
+        return $this->producer > 0 && $this->batch > 0;
+    }
+
+    /**
+     * The record's dedup key, `producer:batch`.
+     */
+    public const function key() : string
+    {
+        return "{$this->producer}:{$this->batch}";
+    }
+
     public const function firstSeq() : uint64
     {
         if ($this->events->empty()) {

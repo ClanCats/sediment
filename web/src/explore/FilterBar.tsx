@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CaretDown, MagnifyingGlass, Plus, TextAa, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { AddChip, chipClass } from '@/components/kit/chip'
 import { RANGES, type Filters } from '@/lib/filters'
 import { useServices } from '@/lib/queries'
 import { SEVERITIES, type Severity } from '@/lib/types'
@@ -169,9 +170,7 @@ function Chips({ value, onChange }: { value: Filters; onChange: (f: Filters) => 
           onBlur={add}
         />
       ) : (
-        <button className="flex h-6 items-center gap-1 rounded-xs border border-dashed border-border px-1.5 text-[12px] text-faint transition-colors hover:text-foreground" onClick={() => setAdding(true)}>
-          <Plus size={11} /> Attribute or trace
-        </button>
+        <AddChip icon={<Plus size={11} />} label="Attribute or trace" onClick={() => setAdding(true)} />
       )}
     </div>
   )
@@ -179,7 +178,7 @@ function Chips({ value, onChange }: { value: Filters; onChange: (f: Filters) => 
 
 function Chip({ label, value, onRemove }: { label: string; value: string; onRemove: () => void }) {
   return (
-    <span className="flex h-6 items-center gap-1 rounded-xs border border-primary/40 pr-0.5 pl-1.5 font-mono text-[11.5px]">
+    <span className={chipClass('active', 'pr-0.5 pl-1.5 font-mono text-[11.5px]')}>
       <span className="text-faint">{label}</span>
       <span className="text-faint">=</span>
       <span className="max-w-[260px] truncate text-foreground">{value}</span>

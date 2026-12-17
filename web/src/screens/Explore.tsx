@@ -2,8 +2,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { DownloadSimple, Pause, Play } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { authHeaders, errorText, get } from '@/lib/api'
-import { apiParams, localInput, readFilters, writeFilters, type Filters } from '@/lib/filters'
+import { download, errorText, get } from '@/lib/api'
+import { apiParams, EMPTY, localInput, readFilters, writeFilters, type Filters } from '@/lib/filters'
 import { count, bytes } from '@/lib/format'
 import { useEvents } from '@/lib/queries'
 import type { EventPage, LogEvent } from '@/lib/types'
@@ -63,16 +63,14 @@ export function Explore() {
 
   const around = (e: LogEvent, span: number, keep: Partial<Filters>) => {
     const t = Math.floor(e.t_ns / 1e6)
-    setFilters({ services: [], range: 'custom', from: localInput(t - span), to: localInput(t + span + 1000), sev: '', q: '', exact: false, trace: '', attrs: [], ...keep }, false)
+    setFilters({ ...EMPTY, range: 'custom', from: localInput(t - span), to: localInput(t + span + 1000), ...keep }, false)
   }
 
   async function exportAs(format: 'ndjson' | 'text') {
     try {
       const p = new URLSearchParams(query)
       p.set('format', format)
-      const res = await fetch(`/api/export?${p}`, { headers: authHeaders('*/*') })
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-      const blob = await res.blob()
+      const blob = await download(`/api/export?${p}`)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download = `sediment-${new Date().toISOString().replace(/[:.]/g, '-')}.${format === 'ndjson' ? 'ndjson' : 'log'}`
@@ -153,7 +151,7 @@ export function Explore() {
           <EventDetail
             event={selected}
             onClose={() => setPicked(null)}
-            onTrace={(e) => setFilters({ services: [], range: 'all', from: '', to: '', sev: '', q: '', exact: false, trace: e.trace ?? '', attrs: [] }, false)}
+            onTrace={(e) => setFilters({ ...EMPTY, trace: e.trace ?? '' }, false)}
             onContext={(e) => around(e, 60_000, { services: [e.service] })}
             onAttr={(key, value) => setFilters({ ...filters, attrs: [...filters.attrs.filter((a) => a.key !== key), { key, value }] })}
           />

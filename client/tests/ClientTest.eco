@@ -7,7 +7,7 @@
 use std::fs;
 use std::thread;
 use ecotest::expect;
-use Sediment::Client::{Client, Event, Host, Options, Overflow, Spool};
+use Sediment::Client::{Client, Event, Host, Options, Overflow, Spool, Wire};
 use Sediment::Filter::{Filter, Level};
 
 test an_event_is_written_as_the_ingest_api_takes_it
@@ -81,11 +81,11 @@ test the_spool_numbers_batches_and_keeps_them_across_restarts
 
 test retries_back_off_up_to_the_limit_with_jitter
 {
-    int64 $first = Client::backoff(1, .secs(4))->as_millis();
+    int64 $first = Wire::backoff(1, .secs(4))->as_millis();
     expect($first >= 250 && $first <= 500)->yes();
-    int64 $third = Client::backoff(3, .secs(4))->as_millis();
+    int64 $third = Wire::backoff(3, .secs(4))->as_millis();
     expect($third >= 1000 && $third <= 2000)->yes();
-    int64 $late = Client::backoff(20, .secs(4))->as_millis();
+    int64 $late = Wire::backoff(20, .secs(4))->as_millis();
     expect($late >= 2000 && $late <= 4000)->yes();
 }
 

@@ -50,9 +50,8 @@ public class Engine
     private thread::mutex<Coordinator?> $coordinator = thread::mutex<Coordinator?>(null);
     private array<thread::handle> $encoders = [];
     private Ticker? $ticker = null;
-    private thread::mutex<bool> $running = thread::mutex<bool>(false);
+    private atomic<bool> $running = atomic<bool>(false);
     private array<function<void(const array<Record>&)>> $listeners = [];
-    private array<function<void(int64, const BlockHeader&)>> $publishedHooks = [];
     private uint64 $began = 0;
 
     public constructor(const SedimentConfig& $config)
@@ -71,18 +70,9 @@ public class Engine
         $this->listeners[] = $listener;
     }
 
-    /**
-     * `$hook` hears every published block, on the coordinator thread. Add hooks before `start`.
-     */
-    public function onPublished(function<void(int64, const BlockHeader&)> $hook) : void
-    {
-        $this->publishedHooks[] = $hook;
-    }
-
     public const function running() : bool
     {
-        $g = $this->running->lock();
-        return $g->value && !$this->fault->tripped();
+        return $this->running->load() && !$this->fault->tripped();
     }
 
     /**
@@ -144,24 +134,12 @@ public class Engine
             nexus::Logger::process()->error('recovery found a problem', ['problem' => $p]);
         }
 
-        int64 $workers = $this->config->workers;
-        if ($workers <= 0) {
-            $workers = (thread::concurrency() / 2) as int64;
-            if ($workers < 1) {
-                $workers = 1;
-            }
-        }
+        int64 $workers = $this->config->threads();
         int32 $level = $this->config->level as int32;
 
         $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes);
         $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64);
         $coordinator->resume($r->progress, $r->open, $r->nextBlock, $r->nextSegment);
-        array<function<void(int64, const BlockHeader&)>> $hooks = $this->publishedHooks;
-        $coordinator->onPublished(function[$hooks](int64 $service, const BlockHeader& $h) : void {
-            foreach ($hooks as const &$hook) {
-                $hook($service, $h);
-            }
-        });
 
         $done = thread::channel<Encoded>(256);
         thread::sender<Encoded> $doneTx = $done->tx();
@@ -208,8 +186,7 @@ public class Engine
             $cg->value = $coordinator;
         }
         $this->ticker = $ticker;
-        $g = $this->running->lock();
-        $g->value = true;
+        $this->running->store(true);
         return .ok;
     }
 
@@ -219,10 +196,7 @@ public class Engine
      */
     public function stop() : void
     {
-        {
-            $g = $this->running->lock();
-            $g->value = false;
-        }
+        $this->running->store(false);
         $this->ticker?->stop();
         $this->journal()?->stop();
         $this->batcher?->stop();
@@ -235,10 +209,7 @@ public class Engine
             $cg = $this->coordinator->lock();
             $c = $cg->value;
         }
-        if ($c != null) {
-            Coordinator $co = guard $c;
-            $co->join();
-        }
+        $c?->join();
         $this->ticker = null;
         {
             $jg = $this->journal->lock();
@@ -330,27 +301,17 @@ public class Engine
         }
 
         // segment files the catalog never registered hold no published block
-        result<fs::dir, std::io::ioerror> $root = fs::opendir($data / 'segments');
-        if (!$root->failed()) {
-            fs::dir $services = guard $root;
-            foreach ($services as const &$sdir) {
-                if (!$sdir->is_directory()) {
-                    continue;
-                }
-                fs::dir $files2 = guard fs::opendir($sdir->path()) else {
-                    continue;
-                };
-                foreach ($files2 as const &$f) {
-                    string $p = "{$f->path()}";
-                    if ($p->ends('.seg') && !$known->has($p)) {
-                        guard fs::remove($f->path()) else ($e) {
-                            $r->problems[] = "could not remove {$p}, a segment the catalog never registered: {$e}";
-                            continue;
-                        };
-                        $r->problems[] = "removed {$p}: a segment the catalog never registered";
-                    }
-                }
+        array<fs::path> $segmentFiles = SegmentPaths::all($data)->or([]);
+        foreach ($segmentFiles as const &$f) {
+            string $p = "{$f}";
+            if ($known->has($p)) {
+                continue;
             }
+            guard fs::remove($f) else ($e) {
+                $r->problems[] = "could not remove {$p}, a segment the catalog never registered: {$e}";
+                continue;
+            };
+            $r->problems[] = "removed {$p}: a segment the catalog never registered";
         }
 
         // the journal: what is not published yet goes to the batcher again
@@ -368,16 +329,14 @@ public class Engine
                 $r->cut = $r->cut + ($read->size - $read->end);
             }
             $files->open($index);
+            array<sqlite::Value> $numbers = [];
             foreach ($read->records as &$rec) {
                 uint64 $last = $rec->lastSeq();
                 if ($last > $maxSeq) {
                     $maxSeq = $last;
                 }
                 $files->note($index, $rec->service, $last);
-                if ($rec->producer > 0 && $rec->batch > 0) {
-                    array<sqlite::Value> $args = [.int($rec->producer), .int($rec->batch), .int($rec->firstSeq() as int64), .int($last as int64), .int($rec->ingest / 1000000000)];
-                    try $catalog->write('INSERT OR IGNORE INTO dedup (producer_id, batch, first_seq, last_seq, at) VALUES (?, ?, ?, ?, ?)', $args);
-                }
+                Journal::number($numbers, $rec, $rec->ingest);
                 uint64 $published = Files::seqOf($r->progress, $rec->service);
                 if ($last <= $published) {
                     continue;
@@ -391,6 +350,8 @@ public class Engine
                 $r->replayed = $r->replayed + ($todo->events->count() as int64);
                 $r->replay[] = mv $todo;
             }
+            // one transaction per file, not a synced commit per record
+            try Journal::keep($catalog, $numbers);
             $r->nextJournal = $index + 1;
         }
         $r->nextSeq = $maxSeq + 1;
@@ -405,7 +366,7 @@ public class Engine
 internal class Ticker
 {
     private Batcher $batcher;
-    private thread::mutex<bool> $on = thread::mutex<bool>(true);
+    private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
     public constructor(Batcher $batcher)
@@ -431,16 +392,12 @@ internal class Ticker
 
     public const function alive() : bool
     {
-        $g = $this->on->lock();
-        return $g->value;
+        return $this->on->load();
     }
 
     public function stop() : void
     {
-        {
-            $g = $this->on->lock();
-            $g->value = false;
-        }
+        $this->on->store(false);
         $this->worker?->join();
         $this->worker = null;
     }

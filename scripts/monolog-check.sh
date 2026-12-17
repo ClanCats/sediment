@@ -14,26 +14,10 @@ command -v php >/dev/null || { echo "skip: no php"; exit 0; }
 [ -f client/php/vendor/autoload.php ] || { echo "skip: run composer install in client/php"; exit 0; }
 echoc build >/dev/null
 
-T=$(mktemp -d)
-PORT=${PORT:-3298}
+source scripts/lib.sh php 3298
 INTAKE=127.0.0.1:${INTAKE_PORT:-3297}
-URL=http://127.0.0.1:$PORT
-export SEDIMENT_DATA=$T/var
-export SEDIMENT_FLUSH_AGE=200ms
-S=./ecobuild/sediment
+export SEDIMENT_INTAKE=$INTAKE
 P="php scripts/monolog-check.php"
-$S user:create --email check@example.test --password 'check password 123' --admin >/dev/null
-TOKEN=$($S token:create --service php --name check | tail -1)
-USER=$($S token:create --user check@example.test --name check | tail -1)
-PID=
-serve() {
-    SEDIMENT_INTAKE=$INTAKE NEXUS_LISTEN=127.0.0.1:$PORT $S serve >>"$T/server.log" 2>&1 & PID=$!
-    for _ in $(seq 50); do curl -s -o /dev/null "$URL" && return; sleep 0.1; done
-    fail "the server did not start"
-}
-stop() { kill -TERM "$PID"; wait "$PID" 2>/dev/null || true; }
-trap 'kill -TERM $PID 2>/dev/null || true' EXIT
-fail() { echo "FAIL: $*"; echo "--- server log"; tail -20 "$T/server.log"; exit 1; }
 # "<events> <distinct i> <errors> <all masked>" of run $1 once it is "$2", or what it is after 15 s
 count() {
     local got=

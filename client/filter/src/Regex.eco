@@ -22,15 +22,6 @@ public enum RegexError
 }
 
 /**
- * A text with its replacements made, and how many there were.
- */
-public struct Replaced
-{
-    public string $text;
-    public int64 $count;
-}
-
-/**
  * A POSIX extended regular expression (`grep -E`), for redaction rules and the heavy filter.
  * The C library may serialize matches of one pattern across threads; it never breaks them.
  */
@@ -106,7 +97,7 @@ public class Regex
      * `$text` with every match replaced by `$with`, and how many there were. An empty match moves
      * on by one byte, so a pattern that matches nothing never loops.
      */
-    public const function replace(const string& $text, const string& $with) : Replaced
+    public const function replace(const string& $text, const string& $with) : Scrubbed
     {
         return $this->mask($text, 0, $with);
     }
@@ -116,7 +107,7 @@ public class Regex
      * so `token=([^&]+)` keeps `token=` and hides what follows. A group that took no part in a
      * match, or that already reads `$with`, is left as it is and not counted.
      */
-    public const function mask(const string& $text, uint32 $group, const string& $with) : Replaced
+    public const function mask(const string& $text, uint32 $group, const string& $with) : Scrubbed
     {
         array<Window> $all = [Window(0, $text->size())];
         return $this->mask($text, $group, $with, $all);
@@ -126,7 +117,7 @@ public class Regex
      * `mask`, searching only inside `$windows` (sorted, not overlapping): a match starts and ends
      * inside one of them.
      */
-    public const function mask(const string& $text, uint32 $group, const string& $with, const array<Window>& $windows) : Replaced
+    public const function mask(const string& $text, uint32 $group, const string& $with, const array<Window>& $windows) : Scrubbed
     {
         string $out = '';
         int64 $count = 0;
@@ -143,10 +134,10 @@ public class Regex
             $copied = $this->maskIn($text, $group, $with, $from, $end, $copied, $out, $count);
         }
         if ($count == 0) {
-            return Replaced($text, 0);
+            return Scrubbed($text, 0);
         }
         $out->append(string($text->sub($copied, $text->size() - $copied)));
-        return Replaced($out, $count);
+        return Scrubbed($out, $count);
     }
 
     /**
