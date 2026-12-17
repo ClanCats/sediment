@@ -1,5 +1,7 @@
 namespace Sediment::Client;
 
+use Sediment::Filter::Filter;
+
 /**
  * One attribute of an event: a key and any JSON value.
  */
@@ -42,7 +44,8 @@ public struct Event
     public int64 $t = 0;
 
     /**
-     * The machine, pod or process it came from; empty takes the client's `Options::instance`.
+     * The machine, pod or process it came from; empty takes the batch resource's, which is the
+     * client's `Options::instance` or the host name.
      */
     public string $instance = '';
 
@@ -109,9 +112,9 @@ public struct Event
     }
 
     /**
-     * The event as the ingest API takes it, one JSON object, with the values of secret-looking keys replaced by `[redacted]`.
+     * The event as the ingest API takes it, one JSON object, with its secrets filtered by `$filter`.
      */
-    public const function json(const Redactor& $redact, int64 $now, const string& $instance) : string
+    public const function json(const Filter& $filter, int64 $now) : string
     {
         json::Value $o = json::object();
         int64 $t = $this->t;
@@ -120,24 +123,21 @@ public struct Event
         }
         $o['t'] = $t;
         $o['level'] = $this->level;
-        $o['msg'] = $this->message;
+        $o['msg'] = $filter->text($this->message)->text;
         if (!$this->trace->empty()) {
             $o['trace'] = $this->trace;
         }
-        string $inst = $this->instance;
-        if ($inst->empty()) {
-            $inst = $instance;
-        }
-        if (!$inst->empty()) {
-            $o['instance'] = $inst;
+        if (!$this->instance->empty()) {
+            $o['instance'] = $this->instance;
         }
         if (!$this->stream->empty()) {
             $o['stream'] = $this->stream;
         }
         if (!$this->attrs->empty()) {
             json::Value $attrs = json::object();
+            int64 $masked = 0;
             foreach ($this->attrs as const &$a) {
-                $attrs[$a->key] = $redact->value($a->key, $a->value);
+                $attrs[$a->key] = $filter->value($a->key, $a->value, $masked);
             }
             $o['attrs'] = $attrs;
         }

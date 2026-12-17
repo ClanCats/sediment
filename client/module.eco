@@ -10,8 +10,10 @@
  * (producer, batch) number through every retry, so the server stores it once however often it is
  * sent. While the server is down or busy, batches wait in a bounded spool (on disk with `spool`,
  * else in memory) and go out oldest first once it answers again; retries back off exponentially
- * with jitter. Values of secret-looking keys (password, token, authorization, cookie, ...) are
- * replaced before an event leaves the process.
+ * with jitter. Secrets are filtered before an event leaves the process (sediment-filter, level
+ * quick by default: values of secret-looking keys; heavy also searches the text). Every batch
+ * carries a resource with the host name, the process id and the program, plus anything given in
+ * `Options::resource`.
  */
 
 #[module: "sediment-client"]
@@ -23,6 +25,11 @@
 #[requires: "echolang/libcurl" { version: "^1.0.0" }]
 #[requires: "echolang/libjson" { version: "^0.3.0" }]
 #[requires: "echolang/libcrypto" { version: "^0.3.3" }]
+
+#[depends: "filter"]
+
+// the host name for the resource
+#[cc: sources "c/*.c"]
 
 #[sources: "src/*.eco"]
 

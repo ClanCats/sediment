@@ -80,7 +80,7 @@ public function envs() : array<nexus::EnvVar>
     string $d3 = 'debug';
     $all[] = nexus::EnvVar($name: 'SEDIMENT_LEVEL', $type: 'string', $fallback: nexus::EnvVar::text($d3), $required: false, $secret: false, $doc: 'The least level shipped: trace, debug, info, warn or error. The app\'s own log level applies first.', $owner: 'Sediment::Client::Nexus::TapConfig');
     string $d4 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_INSTANCE', $type: 'string', $fallback: nexus::EnvVar::text($d4), $required: false, $secret: false, $doc: 'What events name as their instance; `HOSTNAME` when empty.', $owner: 'Sediment::Client::Nexus::TapConfig');
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_INSTANCE', $type: 'string', $fallback: nexus::EnvVar::text($d4), $required: false, $secret: false, $doc: 'What events name as their instance; the host name when empty.', $owner: 'Sediment::Client::Nexus::TapConfig');
     int64 $d5 = 67108864;
     $all[] = nexus::EnvVar($name: 'SEDIMENT_SPOOL_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d5), $required: false, $secret: false, $doc: 'The most bytes of unsent batches kept; the oldest go first when it is full.', $owner: 'Sediment::Client::Nexus::TapConfig');
     return $all;

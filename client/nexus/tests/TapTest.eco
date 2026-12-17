@@ -3,7 +3,8 @@
  */
 
 use ecotest::expect;
-use Sediment::Client::{Event, Redactor};
+use Sediment::Client::Event;
+use Sediment::Filter::Filter;
 use Sediment::Client::Nexus::Tap;
 
 test an_entry_becomes_an_event_with_req_as_its_trace
@@ -16,5 +17,5 @@ test an_entry_becomes_an_event_with_req_as_its_trace
     $fields->put('body', .raw('{"a":1}'));
     nexus::log::Entry $e = nexus::log::Entry(std::time::timestamp::from_unix_millis(1797415200123), .warn, 'request failed', null, $fields);
     Event $ev = Tap::event($e);
-    expect($ev->json(Redactor(), 0, ''))->is('{"t":1797415200123000000,"level":"warn","msg":"request failed","trace":"3f9a","attrs":{"status":503,"took":1.5,"ok":false,"body":{"a":1}}}');
+    expect($ev->json(Filter(.quick), 0))->is('{"t":1797415200123000000,"level":"warn","msg":"request failed","trace":"3f9a","attrs":{"status":503,"took":1.5,"ok":false,"body":{"a":1}}}');
 }

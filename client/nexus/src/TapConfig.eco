@@ -31,7 +31,7 @@ public struct TapConfig
     public string $level = 'debug';
 
     /**
-     * What events name as their instance; `HOSTNAME` when empty.
+     * What events name as their instance; the host name when empty.
      */
     #[nexus::env: 'INSTANCE']
     public string $instance = '';

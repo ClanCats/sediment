@@ -5,7 +5,7 @@ use Sediment::Client::{Client, Options};
 /**
  * Ships the app's logs to sediment: taps the kernel's root logger when the app boots (so every logger made from it is shipped too), and sends what is left when the process stops.
  * Its own messages go to the app's other sinks only, never back into sediment.
- * Events name `SEDIMENT_INSTANCE` as their instance, else `HOSTNAME`, which a shell or a container sets but a service manager often does not.
+ * Events name `SEDIMENT_INSTANCE` as their instance, else the machine's host name; every batch also carries the process id and the program.
  */
 public class Extension : nexus::Extension
 {
@@ -39,9 +39,6 @@ public class Extension : nexus::Extension
         }
         $o->maxBytes = $c->spoolBytes;
         $o->instance = $c->instance;
-        if ($o->instance->empty()) {
-            $o->instance = string(std::env::var('HOSTNAME', ''));
-        }
         nexus::log::Level $least = nexus::log::Level::debug;
         match (nexus::log::Level::parse($c->level)) {
             .ok($l) => {

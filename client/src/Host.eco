@@ -1,0 +1,49 @@
+namespace Sediment::Client;
+
+internal extern {
+    function sedc_hostname(ptr<uint8> $buf, uint64 $len) : int64;
+}
+
+/**
+ * What a client knows about where it runs, for the resource its batches carry.
+ */
+public struct Host
+{
+    /**
+     * The machine's host name; empty when the system has none.
+     */
+    public static function name() : string
+    {
+        string $buf = '';
+        $buf->reserve(256);
+        int64 $n = sedc_hostname($buf->spare(), 256);
+        if ($n <= 0) {
+            return '';
+        }
+        $buf->commit($n as usize);
+        return $buf;
+    }
+
+    /**
+     * The running program's file name, without its folder.
+     */
+    public static function program() : string
+    {
+        if (std::env::argc() < 1) {
+            return '';
+        }
+        string $path = string(std::env::arg(0));
+        usize $slash = $path->size();
+        usize $i = 0;
+        while ($i < $path->size()) {
+            if ($path->byte($i) == 47) {
+                $slash = $i;
+            }
+            $i++;
+        }
+        if ($slash == $path->size()) {
+            return $path;
+        }
+        return string($path->sub($slash + 1, $path->size() - $slash - 1));
+    }
+}

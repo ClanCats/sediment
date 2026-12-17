@@ -43,6 +43,11 @@ internal struct Spool
     public string $producer = '';
 
     /**
+     * What every new batch says of its events (`resource`), as JSON; empty for nothing.
+     */
+    public string $resource = '';
+
+    /**
      * The number the next batch gets.
      */
     public int64 $next = 1;
@@ -150,6 +155,10 @@ internal struct Spool
         $body->append(json::dump(json::Value::str($this->producer)));
         $body->append(',"batch":');
         $body->append("{$seq}");
+        if (!$this->resource->empty()) {
+            $body->append(',"resource":');
+            $body->append($this->resource);
+        }
         $body->append(',"events":[');
         $body->append(str::join($lines, ','));
         $body->append(']}');

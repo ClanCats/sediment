@@ -3,6 +3,7 @@ namespace Sediment::Client;
 use std::fs;
 use std::thread;
 use std::time;
+use Sediment::Filter::{Filter, Level};
 
 /**
  * What a full spool does with one more batch.
@@ -87,9 +88,23 @@ public struct Options
     public array<string> $redact = [];
 
     /**
-     * The instance (host, pod) events carry when they name none.
+     * How hard secrets are kept out of events before they leave the process: `quick` masks the
+     * values of secret-looking keys, `heavy` also searches messages and text values, `off` sends
+     * everything as it is.
+     */
+    public Level $filter = Level::quick;
+
+    /**
+     * The instance (host, pod) events carry when they name none; empty takes the host name.
      */
     public string $instance = '';
+
+    /**
+     * What every batch says of all its events, sent once per batch and given to each event by the
+     * server: `{"env": "prod", "version": "1.4.2"}`. The client adds `instance`, `pid` and
+     * `program` unless they are given here.
+     */
+    public json::Value $resource = json::object();
 
     /**
      * How long one try of a batch may take, answer included.
@@ -233,7 +248,7 @@ public class Client
     public const string $producer;
 
     private Options $options;
-    private Redactor $redact;
+    private Filter $filter;
     private thread::mutex<Pending> $pending = thread::mutex<Pending>(Pending());
     private thread::mutex<Spool> $spool;
     private thread::mutex<Stats> $stats = thread::mutex<Stats>(Stats());
@@ -242,8 +257,9 @@ public class Client
     public constructor(construct Options $options)
     {
         $this->options = $options;
-        $this->redact = Redactor($options->redact);
+        $this->filter = Filter($options->filter, $options->redact);
         Spool $spool = Client::open($options->spool);
+        $spool->resource = json::dump(Client::resource($options));
         $this->producer = $spool->producer;
         string $problem = $spool->problem;
         $spool->problem = '';
@@ -269,7 +285,7 @@ public class Client
         if ($e->t == 0) {
             $now = time::timestamp::now()->unix_nanos();
         }
-        string $line = $e->json($this->redact, $now, $this->options->instance);
+        string $line = $e->json($this->filter, $now);
         if ($this->options->overflow == Overflow::block) {
             while ($this->full()) {
                 thread::sleep(10);
@@ -539,6 +555,40 @@ public class Client
         }
         $s = $this->spool->lock();
         return $s->value->empty();
+    }
+
+    /**
+     * The resource of `$o`'s batches: what it gives, and the instance (its own or the host name),
+     * the process id and the program where it gives none.
+     */
+    public static function resource(const Options& $o) : json::Value
+    {
+        // a copy: json values share, and the options' own must stay as given
+        json::Value $r = json::object();
+        if ($o->resource->isObject()) {
+            foreach ($o->resource->members() as $k => const &$v) {
+                $r[$k] = $v;
+            }
+        }
+        if ($r->get('instance') == null) {
+            string $instance = $o->instance;
+            if ($instance->empty()) {
+                $instance = Host::name();
+            }
+            if (!$instance->empty()) {
+                $r['instance'] = $instance;
+            }
+        }
+        if ($r->get('pid') == null) {
+            $r['pid'] = std::env::pid() as int64;
+        }
+        if ($r->get('program') == null) {
+            string $program = Host::program();
+            if (!$program->empty()) {
+                $r['program'] = $program;
+            }
+        }
+        return $r;
     }
 
     /**

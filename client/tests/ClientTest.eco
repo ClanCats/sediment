@@ -1,29 +1,14 @@
 /**
- * The client without a server: what it masks, how an event is written, how the spool numbers and
- * keeps batches across restarts, how retries back off, and that a full spool drops the oldest.
+ * The client without a server: how an event is written and filtered, the resource every batch
+ * carries, how the spool numbers and keeps batches across restarts, how retries back off, and that
+ * a full spool drops the oldest.
  */
 
 use std::fs;
 use std::thread;
 use ecotest::expect;
-use Sediment::Client::{Client, Event, Options, Overflow, Redactor, Spool};
-
-test secret_looking_keys_are_masked_and_others_kept
-{
-    $r = Redactor(['customer_ssn']);
-    expect($r->secret('password'))->yes();
-    expect($r->secret('DB_PASSWORD'))->yes();
-    expect($r->secret('x-api-key'))->yes();
-    expect($r->secret('Authorization'))->yes();
-    expect($r->secret('refresh_token'))->yes();
-    expect($r->secret('client_secret_v2'))->yes();
-    expect($r->secret('customer-ssn'))->yes();
-    expect($r->secret('token_count'))->no();
-    expect($r->secret('user'))->no();
-    expect($r->secret('path'))->no();
-    json::Value $headers = json::parse('{"authorization":"Bearer x","accept":"*/*"}')->or(json::object());
-    expect(json::dump($r->value('headers', $headers)))->is('{"authorization":"[redacted]","accept":"*/*"}');
-}
+use Sediment::Client::{Client, Event, Host, Options, Overflow, Spool};
+use Sediment::Filter::{Filter, Level};
 
 test an_event_is_written_as_the_ingest_api_takes_it
 {
@@ -32,9 +17,36 @@ test an_event_is_written_as_the_ingest_api_takes_it
     $e->with('token', 'abc');
     $e->with('ratio', 0.5);
     $e->with('cached', false);
-    expect($e->json(Redactor(), 5, 'web-1'))->is('{"t":1797415200000000000,"level":"warn","msg":"slow\\nquery","trace":"r1","instance":"web-1","attrs":{"ms":812,"token":"[redacted]","ratio":0.5,"cached":false}}');
+    $e->instance = 'web-1';
+    expect($e->json(Filter(.quick), 5))->is('{"t":1797415200000000000,"level":"warn","msg":"slow\\nquery","trace":"r1","instance":"web-1","attrs":{"ms":812,"token":"[redacted]","ratio":0.5,"cached":false}}');
     $now = Event('info', 'x');
-    expect($now->json(Redactor(), 42, ''))->is('{"t":42,"level":"info","msg":"x"}');
+    expect($now->json(Filter(.quick), 42))->is('{"t":42,"level":"info","msg":"x"}');
+}
+
+test a_heavy_filter_masks_secrets_in_the_message_too
+{
+    $e = Event('error', 'GET /v1/x?access_token=abcdef123456 failed', t: 1);
+    expect($e->json(Filter(.heavy), 0))->is('{"t":1,"level":"error","msg":"GET /v1/x?access_token=[redacted] failed"}');
+    expect($e->json(Filter(.off), 0))->is('{"t":1,"level":"error","msg":"GET /v1/x?access_token=abcdef123456 failed"}');
+}
+
+test every_batch_carries_the_resource_with_host_pid_and_program
+{
+    $o = Options('http://127.0.0.1:1', 'sed_x');
+    $o->resource['env'] = 'prod';
+    json::Value $r = Client::resource($o);
+    expect($r->get('env')?->asStr() ?? '')->is('prod');
+    expect($r->get('instance')?->asStr() ?? '')->is(Host::name());
+    expect(Host::name()->empty())->no();
+    expect($r->get('pid')?->asInt() ?? 0)->is(std::env::pid() as int64);
+    expect(($r->get('program')?->asStr() ?? '')->empty())->no();
+    $o->instance = 'web-9';
+    expect(Client::resource($o)->get('instance')?->asStr() ?? '')->is('web-9');
+    $s = Spool();
+    $s->resource = '{"env":"prod"}';
+    array<string> $lines = ['{"msg":"a"}'];
+    $s->cut($lines);
+    expect($s->first()->body->contains(',"resource":{"env":"prod"},"events":[{"msg":"a"}]'))->yes();
 }
 
 test the_spool_numbers_batches_and_keeps_them_across_restarts
@@ -97,13 +109,6 @@ test a_full_spool_drops_the_oldest_batches_and_counts_them
     expect($s->queuedBytes <= 2000)->yes();
     expect($s->sent)->is(0 as int64);
     $c->close(.zero());
-}
-
-test secrets_inside_arrays_are_masked
-{
-    $r = Redactor();
-    json::Value $items = guard json::parse('[{"password":"x","sku":"a"},[{"api_key":"k"}],3]');
-    expect(json::dump($r->value('items', $items)))->is('[{"password":"[redacted]","sku":"a"},[{"api_key":"[redacted]"}],3]');
 }
 
 test a_spool_folder_that_cannot_be_made_keeps_batches_in_memory_and_says_why
