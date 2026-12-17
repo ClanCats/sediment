@@ -1,0 +1,279 @@
+/**
+ * What the read side and ingest answer to every kind of request: query parameters and their
+ * refusals, paging to the end, a partial page that says so, export as text and kept to a reader's
+ * services, the MCP tools' refusals, ingest's 400s and content types, and the web UI's files.
+ */
+
+use ecotest::expect;
+
+internal struct Q
+{
+    /**
+     * The messages of `GET /api/events` with `$query` (plus `service=billing&order=asc`).
+     */
+    public static function messages(World $w, const string& $query) : string
+    {
+        json::Value $doc = $w->api->get("/api/events?service=billing&order=asc&{$query}")->status(200)->document();
+        return Q::of($doc->get('events') ?? json::arr());
+    }
+
+    public static function of(const json::Value& $events) : string
+    {
+        array<string> $out = [];
+        array<json::Value> $none = [];
+        foreach ($events->asArray() ?? $none as const &$e) {
+            $out[] = $e->get('message')?->asStr() ?? '';
+        }
+        return str::join($out, ',');
+    }
+
+    /**
+     * MCP tool `$name`'s answer: its structured content, or the tool error's text as `error`.
+     */
+    public static function tool(World $w, ecotest::http::Api $api, const string& $name, const string& $args) : json::Value
+    {
+        json::Value $doc = tool($api, $name, $args);
+        json::Value $result = $doc->get('result') ?? json::object();
+        if ($result->get('isError')?->asBool() ?? false) {
+            json::Value $content = ($result->get('content') ?? json::arr())->at(0) ?? json::object();
+            return json::object(['error' => $content->get('text')?->asStr() ?? '']);
+        }
+        return $result->get('structuredContent') ?? json::object();
+    }
+}
+
+#[group: "integration"]
+test events_are_filtered_by_time_severity_and_text
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"t":"2026-12-01T10:00:00Z","msg":"early info"},{"t":"2026-12-01T11:00:00Z","level":"warn","msg":"middle warn"},{"t":"2026-12-01T12:00:00Z","level":"error","msg":"late Error"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect(Q::messages($w, 'from=2026-12-01T10:30:00Z'))->is('middle warn,late Error');
+    expect(Q::messages($w, 'to=2026-12-01T11:30:00Z'))->is('early info,middle warn');
+    expect(Q::messages($w, 'from=2026-12-01T10:30:00Z&to=2026-12-01T11:30:00Z'))->is('middle warn');
+    // a severity is that one or worse
+    expect(Q::messages($w, 'sev=warn'))->is('middle warn,late Error');
+    expect(Q::messages($w, 'severity=error'))->is('late Error');
+    // text: case ignored, unless exact
+    expect(Q::messages($w, 'q=error'))->is('late Error');
+    expect(Q::messages($w, 'q=error&exact=1'))->is('');
+    expect(Q::messages($w, 'q=Error&exact=true'))->is('late Error');
+    // newest first by default
+    json::Value $desc = $w->api->get('/api/events?service=billing')->status(200)->document();
+    expect(Q::of($desc->get('events') ?? json::arr()))->is('late Error,middle warn,early info');
+    $w->stop();
+}
+
+#[group: "integration"]
+test bad_parameters_are_refused_with_what_is_wrong
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"x"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->api->get('/api/events?service=nope')->status(400)->has('there is no service');
+    $w->api->get('/api/events?from=yesterday')->status(400)->has("'from' is not a time");
+    $w->api->get('/api/events?to=soon')->status(400)->has("'to' is not a time");
+    $w->api->get('/api/events?sev=loud')->status(400)->has('is not a severity');
+    $w->api->get('/api/events?limit=many')->status(400)->has("'limit' is a number");
+    $w->api->get('/api/events?cursor=made-up')->status(400)->has("'cursor' is not one");
+    $w->api->get('/api/export?from=yesterday')->status(400);
+    // a limit outside its range is brought into it
+    json::Value $one = $w->api->get('/api/events?service=billing&limit=0')->status(200)->document();
+    expect(($one->get('events') ?? json::arr())->count())->is(1);
+    $w->stop();
+}
+
+#[group: "integration"]
+test pages_follow_their_cursor_to_the_end_without_repeating
+{
+    $w = World();
+    string $events = '';
+    int32 $i = 0;
+    while ($i < 25) {
+        if ($i > 0) {
+            $events->append(',');
+        }
+        $events->append("{\"msg\":\"p{$i}\"}");
+        $i++;
+    }
+    int64 $last = $w->send("{\"events\":[{$events}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    array<string> $seen = [];
+    string $cursor = '';
+    int32 $pages = 0;
+    while ($pages < 10) {
+        string $q = '/api/events?service=billing&order=asc&limit=10';
+        if (!$cursor->empty()) {
+            $q = "{$q}&cursor={$cursor}";
+        }
+        json::Value $page = $w->api->get($q)->status(200)->document();
+        array<json::Value> $none = [];
+        foreach (($page->get('events') ?? json::arr())->asArray() ?? $none as const &$e) {
+            $seen[] = $e->get('message')?->asStr() ?? '';
+        }
+        $pages++;
+        json::Value $next = $page->get('next') ?? json::Value::nil();
+        if ($next->isNull()) {
+            break;
+        }
+        $cursor = nexus::Percent::encode($next->asStr() ?? '');
+    }
+    expect($pages)->is(3);
+    expect($seen->count())->is(25);
+    expect($seen[0])->is('p0');
+    expect($seen[24])->is('p24');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_query_over_its_byte_budget_answers_a_partial_page_and_counts_it
+{
+    map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '256', 'SEDIMENT_QUERY_MAX_BYTES' => '1'];
+    $w = World($small);
+    int64 $last = 0;
+    int32 $i = 0;
+    while ($i < 6) {
+        $last = $w->send("{\"events\":[{\"msg\":\"block {$i} with some words to fill it up\"}]}")->get('last_seq')?->asInt() ?? 0;
+        // published before the next is sent: a block each
+        expect($w->settle('billing', $last))->yes();
+        $i++;
+    }
+    expect($w->settle('billing', $last))->yes();
+    json::Value $page = $w->api->get('/api/events?service=billing')->status(200)->document();
+    expect($page->get('partial')?->asBool() ?? false)->yes();
+    expect(($page->get('reason')?->asStr() ?? '')->contains('SEDIMENT_QUERY_MAX_BYTES'))->yes();
+    expect(($page->get('events') ?? json::arr())->count() < 6)->yes();
+    $w->api->get('/metrics')->status(200)->has('sediment_query_partial_total 1');
+    $w->stop();
+}
+
+#[group: "integration"]
+test export_writes_text_lines_and_keeps_to_a_readers_services
+{
+    $w = World();
+    string $token = reader($w);
+    int64 $last = $w->send('{"events":[{"t":"2026-12-01T10:00:00Z","level":"error","msg":"billing secret plans","attrs":{"user":42}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->api->get('/api/export?service=billing&format=text')->status(200)->header('Content-Type', starts: 'text/plain')
+        ->has('billing secret plans')->has('user=42')->has('2026-12-01T10:00:00')->lacks('{"');
+    // a reader exports their own services only, asked or not
+    ecotest::http::Api $r = $w->app->api()->bearer($token);
+    $r->get('/api/export')->status(200)->lacks('billing secret plans')->has('web event');
+    // asked for a service they may not see, a query narrows to what they may (the tail and MCP refuse)
+    $r->get('/api/events?service=billing')->status(200)->lacks('billing secret plans');
+    $r->get('/api/export?service=billing')->status(200)->lacks('billing secret plans');
+    $w->stop();
+}
+
+#[group: "integration"]
+test mcp_tools_refuse_what_they_cannot_answer
+{
+    $w = World();
+    string $token = reader($w);
+    int64 $last = $w->send('{"events":[{"t":"2026-12-01T10:00:00Z","msg":"traced","trace":"t1"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    // list_services names what the caller sees
+    json::Value $listed = Q::tool($w, $w->api, 'list_services', '{}');
+    expect(json::dump($listed)->contains('"billing"'))->yes();
+    ecotest::http::Api $r = $w->app->api()->bearer($token);
+    string $theirs = json::dump(Q::tool($w, $r, 'list_services', '{}'));
+    expect($theirs->contains('"web"'))->yes();
+    expect($theirs->contains('"billing"'))->no();
+    // search_logs
+    expect((Q::tool($w, $w->api, 'search_logs', '{"attrs":[1,2]}')->get('error')?->asStr() ?? '')->contains('attrs is an object'))->yes();
+    expect((Q::tool($w, $w->api, 'search_logs', '{"sev":"loud"}')->get('error')?->asStr() ?? '')->contains('is not a severity'))->yes();
+    expect((Q::tool($w, $w->api, 'search_logs', '{"from":"yesterday"}')->get('error')?->asStr() ?? '')->contains('is not a time'))->yes();
+    expect((Q::tool($w, $r, 'search_logs', '{"service":"billing"}')->get('error')?->asStr() ?? '')->contains('may not read'))->yes();
+    // get_trace: narrowed around a time, or refused for a bad one
+    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-01T10:10:00Z","window":"1h"}')->get('events') ?? json::arr()))->is('traced');
+    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-03T10:00:00Z","window":"1h"}')->get('events') ?? json::arr()))->is('');
+    expect((Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"someday"}')->get('error')?->asStr() ?? '')->contains("'at' is not a time"))->yes();
+    expect((Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","window":"long"}')->get('error')?->asStr() ?? '')->contains("'window' is a span"))->yes();
+    // service_stats
+    expect((Q::tool($w, $w->api, 'service_stats', '{"service":"nope"}')->get('error')?->asStr() ?? '')->contains('service nope'))->yes();
+    expect((Q::tool($w, $r, 'service_stats', '{"service":"billing"}')->get('error')?->asStr() ?? '')->contains('may not read'))->yes();
+    // tail_recent keeps a reader to their services too
+    expect((Q::tool($w, $r, 'tail_recent', '{"service":"billing"}')->get('error')?->asStr() ?? '')->contains('may not read'))->yes();
+    $w->stop();
+}
+
+#[group: "integration"]
+test mcp_lists_its_tools_to_any_valid_token_and_runs_them_for_users_only
+{
+    $w = World();
+    // §9: tools/list only describes the tools, so an ingest token may see the list
+    ecotest::http::Api $producer = $w->ingest->with('Accept', 'application/json, text/event-stream');
+    $producer->post('/mcp', json: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')->status(200)->has('search_logs');
+    // but calling one is refused
+    json::Value $called = Q::tool($w, $w->ingest, 'list_services', '{}');
+    expect(($called->get('error')?->asStr() ?? '')->empty())->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test ingest_refuses_what_is_no_batch_and_takes_every_line_type
+{
+    $w = World();
+    $w->ingest->post('/api/ingest', body: '{', type: 'application/json')->status(400);
+    $w->ingest->post('/api/ingest', json: '"hello"')->status(400);
+    $w->ingest->post('/api/ingest', json: '{"events":[42]}')->status(400);
+    $w->ingest->post('/api/ingest', json: '{"events":[{"msg":"x","t":"yesterday"}]}')->status(400);
+    $w->ingest->with('X-Sediment-Batch', 'seven')->post('/api/ingest', json: '{"events":[{"msg":"x"}]}')->status(400)->has('is not a number');
+    $w->ingest->post('/api/ingest', json: '{"producer":"php-1","events":[{"msg":"x"}]}')->status(400)->has('both a producer and a batch number');
+    $w->ingest->post('/api/ingest', json: '{"batch":3,"events":[{"msg":"x"}]}')->status(400)->has('both a producer and a batch number');
+    string $long = str::repeat('p', 201);
+    $w->ingest->post('/api/ingest', json: "{\"producer\":\"{$long}\",\"batch\":1,\"events\":[{\"msg\":\"x\"}]}")->status(400)->has('a producer name is at most');
+    // nothing to store is no error
+    $w->ingest->post('/api/ingest', json: '{"events":[]}')->status(200)->json('accepted', 0);
+    // a bare array, and lines under every type that means lines
+    $w->ingest->post('/api/ingest', json: '[{"msg":"bare one"}]')->status(200)->json('accepted', 1);
+    $w->ingest->post('/api/ingest', body: "{\"msg\":\"plain one\"}\n{\"msg\":\"plain two\"}\n", type: 'text/plain')->status(200)->json('accepted', 2);
+    $w->ingest->post('/api/ingest', body: "{\"msg\":\"jsonl one\"}\n", type: 'application/jsonlines')->status(200)->json('accepted', 1);
+    $w->ingest->with('Content-Encoding', 'identity')->post('/api/ingest', json: '{"events":[{"msg":"identity"}]}')->status(200)->json('accepted', 1);
+    string $packed = Sediment::Native::Gzip::deflate('{"events":[{"msg":"x-gzip"}]}', 1)->or('');
+    $w->ingest->with('Content-Encoding', 'x-gzip')->post('/api/ingest', body: $packed, type: 'application/json')->status(200)->json('accepted', 1);
+    int64 $last = $w->send('{"events":[{"msg":"last"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect(Q::messages($w, 'limit=100'))->is('bare one,plain one,plain two,jsonl one,identity,x-gzip,last');
+    $w->stop();
+}
+
+#[group: "integration"]
+test ingest_answers_503_with_retry_after_once_stopped
+{
+    $w = World();
+    $w->stop();
+    $w->ingest->post('/api/ingest', json: '{"events":[{"msg":"too late"}]}')->status(503)->header('Retry-After', '5');
+}
+
+#[group: "integration"]
+test the_web_ui_is_served_with_its_security_headers_and_cached_by_etag
+{
+    $w = World();
+    ecotest::http::Reply $index = $w->app->api()->get('/')->status(200)
+        ->header('Cache-Control', 'no-cache')
+        ->header('X-Frame-Options', 'DENY')
+        ->header('X-Content-Type-Options', 'nosniff')
+        ->header('Content-Security-Policy', starts: "default-src 'self'");
+    string $html = match ($index->response) {
+        .ok($r) => $r->body,
+        .error($e) => '',
+    };
+    // the hashed script the index loads
+    usize $at = $html->find('/assets/');
+    expect($at < $html->size())->yes();
+    usize $end = $at;
+    while ($end < $html->size() && $html->byte($end) != 34) {
+        $end++;
+    }
+    string $asset = string($html->sub($at, $end - $at));
+    ecotest::http::Reply $plain = $w->app->api()->get($asset)->status(200)->header('Cache-Control', 'public, max-age=31536000, immutable');
+    string $etag = $plain->capture(header: 'ETag');
+    $w->app->api()->with('If-None-Match', $etag)->get($asset)->status(304);
+    $w->app->api()->with('Accept-Encoding', 'gzip, br')->get($asset)->status(200)->header('Content-Encoding', 'gzip');
+    $w->app->api()->get('/assets/nope.js')->status(404);
+    $w->app->api()->get('/assets/../index.html')->status(404);
+    // the consent page is the same UI
+    $w->app->api()->get('/oauth/consent?request=x')->status(200)->header('Cache-Control', 'no-cache');
+    $w->stop();
+}
