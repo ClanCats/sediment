@@ -1,0 +1,438 @@
+namespace Sediment::Pipeline;
+
+use std::fs;
+use std::thread;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::{Clock, ColumnBlock, RawBlock};
+use Sediment::Native::{Decompressor, File};
+use Sediment::Services::{Directory, Service};
+use Sediment::Store::{Blocks, Located, Scan, SegmentPaths, SegmentReader};
+
+/**
+ * What a rebuild found, and what it could not use.
+ */
+public struct Rebuilt
+{
+    public int64 $segments = 0;
+    public int64 $blocks = 0;
+
+    /**
+     * Where the catalog it replaced went; empty when there was none.
+     */
+    public string $setAside = '';
+
+    /**
+     * Everything left out or started empty, one sentence each.
+     */
+    public array<string> $problems = [];
+}
+
+/**
+ * One segment file as a scan worker read it.
+ */
+internal struct Scanned
+{
+    public usize $index;
+    public string $path;
+    public Scan? $scan = null;
+
+    /**
+     * Each block's events as codec 1 frames, in bytes, in the scan's order.
+     */
+    public array<int64> $frames = [];
+
+    public array<string> $problems = [];
+}
+
+/**
+ * Makes the catalog again from the segment files and from whatever still has what only the catalog
+ * knew. The segments are walked in parallel (each block header says what its catalog row says, and
+ * its Bloom filter sits behind its payload), the new catalog is written to a file of its own, and
+ * only then put in place of the old one, which is kept beside it as `catalog.broken-<ns>.sqlite`.
+ *
+ * Users, tokens, OAuth, services, producers, dedup rows and statistics are copied table by table
+ * from the old catalog, or, for each table that does not read there, from the snapshot. The service
+ * sidecars (`segments/<id>/service.json`) then put back every service's name and settings, and a
+ * service that is in the segments and nowhere else is named `service-<id>`.
+ *
+ * Nothing may hold the old catalog open while it runs: `rebuild-catalog` and the engine close
+ * their connections first.
+ */
+public struct Rebuild
+{
+    /**
+     * The tables a rebuild copies rather than derives, in an order that suits their references.
+     */
+    public static function kept() : array<string>
+    {
+        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'dedup', 'stats_daily'];
+        return $tables;
+    }
+
+    public static function run(const fs::path& $data, int64 $threads) : result<Rebuilt, PipelineError>
+    {
+        $out = Rebuilt();
+        // no segments folder is an archive with nothing in it yet
+        array<fs::path> $found = SegmentPaths::all($data)->or([]);
+        // the same folder rebuilds the same way whatever order the file system lists it in
+        $found->sort();
+        array<Scanned> $scanned = Rebuild::scan($found, $threads);
+        // `$paths[$i]` and `$frames[$i]` belong to `$scans[$i]`: a segment left out leaves out both
+        array<Scan> $scans = [];
+        array<string> $paths = [];
+        array<array<int64>> $frames = [];
+        foreach ($scanned as &$s) {
+            foreach ($s->problems as const &$p) {
+                $out->problems[] = $p;
+            }
+            Scan $sc = guard $s->scan else {
+                continue;
+            };
+            $scans[] = mv $sc;
+            $paths[] = $s->path;
+            $frames[] = $s->frames;
+        }
+
+        fs::path $live = $data / Catalog::FILE;
+        string $name = Catalog::FILE;
+        fs::path $next = $data / "{$name}.rebuild";
+        Rebuild::forget($next);
+        $catalog = try Catalog::open($next);
+        // a table copied before the one it refers to must not be refused
+        array<sqlite::Value> $none = [];
+        try $catalog->write('PRAGMA foreign_keys = OFF', $none);
+        Rebuild::keep($catalog, $data, $live, $out->problems);
+        Rebuild::services($catalog, $data, $out->problems);
+        try Rebuild::derive($catalog, $scans, $paths, $frames, $out->problems);
+        try $catalog->write('PRAGMA optimize', $none);
+        $cp = try $catalog->select('PRAGMA wal_checkpoint(TRUNCATE)', $none);
+        try Catalog::next($cp);
+        $catalog->close();
+
+        string $aside = try Rebuild::swap($data, $live, $next);
+        $out->setAside = $aside;
+        $out->segments = $scans->count() as int64;
+        foreach ($scans as const &$s) {
+            $out->blocks = $out->blocks + ($s->blocks->count() as int64);
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Every path of `$found` scanned and its blocks' frame sizes counted, on up to `$threads`
+     * threads, each taking every `$threads`-th path with a zstd context of its own. Answers them in
+     * `$found`'s order.
+     */
+    private static function scan(const array<fs::path>& $found, int64 $threads) : array<Scanned>
+    {
+        array<string> $paths = [];
+        foreach ($found as const &$p) {
+            $paths[] = $p->string();
+        }
+        usize $workers = 1;
+        if ($threads > 1) {
+            $workers = $threads as usize;
+        }
+        if ($workers > $paths->count()) {
+            $workers = $paths->count();
+        }
+        array<thread::task<array<Scanned>>> $tasks = [];
+        array<Scanned> $all = [];
+        usize $w = 0;
+        while ($w < $workers) {
+            usize $first = $w;
+            usize $step = $workers;
+            $w++;
+            thread::task<array<Scanned>> $t = guard thread::spawn(function[$paths, $first, $step]() : array<Scanned> {
+                return Rebuild::part($paths, $first, $step);
+            }) else {
+                // no thread: this one does that share itself
+                foreach (Rebuild::part($paths, $first, $step) as const &$s) {
+                    $all[] = $s;
+                }
+                continue;
+            };
+            $tasks[] = mv $t;
+        }
+        foreach ($tasks as &$t) {
+            foreach ($t->wait() as const &$s) {
+                $all[] = $s;
+            }
+        }
+        $all->sort(by: (const Scanned& $a, const Scanned& $b) => $a->index <=> $b->index);
+        return $all;
+    }
+
+    /**
+     * The paths at `$first`, `$first + $step` and on, scanned on this thread.
+     */
+    internal static function part(const array<string>& $paths, usize $first, usize $step) : array<Scanned>
+    {
+        $zstd = Decompressor();
+        array<Scanned> $out = [];
+        usize $i = $first;
+        while ($i < $paths->count()) {
+            $s = Scanned($i, $paths[$i]);
+            fs::path $p = fs::path($paths[$i]);
+            match (SegmentReader::scan($p, true)) {
+                .ok($sc) => {
+                    if ($sc->end < $sc->size) {
+                        $s->problems[] = "{$p}: {$sc->size - $sc->end} bytes after its last intact block are left out";
+                    }
+                    $s->frames = Rebuild::frames($sc, $p, $zstd, $s->problems);
+                    $s->scan = $sc;
+                },
+                .error($e) => {
+                    $s->problems[] = "{$p}: {$e}; left out";
+                },
+            };
+            $out[] = mv $s;
+            $i = $i + $step;
+        }
+        return $out;
+    }
+
+    /**
+     * Each block of `$s` as codec 1 frames, in bytes: its raw length, or for a column block the
+     * frames its events make once decoded (the raw length still, when it cannot be read).
+     */
+    private static function frames(const Scan& $s, const fs::path& $path, Decompressor $zstd, array<string>& $problems) : array<int64>
+    {
+        array<int64> $out = [];
+        File? $file = null;
+        match (File::open($path, .read)) {
+            .ok($f) => {
+                $file = $f;
+            },
+            .error($e) => {},
+        };
+        foreach ($s->blocks as const &$b) {
+            int64 $n = $b->header->rawLen as int64;
+            if ($b->header->codec == ColumnBlock::CODEC && $file != null) {
+                File $f = guard $file;
+                match (Blocks::events($f, $b->offset, $b->header->length(), $zstd)) {
+                    .ok($events) => {
+                        $n = RawBlock::encode($events)->size() as int64;
+                    },
+                    .error($e) => {
+                        $problems[] = "{$path}: block {$b->header->id} could not be read: {$e}";
+                    },
+                };
+            }
+            $out[] = $n;
+        }
+        return $out;
+    }
+
+    /**
+     * Fills the kept tables of `$catalog` from the old catalog, then, for each table that did not
+     * read there, from the snapshot. A table nothing could give starts empty.
+     */
+    private static function keep(Catalog $catalog, const fs::path& $data, const fs::path& $live, array<string>& $problems) : void
+    {
+        array<fs::path> $sources = [];
+        foreach ([$live, $data / Catalog::SNAPSHOT] as const &$f) {
+            // attaching a file that is not there would make an empty one
+            if (fs::exists($f)->or(false)) {
+                $sources[] = $f;
+            }
+        }
+        array<string> $missing = Rebuild::kept();
+        array<sqlite::Value> $none = [];
+        foreach ($sources as const &$src) {
+            if ($missing->empty()) {
+                break;
+            }
+            array<sqlite::Value> $at = [.text($src->string())];
+            guard $catalog->write('ATTACH DATABASE ? AS src', $at) else ($e) {
+                $problems[] = "{$src} could not be read: {$e}";
+                continue;
+            };
+            // a catalog with no service knows nothing: the empty one made at boot after the file
+            // was lost, which must not hide the snapshot (one whose services do not read still
+            // gives whatever other tables do)
+            int64? $services = $catalog->scalar('SELECT COUNT(*) FROM src.services', $none)->or(1);
+            if (($services ?? 1) == 0) {
+                $problems[] = "{$src} has no services: nothing is taken from it";
+                guard $catalog->write('DETACH DATABASE src', $none) else {
+                    break;
+                };
+                continue;
+            }
+            array<string> $still = [];
+            foreach ($missing as const &$table) {
+                guard Rebuild::copy($catalog, $table) else ($e) {
+                    $problems[] = "{$table} could not be read from {$src}: {$e}";
+                    $still[] = $table;
+                    continue;
+                };
+            }
+            guard $catalog->write('DETACH DATABASE src', $none) else ($e) {
+                $problems[] = "{$src} could not be let go of: {$e}";
+                break;
+            };
+            $missing = $still;
+        }
+        foreach ($missing as const &$table) {
+            $problems[] = "nothing could give {$table}: it starts empty";
+        }
+    }
+
+    /**
+     * Copies `src.$table` into `main.$table` in one transaction, column by column as this
+     * version's schema names them, so a source written by an older version cannot shift values.
+     */
+    private static function copy(Catalog $catalog, const string& $table) : status<CatalogError>
+    {
+        array<sqlite::Value> $name = [.text($table)];
+        array<string> $columns = try $catalog->rows<string>('SELECT name FROM pragma_table_info(?, \'main\')', $name, (const sqlite::Statement& $st) => $st->text(0) ?? '');
+        string $list = '';
+        foreach ($columns as const &$c) {
+            if (!$list->empty()) {
+                $list->append(', ');
+            }
+            $list->append($c);
+        }
+        return $catalog->transaction(function[$catalog, $table, $list]() : status<CatalogError> {
+            array<sqlite::Value> $none = [];
+            // fresh statements, finished here: a kept one that read `src` would stop the detach
+            $clear = try $catalog->select("DELETE FROM main.{$table}", $none);
+            try $clear->run();
+            $fill = try $catalog->select("INSERT INTO main.{$table} ({$list}) SELECT {$list} FROM src.{$table}", $none);
+            try $fill->run();
+            return .ok;
+        });
+    }
+
+    /**
+     * Puts every service's name and settings back from its sidecar, which an admin change writes
+     * after the catalog, so it wins over a snapshot.
+     */
+    private static function services(Catalog $catalog, const fs::path& $data, array<string>& $problems) : void
+    {
+        fs::dir $root = guard fs::opendir($data / 'segments') else {
+            return;
+        };
+        foreach ($root as const &$dir) {
+            if (!$dir->is_directory()) {
+                continue;
+            }
+            fs::path $file = $dir->path() / Directory::SIDECAR;
+            if (!fs::exists($file)->or(false)) {
+                continue;
+            }
+            Service $s = guard Directory::sidecar(fs::readfile($file)->or('')) else {
+                $problems[] = "{$file} is not a service: left out";
+                continue;
+            };
+            array<sqlite::Value> $row = [.int($s->id), .text($s->name), .int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->createdAt), .text($s->filter->name())];
+            guard $catalog->write('INSERT INTO services (id, name, retention_days, quota_bytes_day, redact, created_at, filter) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, retention_days = excluded.retention_days, quota_bytes_day = excluded.quota_bytes_day, redact = excluded.redact, created_at = excluded.created_at, filter = excluded.filter', $row) else ($e) {
+                $problems[] = "{$file} could not be put back: {$e}";
+                continue;
+            };
+        }
+    }
+
+    /**
+     * The segments, blocks, progress and running totals, all in one transaction, and a name for
+     * every service the segments have that nothing else named.
+     */
+    private static function derive(Catalog $catalog, const array<Scan>& $scans, const array<string>& $paths, const array<array<int64>>& $frames, array<string>& $problems) : status<CatalogError>
+    {
+        // the newest segment of each service is the open one
+        $newest = map<int64, uint64>();
+        foreach ($scans as const &$s) {
+            int64 $svc = $s->header->service as int64;
+            if (!$newest->has($svc) || $newest->get($svc) < $s->header->id) {
+                $newest[$svc] = $s->header->id;
+            }
+        }
+        foreach ($newest as $svc => const &$ignored) {
+            array<sqlite::Value> $row = [.int($svc), .text("service-{$svc}"), .int(Clock::now() / 1000000000)];
+            int64 $made = try $catalog->changed('INSERT INTO services (id, name, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', $row);
+            if ($made > 0) {
+                $problems[] = "service {$svc} is in the segments only: it is named service-{$svc}";
+            }
+        }
+        return $catalog->transaction(function[$catalog, $scans, $paths, $newest, $frames]() : status<CatalogError> {
+            array<sqlite::Value> $none = [];
+            usize $i = 0;
+            while ($i < $scans->count()) {
+                const Scan& $s = &$scans[$i];
+                int64 $svc = $s->header->service as int64;
+                string $state = 'sealed';
+                if ($newest->get($svc) == $s->header->id) {
+                    $state = 'open';
+                }
+                int64 $minIngest = 0;
+                int64 $maxIngest = 0;
+                foreach ($s->blocks as const &$b) {
+                    if ($minIngest == 0 || $b->header->minIngest < $minIngest) { $minIngest = $b->header->minIngest; }
+                    if ($b->header->maxIngest > $maxIngest) { $maxIngest = $b->header->maxIngest; }
+                }
+                array<sqlite::Value> $seg = [.int($s->header->id as int64), .int($svc), .text($paths[$i]), .text($state), .int($s->header->created / 1000000000), .int($s->end), .int($minIngest), .int($maxIngest)];
+                try $catalog->run('INSERT INTO segments (id, service_id, path, state, created_at, bytes, min_ingest, max_ingest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', $seg);
+                usize $j = 0;
+                while ($j < $s->blocks->count()) {
+                    const Located& $b = &$s->blocks[$j];
+                    try Coordinator::record($catalog, $b->header, $s->header->id as int64, $b->offset, $svc, $b->bloom, $frames[$i][$j]);
+                    $j++;
+                }
+                $i++;
+            }
+            try $catalog->run('DELETE FROM service_totals', $none);
+            try $catalog->run('DELETE FROM codec_totals', $none);
+            try $catalog->run(Catalog::TOTALS, $none);
+            try $catalog->run(Catalog::CODEC_TOTALS, $none);
+            return .ok;
+        });
+    }
+
+    /**
+     * Moves the old catalog (and its WAL, which must never meet the new file) aside and the new one
+     * into its place; answers where the old one went, or empty when there was none.
+     */
+    private static function swap(const fs::path& $data, const fs::path& $live, const fs::path& $next) : result<string, PipelineError>
+    {
+        string $aside = '';
+        if (fs::exists($live)->or(false)) {
+            int64 $now = Clock::now();
+            fs::path $to = $data / "catalog.broken-{$now}.sqlite";
+            guard fs::rename($live, $to) else ($e) {
+                return .error(.rebuild("{$live} could not be moved aside: {$e}"));
+            };
+            $aside = $to->string();
+            foreach (['-wal', '-shm'] as const &$tail) {
+                fs::path $side = fs::path("{$live}{$tail}");
+                if (fs::exists($side)->or(false)) {
+                    guard fs::rename($side, fs::path("{$to}{$tail}")) else ($e) {
+                        return .error(.rebuild("{$side} could not be moved aside: {$e}"));
+                    };
+                }
+            }
+        }
+        guard fs::rename($next, $live) else ($e) {
+            return .error(.rebuild("{$next} could not be put in place: {$e}"));
+        };
+        foreach (['-wal', '-shm'] as const &$tail) {
+            fs::path $side = fs::path("{$next}{$tail}");
+            if (fs::exists($side)->or(false)) {
+                guard fs::rename($side, fs::path("{$live}{$tail}")) else ($e) {
+                    return .error(.rebuild("{$side} could not be put in place: {$e}"));
+                };
+            }
+        }
+        try File::syncDir($data);
+        return .ok($aside);
+    }
+
+    /**
+     * Removes what an earlier rebuild that stopped half way left at `$next`.
+     */
+    private static function forget(const fs::path& $next) : void
+    {
+        foreach (['', '-wal', '-shm'] as const &$tail) {
+            fs::remove(fs::path("{$next}{$tail}"));
+        }
+    }
+}

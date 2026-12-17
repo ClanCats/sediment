@@ -7,6 +7,7 @@
 use std::fs;
 use std::thread;
 use ecotest::http::Api;
+use Sediment::Catalog::Catalog;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, Keys, Role, Service, User, Users};
 
@@ -89,6 +90,16 @@ internal class World
     public function stop() : void
     {
         $this->engine()->stop();
+    }
+
+    /**
+     * Stops the engine and closes the catalog, the way the process ending would: nothing of this
+     * world holds the data folder's files open afterwards.
+     */
+    public function shut() : void
+    {
+        $this->stop();
+        $this->app->kernel->services->get<Catalog>()->close();
     }
 
     public function service(const string& $name) : int64

@@ -2,17 +2,18 @@ namespace Sediment::Commands;
 
 use std::fs;
 use std::io;
-use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
-use Sediment::Codec::{ColumnBlock, RawBlock};
-use Sediment::Native::{Decompressor, File, Lock};
-use Sediment::Pipeline::Coordinator;
-use Sediment::Store::{Blocks, Located, Scan, SegmentPaths, SegmentReader};
+use Sediment::Native::Lock;
+use Sediment::Pipeline::{Rebuild, Rebuilt};
 
 /**
- * `rebuild-catalog`: forgets every segment and block the catalog knows and finds them again from
- * the segment files' own headers. Users, services, tokens and statistics stay. The server must be
- * stopped (the data folder's lock says so). Events in the journal that the rebuilt catalog does
+ * `rebuild-catalog`: makes the catalog again from the segment files' own headers, in a new file
+ * put in place of the old one (kept as `catalog.broken-<ns>.sqlite`). Users, services, tokens and
+ * statistics come from the old catalog where it still reads, else from the snapshot, and service
+ * names also from the sidecars beside the segments. Works when the catalog does not open at all.
+ * The server must be stopped (the data folder's lock says so); `serve` does the same by itself
+ * when it finds the catalog damaged or behind. Events in the journal that the rebuilt catalog does
  * not have are published again at the next start.
  */
 public class RebuildCommand : nexus::Command
@@ -24,7 +25,7 @@ public class RebuildCommand : nexus::Command
 
     public const function summary() : string
     {
-        return 'find every segment and block again from the segment files (server stopped)';
+        return 'make the catalog again from the segment files (server stopped)';
     }
 
     public const function options() : array<nexus::CommandOption>
@@ -43,120 +44,32 @@ public class RebuildCommand : nexus::Command
             io::eprintln('the server is running on this data folder: stop it first');
             return 1;
         };
-        Catalog $catalog = $kernel->services->get<Catalog>();
-        array<fs::path> $found = guard SegmentPaths::all($data) else {
-            io::eprintln('there is no segments folder');
+        // the old file is moved aside: no connection may still point at it
+        $kernel->services->get<Catalog>()->close();
+        Rebuilt $done = guard Rebuild::run($data, $config->threads()) else ($e) {
+            io::eprintln("the catalog was not rebuilt: {$e}");
             return 1;
         };
-        // the same folder rebuilds the same way whatever order the file system lists it in
-        $found->sort();
-        // `$paths[$i]` is where `$scans[$i]` came from: a segment left out leaves out its path too
-        array<Scan> $scans = [];
-        array<string> $paths = [];
-        foreach ($found as const &$p) {
-            $s = guard SegmentReader::scan($p, true) else ($e) {
-                io::eprintln("{$p}: {$e}; left out");
-                continue;
-            };
-            if ($s->end < $s->size) {
-                io::eprintln("{$p}: {$s->size - $s->end} bytes after its last intact block are left out");
-            }
-            $scans[] = mv $s;
-            $paths[] = $p->string();
+        foreach ($done->problems as const &$p) {
+            io::eprintln($p);
         }
-        // the newest segment of each service is the open one
-        $newest = map<int64, uint64>();
-        foreach ($scans as const &$s) {
-            int64 $svc = $s->header->service as int64;
-            if (!$newest->has($svc) || $newest->get($svc) < $s->header->id) {
-                $newest[$svc] = $s->header->id;
-            }
+        io::println("{$done->segments} segments, {$done->blocks} blocks found");
+        if (!$done->setAside->empty()) {
+            io::println("the catalog it replaced is at {$done->setAside}");
         }
-        // the raw size the catalog counts is the events as codec 1 frames; a column block has to be
-        // read to know it
-        array<array<int64>> $frames = [];
-        usize $k = 0;
-        while ($k < $scans->count()) {
-            $frames[] = RebuildCommand::frames($scans[$k], fs::path($paths[$k]));
-            $k++;
-        }
-        int64 $blocks = 0;
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $scans, $paths, $newest, $frames]() : status<CatalogError> {
-            array<sqlite::Value> $none = [];
-            try $catalog->run('DELETE FROM blocks', $none);
-            try $catalog->run('DELETE FROM segments', $none);
-            try $catalog->run('DELETE FROM progress', $none);
-            try $catalog->run('DELETE FROM service_totals', $none);
-            try $catalog->run('DELETE FROM codec_totals', $none);
-            usize $i = 0;
-            while ($i < $scans->count()) {
-                const Scan& $s = &$scans[$i];
-                int64 $svc = $s->header->service as int64;
-                string $state = 'sealed';
-                if ($newest->get($svc) == $s->header->id) {
-                    $state = 'open';
-                }
-                int64 $minIngest = 0;
-                int64 $maxIngest = 0;
-                foreach ($s->blocks as const &$b) {
-                    if ($minIngest == 0 || $b->header->minIngest < $minIngest) { $minIngest = $b->header->minIngest; }
-                    if ($b->header->maxIngest > $maxIngest) { $maxIngest = $b->header->maxIngest; }
-                }
-                array<sqlite::Value> $seg = [.int($s->header->id as int64), .int($svc), .text($paths[$i]), .text($state), .int($s->header->created / 1000000000), .int($s->end), .int($minIngest), .int($maxIngest)];
-                try $catalog->run('INSERT INTO segments (id, service_id, path, state, created_at, bytes, min_ingest, max_ingest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', $seg);
-                usize $j = 0;
-                while ($j < $s->blocks->count()) {
-                    const Located& $b = &$s->blocks[$j];
-                    try Coordinator::record($catalog, $b->header, $s->header->id as int64, $b->offset, $svc, $b->bloom, $frames[$i][$j]);
-                    $j++;
-                }
-                $i++;
-            }
-            try $catalog->run(Catalog::TOTALS, $none);
-            try $catalog->run(Catalog::CODEC_TOTALS, $none);
-            return .ok;
-        });
-        guard $r else ($e) {
-            io::eprintln("the catalog did not take the rebuild: {$e}");
-            return 1;
-        };
-        foreach ($scans as const &$s) {
-            $blocks = $blocks + ($s->blocks->count() as int64);
-        }
-        io::println("{$scans->count()} segments, {$blocks} blocks found");
         return 0;
     }
+}
 
-    /**
-     * Each block of `$s` as codec 1 frames, in bytes: its raw length, or for a column block the
-     * frames its events make once decoded (the raw length still, when it cannot be read).
-     */
-    private static function frames(const Scan& $s, const fs::path& $path) : array<int64>
-    {
-        array<int64> $out = [];
-        File? $file = null;
-        match (File::open($path, .read)) {
-            .ok($f) => {
-                $file = $f;
-            },
-            .error($e) => {},
-        };
-        $zstd = Decompressor();
-        foreach ($s->blocks as const &$b) {
-            int64 $n = $b->header->rawLen as int64;
-            if ($b->header->codec == ColumnBlock::CODEC && $file != null) {
-                File $f = guard $file;
-                match (Blocks::events($f, $b->offset, $b->header->length(), $zstd)) {
-                    .ok($events) => {
-                        $n = RawBlock::encode($events)->size() as int64;
-                    },
-                    .error($e) => {
-                        io::eprintln("{$path}: block {$b->header->id} could not be read: {$e}");
-                    },
-                };
-            }
-            $out[] = $n;
-        }
-        return $out;
+/**
+ * Whether the catalog did not open, said on stderr with what to do: commands other than
+ * `rebuild-catalog` must not run on the empty stand-in.
+ */
+internal function damaged(const Catalog& $catalog) : bool
+{
+    if ($catalog->broken()->empty()) {
+        return false;
     }
+    io::eprintln("the catalog is damaged ({$catalog->broken()}): run `sediment rebuild-catalog`");
+    return true;
 }

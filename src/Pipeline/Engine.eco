@@ -8,6 +8,7 @@ use Sediment::Codec::Event;
 use Sediment::Config::SedimentConfig;
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
 use Sediment::Native::{File, Lock};
+use Sediment::Services::Directory;
 use Sediment::Store::{BlockHeader, OpenSegment, SegmentHeader, SegmentPaths};
 
 /**
@@ -34,6 +35,12 @@ public struct Recovered
  * registered, and hands every journaled event that is not in a published block to the batcher
  * again, before a single new batch is taken.
  *
+ * Before that it makes sure the catalog can be trusted: when the file does not open, fails
+ * SQLite's check, or misses blocks the segments hold, it is rebuilt from the segments (`Rebuild`)
+ * and recovery runs on the new one. Recovery deletes or cuts nothing until it knows the catalog is
+ * not behind. After recovery a snapshot of the catalog is taken, and again every
+ * `SEDIMENT_SNAPSHOT_EVERY`, off the write path.
+ *
  * `serve` starts it (`App::start`); commands never do, so a `token:create` beside a running server
  * touches no file the server writes. A lock file makes sure only one engine runs per data folder.
  */
@@ -42,6 +49,12 @@ public class Engine
 {
     private SedimentConfig $config;
     private fs::path $data;
+
+    /**
+     * The connection requests share, which a rebuild points at the new file.
+     */
+    private Catalog $shared;
+    private Snapshots? $snapshots = null;
     private Fault $fault;
     private Lock? $lock = null;
     // read by request threads while `stop()` clears them, so behind a lock
@@ -56,9 +69,10 @@ public class Engine
 
     private Tally $tally = Tally();
 
-    public constructor(const SedimentConfig& $config)
+    public constructor(const SedimentConfig& $config, Catalog $shared)
     {
         $this->config = $config;
+        $this->shared = $shared;
         $this->data = fs::path($config->data);
         $this->fault = Fault($config->fault);
     }
@@ -135,10 +149,26 @@ public class Engine
             return .error(.locked("{$this->data}", $e));
         };
         $this->lock = $lock;
-        $publishing = try Catalog::open($this->data / 'catalog.sqlite');
-        $journaling = try Catalog::open($this->data / 'catalog.sqlite');
+        fs::path $file = $this->data / Catalog::FILE;
+        string $wrong = Engine::health($this->shared, $file);
+        if (!$wrong->empty()) {
+            try $this->rebuild($wrong);
+        }
+        $publishing = try Catalog::open($file);
         $files = Files($this->data / 'journal');
-        $r = try Engine::recover($this->data, $publishing, $files);
+        result<Recovered, PipelineError> $tried = Engine::recover($this->data, $publishing, $files);
+        string? $behind = Engine::behind($tried);
+        if ($behind != null) {
+            // recovery changed nothing: the rebuild sees the folder as the crash left it
+            $publishing->close();
+            try $this->rebuild($behind ?? '');
+            $reopened = try Catalog::open($file);
+            $publishing = $reopened;
+            $files = Files($this->data / 'journal');
+            $tried = Engine::recover($this->data, $publishing, $files);
+        }
+        $r = try $tried;
+        $journaling = try Catalog::open($file);
         nexus::Logger::process()->info('recovered', ['replayed' => $r->replayed, 'cut_bytes' => $r->cut, 'next_seq' => $r->nextSeq as int64, 'journal_files' => $files->count() as int64]);
         foreach ($r->problems as const &$p) {
             nexus::Logger::process()->error('recovery found a problem', ['problem' => $p]);
@@ -196,7 +226,63 @@ public class Engine
             $cg->value = $coordinator;
         }
         $this->ticker = $ticker;
+        Directory($this->shared, $this->data)->rememberAll();
+        if ($this->config->snapshotEvery->as_nanos() > 0) {
+            $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery);
+            $snapshots->start();
+            $this->snapshots = $snapshots;
+        }
         $this->running->store(true);
+        return .ok;
+    }
+
+    /**
+     * What is wrong with the catalog at `$file` before recovery looks at it: why it did not open,
+     * or SQLite's check failing. Empty when it can be used.
+     */
+    private static function health(Catalog $shared, const fs::path& $file) : string
+    {
+        if (!$shared->broken()->empty()) {
+            return $shared->broken();
+        }
+        $probe = guard Catalog::open($file) else ($e) {
+            return "{$e}";
+        };
+        string $check = $probe->health();
+        $probe->close();
+        return $check;
+    }
+
+    /**
+     * Why recovery stopped, when it stopped because the catalog is behind the segments.
+     */
+    private static function behind(const result<Recovered, PipelineError>& $r) : string?
+    {
+        return match ($r) {
+            .error($e) => match ($e) {
+                .behind($why) => $why,
+                else => null,
+            },
+            else => null,
+        };
+    }
+
+    /**
+     * Rebuilds the catalog from the segments because of `$why`, and points the shared connection
+     * at the new file. Nothing else may have the catalog open.
+     */
+    private function rebuild(const string& $why) : status<PipelineError>
+    {
+        nexus::Logger::process()->error('the catalog is damaged or behind the segments: rebuilding it from them', ['why' => $why]);
+        $this->shared->close();
+        Rebuilt $done = guard Rebuild::run($this->data, $this->config->threads()) else ($e) {
+            return .error(.rebuild("{$e}"));
+        };
+        foreach ($done->problems as const &$p) {
+            nexus::Logger::process()->warn('the rebuild left something out', ['problem' => $p]);
+        }
+        nexus::Logger::process()->info('the catalog was rebuilt', ['segments' => $done->segments, 'blocks' => $done->blocks, 'set_aside' => $done->setAside]);
+        try $this->shared->reopen($this->data / Catalog::FILE);
         return .ok;
     }
 
@@ -207,6 +293,8 @@ public class Engine
     public function stop() : void
     {
         $this->running->store(false);
+        $this->snapshots?->stop();
+        $this->snapshots = null;
         $this->ticker?->stop();
         $this->journal()?->stop();
         $this->batcher?->stop();
@@ -234,7 +322,10 @@ public class Engine
     }
 
     /**
-     * Brings the data folder to a consistent state and works out what to replay.
+     * Brings the data folder to a consistent state and works out what to replay. It first reads
+     * the journal and looks at every segment without changing anything: a segment file holding a
+     * block the catalog does not know, whose events the journal does not have either, means the
+     * catalog lost rows, and the answer is `behind` with nothing cut or deleted.
      */
     public static function recover(const fs::path& $data, Catalog $catalog, Files $files) : result<Recovered, PipelineError>
     {
@@ -260,10 +351,33 @@ public class Engine
         $r->nextBlock = ($maxBlock ?? 0) + 1;
         $r->nextSegment = ($maxSegment ?? 0) + 1;
 
-        // open segments: cut what was appended but never published
+        // the journal, read only for now: the lowest seq it still has of each service tells a
+        // crash's unpublished blocks (still journaled) from blocks the catalog lost (not)
+        fs::path $dir = $data / 'journal';
+        array<int64> $indexes = guard Files::list($dir) else ($e) {
+            return .error(.unreadable("{$dir}", "{$e}"));
+        };
+        array<JournalRead> $reads = [];
+        $journaled = map<int64, uint64>();
+        foreach ($indexes as $index) {
+            $read = try JournalRead::of($files->path($index));
+            foreach ($read->records as const &$rec) {
+                if ($rec->events->empty()) {
+                    continue;
+                }
+                uint64 $first = $rec->events[0]->seq;
+                if (!$journaled->has($rec->service) || $first < $journaled->get($rec->service)) {
+                    $journaled[$rec->service] = $first;
+                }
+            }
+            $reads[] = mv $read;
+        }
+
+        // every segment the catalog knows, looked at but not changed yet
         $known = map<string, bool>();
-        $segs = try $catalog->select('SELECT s.id, s.service_id, s.path, s.state, s.created_at, (SELECT MAX(b.offset + b.length) FROM blocks b WHERE b.segment_id = s.id) FROM segments s', $none);
+        array<Cut> $cuts = [];
         array<int64> $damaged = [];
+        $segs = try $catalog->select('SELECT s.id, s.service_id, s.path, s.state, s.created_at, (SELECT MAX(b.offset + b.length) FROM blocks b WHERE b.segment_id = s.id) FROM segments s', $none);
         while (true) {
             bool $row = try Catalog::next($segs);
             if (!$row) {
@@ -273,65 +387,92 @@ public class Engine
             int64 $service = $segs->int(1) ?? 0;
             string $path = $segs->text(2) ?? '';
             string $state = $segs->text(3) ?? '';
-            $known[$path] = true;
-            if ($state != 'open') {
-                continue;
-            }
             int64 $end = $segs->int(5) ?? (SegmentHeader::SIZE as int64);
-            $f = guard File::open(fs::path($path), .readWrite) else ($e) {
-                $r->problems[] = "segment {$id} is missing: {$e}";
+            $known[$path] = true;
+            if ($state == 'damaged') {
+                continue;
+            }
+            int64? $size = Engine::size(fs::path($path));
+            if ($state != 'open') {
+                // a sealed segment never grows past its last published block
+                if ($size != null && ($size ?? 0) > $end && Engine::blockAt(fs::path($path), $end) != null) {
+                    return .error(.behind("sealed segment {$path} has blocks after the last one the catalog knows"));
+                }
+                continue;
+            }
+            int64 $have = guard $size else {
+                $r->problems[] = "segment {$id} is missing";
                 $damaged[] = $id;
                 continue;
             };
-            int64 $size = guard $f->size() else ($e) {
-                $r->problems[] = "segment {$id}: {$e}";
-                $damaged[] = $id;
-                continue;
-            };
-            if ($size < $end) {
-                $r->problems[] = "segment {$id} is {$size} bytes but its published blocks end at {$end}";
+            if ($have < $end) {
+                $r->problems[] = "segment {$id} is {$have} bytes but its published blocks end at {$end}";
                 $damaged[] = $id;
                 continue;
             }
-            if ($size > $end) {
-                try $f->truncate($end);
+            if ($have > $end) {
+                // a block after the published ones is cut only when the journal still has it
+                BlockHeader? $extra = Engine::blockAt(fs::path($path), $end);
+                if ($extra != null) {
+                    BlockHeader $b = guard $extra;
+                    if (!$journaled->has($service) || $b->firstSeq < $journaled->get($service)) {
+                        return .error(.behind("open segment {$path} has a block at {$end} the catalog does not know and the journal does not have"));
+                    }
+                }
+            }
+            $cuts[] = Cut($id, $service, $path, ($segs->int(4) ?? 0) * 1000000000, $end, $have);
+        }
+
+        // segment files the catalog never registered: only a header (a crash between making the
+        // file and registering it) is removed; one holding a block means the catalog lost it
+        array<fs::path> $segmentFiles = SegmentPaths::all($data)->or([]);
+        array<fs::path> $orphans = [];
+        foreach ($segmentFiles as const &$f) {
+            int64? $number = str::int($f->stem());
+            if ($number != null && ($number ?? 0) >= $r->nextSegment) {
+                $r->nextSegment = ($number ?? 0) + 1;
+            }
+            if ($known->has("{$f}")) {
+                continue;
+            }
+            if (Engine::blockAt($f, SegmentHeader::SIZE as int64) != null) {
+                return .error(.behind("{$f} holds blocks but the catalog does not know it"));
+            }
+            $orphans[] = $f;
+        }
+
+        // the catalog is not behind: now change the folder
+        foreach ($cuts as const &$c) {
+            $f = try File::open(fs::path($c->path), .readWrite);
+            if ($c->size > $c->end) {
+                try $f->truncate($c->end);
                 try $f->sync();
-                $r->cut = $r->cut + ($size - $end);
+                $r->cut = $r->cut + ($c->size - $c->end);
             }
             // created_at is seconds in the catalog; the segment header has the nanoseconds
             string $head = $f->read(0, SegmentHeader::SIZE)->or('');
-            int64 $created = ($segs->int(4) ?? 0) * 1000000000;
-            $created = SegmentHeader::decode($head)?->created ?? $created;
-            $seg = try OpenSegment::reopen(fs::path($path), $id, $service, $created, $end);
-            $r->open[$service] = $seg;
+            int64 $created = SegmentHeader::decode($head)?->created ?? $c->created;
+            $seg = try OpenSegment::reopen(fs::path($c->path), $c->id, $c->service, $created, $c->end);
+            $r->open[$c->service] = $seg;
         }
         foreach ($damaged as $id) {
             array<sqlite::Value> $args = [.int($id)];
             try $catalog->write('UPDATE segments SET state = \'damaged\' WHERE id = ?', $args);
         }
-
-        // segment files the catalog never registered hold no published block
-        array<fs::path> $segmentFiles = SegmentPaths::all($data)->or([]);
-        foreach ($segmentFiles as const &$f) {
-            string $p = "{$f}";
-            if ($known->has($p)) {
-                continue;
-            }
+        foreach ($orphans as const &$f) {
             guard fs::remove($f) else ($e) {
-                $r->problems[] = "could not remove {$p}, a segment the catalog never registered: {$e}";
+                $r->problems[] = "could not remove {$f}, a segment the catalog never registered: {$e}";
                 continue;
             };
-            $r->problems[] = "removed {$p}: a segment the catalog never registered";
+            $r->problems[] = "removed {$f}: a segment the catalog never registered and with no block in it";
         }
 
         // the journal: what is not published yet goes to the batcher again
-        fs::path $dir = $data / 'journal';
-        array<int64> $indexes = guard Files::list($dir) else ($e) {
-            return .error(.unreadable("{$dir}", "{$e}"));
-        };
-        foreach ($indexes as $index) {
+        usize $k = 0;
+        while ($k < $indexes->count()) {
+            int64 $index = $indexes[$k];
+            JournalRead& $read = &$reads[$k];
             fs::path $path = $files->path($index);
-            $read = try JournalRead::of($path);
             if ($read->end < $read->size) {
                 $f = try File::open($path, .readWrite);
                 try $f->truncate($read->end);
@@ -363,9 +504,124 @@ public class Engine
             // one transaction per file, not a synced commit per record
             try Journal::keep($catalog, $numbers);
             $r->nextJournal = $index + 1;
+            $k++;
         }
         $r->nextSeq = $maxSeq + 1;
         return .ok($r);
+    }
+
+    /**
+     * The size of the file at `$path`; null when it does not open.
+     */
+    private static function size(const fs::path& $path) : int64?
+    {
+        $f = guard File::open($path, .read) else {
+            return null;
+        };
+        int64 $n = guard $f->size() else {
+            return null;
+        };
+        return $n;
+    }
+
+    /**
+     * The intact block header at `$offset` in the file at `$path`; null when there is none.
+     */
+    private static function blockAt(const fs::path& $path, int64 $offset) : BlockHeader?
+    {
+        $f = guard File::open($path, .read) else {
+            return null;
+        };
+        string $bytes = guard $f->read($offset, BlockHeader::SIZE) else {
+            return null;
+        };
+        return BlockHeader::decode($bytes);
+    }
+}
+
+/**
+ * An open segment as recovery found it: cut back to `end` once the catalog is known to be whole.
+ */
+internal struct Cut
+{
+    public int64 $id;
+    public int64 $service;
+    public string $path;
+
+    /**
+     * When it was made as the catalog says, in nanoseconds; the header's own time wins.
+     */
+    public int64 $created;
+
+    public int64 $end;
+    public int64 $size;
+}
+
+/**
+ * Copies the catalog to the snapshot once at start and then every `$every`, on a thread and a
+ * connection of its own, so neither requests nor publishing wait for it.
+ */
+#[atomic]
+internal class Snapshots
+{
+    private fs::path $catalog;
+    private fs::path $to;
+    private int64 $everyMs;
+    private atomic<bool> $on = atomic<bool>(true);
+    private thread::handle? $worker = null;
+
+    public constructor(const fs::path& $catalog, const fs::path& $to, time::duration $every)
+    {
+        $this->catalog = $catalog;
+        $this->to = $to;
+        $this->everyMs = $every->as_millis() as int64;
+    }
+
+    public function start() : void
+    {
+        Snapshots $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            // the first one whatever happens next, so a stop right after start still has it
+            $self->take();
+            int64 $waited = 0;
+            while ($self->alive()) {
+                thread::sleep(250);
+                $waited = $waited + 250;
+                if ($self->alive() && $waited >= $self->everyMs) {
+                    $self->take();
+                    $waited = 0;
+                }
+            }
+        }) else {
+            return;
+        };
+        $this->worker = $h;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    public function take() : void
+    {
+        $c = guard Catalog::open($this->catalog) else ($e) {
+            nexus::Logger::process()->warn('no catalog snapshot was taken', ['error' => "{$e}"]);
+            return;
+        };
+        guard $c->snapshot($this->to) else ($e) {
+            nexus::Logger::process()->warn('no catalog snapshot was taken', ['error' => "{$e}"]);
+            $c->close();
+            return;
+        };
+        $c->close();
+    }
+
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->worker?->join();
+        $this->worker = null;
     }
 }
 

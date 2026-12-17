@@ -33,6 +33,9 @@ public class TokenCreate : nexus::Command
         $kernel = guard $in->kernel() else {
             return 1;
         };
+        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
+            return 1;
+        }
         string $service = $in->value('service');
         string $email = $in->value('user');
         if ($service->empty() == $email->empty()) {

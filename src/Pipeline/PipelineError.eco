@@ -36,6 +36,17 @@ public enum PipelineError
      */
     case thread(string $why);
 
+    /**
+     * The segments hold blocks the catalog does not know (`$why` says where): the catalog lost
+     * rows, and recovery changed nothing so a rebuild can find them again.
+     */
+    case behind(string $why);
+
+    /**
+     * The catalog was damaged or behind the segments, and rebuilding it failed too.
+     */
+    case rebuild(string $why);
+
     #[implicit]
     public static function from(CatalogError $e) : PipelineError
     {
@@ -74,5 +85,7 @@ public function from(const Sediment::Pipeline::PipelineError& $e) : string
         .journal($j) => "{$j}",
         .io($f) => "{$f}",
         .thread($why) => "a pipeline thread did not start: {$why}",
+        .behind($why) => "the catalog misses blocks the segments hold: {$why}",
+        .rebuild($why) => "the catalog could not be rebuilt: {$why}",
     };
 }

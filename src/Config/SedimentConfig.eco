@@ -65,6 +65,13 @@ public struct SedimentConfig
     public time::duration $segmentAge = time::duration::hours(24);
 
     /**
+     * How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for
+     * a rebuild to take users, tokens and services from; zero takes none.
+     */
+    #[nexus::env: 'SNAPSHOT_EVERY']
+    public time::duration $snapshotEvery = time::duration::hours(24);
+
+    /**
      * How long the journal gathers batches before one sync covers them all, and the most bytes
      * one sync waits for.
      */

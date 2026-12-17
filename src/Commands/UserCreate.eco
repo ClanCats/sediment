@@ -33,6 +33,9 @@ public class UserCreate : nexus::Command
         $kernel = guard $in->kernel() else {
             return 1;
         };
+        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
+            return 1;
+        }
         nexus::Payload $payload = $kernel->background('command', 'user:create');
         Role $role = Role::reader;
         if ($in->flag('admin')) {

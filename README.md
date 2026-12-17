@@ -88,14 +88,23 @@ it, `npm run dev` in `web/` proxies to a running sediment (`SEDIMENT_URL`, defau
 | Path | What |
 |---|---|
 | `catalog.sqlite` | users, services, tokens, producers' batch numbers, segments, blocks, statistics |
+| `catalog.snapshot.sqlite` | a copy of the catalog taken at every start and every `SEDIMENT_SNAPSHOT_EVERY` (24h); holds the same password and token hashes, so guard it like the catalog |
+| `catalog.broken-<ns>.sqlite` | a catalog a rebuild replaced, kept for inspection; delete it when done |
 | `journal/*.wal` | accepted batches not yet in a published block; deleted as soon as they are |
 | `segments/<service>/<id>.seg` | the archive: a header, then self-describing checksummed blocks |
+| `segments/<service>/service.json` | the service's name and settings, written on every change, so a rebuild can name it again |
 | `LOCK` | held by the running server |
+
+If the catalog is lost or damaged, `serve` notices at start (it does not open, fails SQLite's
+check, or misses blocks the segments hold) and rebuilds it from the segment headers before taking
+traffic. It never deletes a segment that holds a block. Users, tokens and services come from the
+old catalog where it still reads, else from the snapshot, and service names also from
+`service.json`. `rebuild-catalog` does the same by hand.
 
 ## Commands
 
 `serve`, `user:create`, `token:create`, `check` (read every block back), `rebuild-catalog`
-(find every block again from the segment files; server stopped), plus nexus' own (`env`,
+(make the catalog again from the segment files, also when it does not open; server stopped), plus nexus' own (`env`,
 `routes`, `doctor`).
 
 ## Tests

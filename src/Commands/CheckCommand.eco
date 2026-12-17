@@ -33,6 +33,9 @@ public class CheckCommand : nexus::Command
         $kernel = guard $in->kernel() else {
             return 1;
         };
+        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
+            return 1;
+        }
         Catalog $catalog = $kernel->services->get<Catalog>();
         array<sqlite::Value> $none = [];
         $st = guard $catalog->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none) else ($e) {

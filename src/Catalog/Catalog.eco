@@ -17,6 +17,13 @@ use std::thread;
 public class Catalog
 {
     private sqlite::Database $db;
+
+    /**
+     * Why the file did not open, when this is the in-memory stand-in `survive` gave instead; empty
+     * for a catalog that opened.
+     */
+    private string $broken = '';
+
     private thread::mutex<map<string, sqlite::Statement>> $prepared = thread::mutex<map<string, sqlite::Statement>>(map<string, sqlite::Statement>());
 
     /**
@@ -39,6 +46,26 @@ public class Catalog
         };
         $db->busyTimeout(std::time::duration::secs(10));
         return Catalog::made($db);
+    }
+
+    /**
+     * The catalog at `$file`, or, when that does not open (damaged, not a database), an empty one
+     * in memory that says why in `broken()`. `serve` rebuilds the file before it takes any traffic;
+     * other commands refuse to run on the stand-in.
+     */
+    public static function survive(const fs::path& $file) : result<Catalog, CatalogError>
+    {
+        result<Catalog, CatalogError> $opened = Catalog::open($file);
+        if (!$opened->failed()) {
+            return $opened;
+        }
+        string $why = match ($opened) {
+            .error($e) => "{$e}",
+            else => 'it did not open',
+        };
+        $c = try Catalog::memory();
+        $c->broken = $why;
+        return .ok($c);
     }
 
     public static function memory() : result<Catalog, CatalogError>
@@ -161,6 +188,100 @@ public class Catalog
      * Fills `codec_totals` from `blocks`, the same way and under the same rules as `TOTALS`.
      */
     public const string CODEC_TOTALS = 'INSERT INTO codec_totals (codec, blocks, raw_bytes, stored_bytes) SELECT codec, COUNT(*), SUM(raw_bytes), SUM(length) FROM blocks GROUP BY codec';
+
+    /**
+     * The catalog's file in the data folder.
+     */
+    public const string FILE = 'catalog.sqlite';
+
+    /**
+     * The copy of the catalog the engine keeps beside it, which a rebuild takes users, tokens and
+     * services from when the catalog itself cannot give them.
+     */
+    public const string SNAPSHOT = 'catalog.snapshot.sqlite';
+
+    /**
+     * Why the catalog file did not open when this is `survive`'s stand-in; empty otherwise.
+     */
+    public const function broken() : string
+    {
+        return $this->broken;
+    }
+
+    /**
+     * What SQLite's own check finds wrong with the file, its first problem only; empty when the
+     * file is sound.
+     */
+    public function health() : string
+    {
+        array<sqlite::Value> $none = [];
+        $st = guard $this->select('PRAGMA quick_check(1)', $none) else ($e) {
+            return "{$e}";
+        };
+        bool $row = guard Catalog::next($st) else ($e) {
+            return "{$e}";
+        };
+        string $answer = 'the check answered nothing';
+        if ($row) {
+            $answer = $st->text(0) ?? '';
+        }
+        if ($answer == 'ok') {
+            return '';
+        }
+        return $answer;
+    }
+
+    /**
+     * Closes the connection now, the way the process ending would. Not while another thread uses
+     * it.
+     */
+    public function close() : void
+    {
+        $held = $this->gate->lock();
+        {
+            $p = $this->prepared->lock();
+            $p->value = map<string, sqlite::Statement>();
+        }
+        $this->db->close();
+    }
+
+    /**
+     * Points this catalog, and so everything holding it, at the file `$file`, after a rebuild put
+     * a new one there. Not while another thread uses it.
+     */
+    public function reopen(const fs::path& $file) : status<CatalogError>
+    {
+        $fresh = try Catalog::open($file);
+        $held = $this->gate->lock();
+        {
+            $p = $this->prepared->lock();
+            $p->value = map<string, sqlite::Statement>();
+        }
+        $this->db->close();
+        $this->db = $fresh->db;
+        $this->broken = '';
+        return .ok;
+    }
+
+    /**
+     * A consistent copy of the catalog at `$to`, written beside it first and renamed over it, so
+     * a crash in the middle leaves the last copy.
+     */
+    public function snapshot(const fs::path& $to) : status<CatalogError>
+    {
+        fs::path $tmp = fs::path("{$to}.tmp");
+        // VACUUM INTO refuses a file that is there; one left by a crash goes first
+        if (fs::exists($tmp)->or(false)) {
+            guard fs::remove($tmp) else ($e) {
+                return .error(.open("{$tmp}", "{$e}"));
+            };
+        }
+        try $this->backup($tmp);
+        guard fs::rename($tmp, $to) else ($e) {
+            return .error(.open("{$to}", "{$e}"));
+        };
+        return .ok;
+    }
 
     // ---- plumbing --------------------------------------------------------------------------------
 

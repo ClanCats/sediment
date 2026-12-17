@@ -37,11 +37,16 @@ public class App : nexus::Extension
         $app = nexus::App($s);
         SedimentConfig $config = $app->get<SedimentConfig>();
         $data = fs::path($config->data);
-        $catalog = guard Catalog::open($data / 'catalog.sqlite') else ($e) {
+        // a catalog that does not open must not stop `rebuild-catalog`, nor `serve`, which
+        // rebuilds it before taking traffic
+        $catalog = guard Catalog::survive($data / Catalog::FILE) else ($e) {
             return .error(.extension('sediment', "{$e}"));
         };
+        if (!$catalog->broken()->empty()) {
+            nexus::Logger::process()->error('the catalog did not open: serve rebuilds it, or run rebuild-catalog', ['error' => $catalog->broken()]);
+        }
         $tokens = CatalogTokens($catalog);
-        $directory = Directory($catalog);
+        $directory = Directory($catalog, $data);
         $s->bind<Catalog>(put: $catalog);
         $s->bind<CatalogTokens>(put: $tokens);
         $s->alias<nexus::auth::TokenStore, CatalogTokens>();
@@ -51,7 +56,7 @@ public class App : nexus::Extension
         $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
         $s->bind<Directory>(put: $directory);
         $s->bind<Keys>(put: Keys($directory, $tokens));
-        $engine = Engine($config);
+        $engine = Engine($config, $catalog);
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
         $tail = TailFeed($directory, $config->tailBytes);

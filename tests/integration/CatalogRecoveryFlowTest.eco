@@ -1,0 +1,281 @@
+/**
+ * The catalog lost, emptied or damaged while the segments are fine: the next start finds every
+ * block again from the segment headers, deletes no segment that holds one, and keeps what only the
+ * catalog knew (users, tokens, services) from the snapshot and the service sidecars.
+ */
+
+use std::fs;
+use ecotest::expect;
+use Sediment::Catalog::Catalog;
+use Sediment::Services::{Directory, Role, Users};
+use Sediment::Store::{SegmentHeader, SegmentPaths};
+
+internal struct Lost
+{
+    /**
+     * A world with three blocks of `billing` published, each in a segment of its own (the first
+     * event traced and with an attribute), stopped the way a process exits.
+     */
+    public static function world() : World
+    {
+        map<string, string> $small = ['SEDIMENT_SEGMENT_BYTES' => '1'];
+        $w = World($small);
+        foreach (['{"events":[{"msg":"one","trace":"req-1","attrs":{"order":7}}]}', '{"events":[{"msg":"two","level":"error"}]}', '{"events":[{"msg":"three"}]}'] as const &$body) {
+            int64 $last = $w->send($body)->get('last_seq')?->asInt() ?? 0;
+            expect($w->settle('billing', $last))->yes();
+        }
+        $w->shut();
+        return $w;
+    }
+
+    /**
+     * Service `billing`'s id as the catalog in `$data` has it.
+     */
+    public static function billing(const fs::path& $data) : int64
+    {
+        $catalog = guard Catalog::open($data / 'catalog.sqlite');
+        array<sqlite::Value> $name = [.text('billing')];
+        int64? $id = $catalog->scalar('SELECT id FROM services WHERE name = ?', $name)->or(null);
+        $catalog->close();
+        return $id ?? -1;
+    }
+
+    /**
+     * The settings a rebooted world gets, so its segments roll the same way.
+     */
+    public static function small() : map<string, string>
+    {
+        map<string, string> $small = ['SEDIMENT_SEGMENT_BYTES' => '1'];
+        return $small;
+    }
+
+    /**
+     * Every segment file under `$data`, sorted, one a line.
+     */
+    public static function segments(const fs::path& $data) : string
+    {
+        array<fs::path> $all = SegmentPaths::all($data)->or([]);
+        $all->sort();
+        string $out = '';
+        foreach ($all as const &$p) {
+            $out->append("{$p}\n");
+        }
+        return $out;
+    }
+
+    /**
+     * How many blocks the catalog in `$data` has a Bloom filter for.
+     */
+    public static function blooms(const fs::path& $data) : int64
+    {
+        $catalog = guard Catalog::open($data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        int64? $n = $catalog->scalar('SELECT COUNT(*) FROM blocks WHERE bloom IS NOT NULL', $none)->or(null);
+        $catalog->close();
+        return $n ?? -1;
+    }
+
+    /**
+     * How many damaged catalogs were set aside in `$data`.
+     */
+    public static function setAside(const fs::path& $data) : int32
+    {
+        int32 $n = 0;
+        fs::dir $dir = guard fs::opendir($data);
+        foreach ($dir as const &$f) {
+            string $name = $f->path()->basename();
+            if ($name->starts('catalog.broken-') && $name->ends('.sqlite')) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /**
+     * The catalog and its WAL files gone.
+     */
+    public static function remove(const fs::path& $data, const string& $name) : void
+    {
+        foreach (['', '-wal', '-shm'] as const &$tail) {
+            fs::path $f = $data / "{$name}{$tail}";
+            if (fs::exists($f)->or(false)) {
+                guard fs::remove($f);
+            }
+        }
+    }
+
+    /**
+     * Overwrites `$n` bytes of `$file` from `$at` with garbage.
+     */
+    public static function corrupt(const fs::path& $file, usize $at, usize $n) : void
+    {
+        string $bytes = guard fs::readfile($file);
+        string $out = string($bytes->sub(0, $at));
+        usize $i = 0;
+        while ($i < $n) {
+            $out->append('#');
+            $i++;
+        }
+        if ($at + $n < $bytes->size()) {
+            $out->append(string($bytes->sub($at + $n, $bytes->size() - $at - $n)));
+        }
+        guard fs::writefile($file, $out);
+    }
+
+    /**
+     * Every message of `billing` as a reader with `$api` sees it, oldest first.
+     */
+    public static function messages(ecotest::http::Api $api) : string
+    {
+        ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
+        json::Value $doc = $api->get('/api/events', query: $q)->status(200)->document();
+        string $out = '';
+        foreach (($doc->get('events') ?? json::arr())->elements() as const &$e) {
+            $out->append($e->get('message')?->asStr() ?? '?');
+            $out->append(',');
+        }
+        return $out;
+    }
+
+    /**
+     * The message the trace `req-1` finds.
+     */
+    public static function traced(ecotest::http::Api $api) : string
+    {
+        ordered_map<string, string> $q = ['service' => 'billing', 'trace' => 'req-1'];
+        json::Value $doc = $api->get('/api/events', query: $q)->status(200)->document();
+        return ((($doc->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
+    }
+}
+
+#[group: "integration"]
+test lost_segment_rows_are_found_again_and_no_segment_is_deleted
+{
+    $w = Lost::world();
+    string $files = Lost::segments($w->data);
+    array<string> $before = Publish::totals($w);
+    int64 $blooms = Lost::blooms($w->data);
+    expect($files->empty())->no();
+    // the file is healthy; only its rows are gone
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        guard $catalog->write('DELETE FROM blocks', $none);
+        guard $catalog->write('DELETE FROM segments', $none);
+        $catalog->close();
+    }
+    $again = World(reboot: $w, Lost::small());
+    expect(Lost::segments($again->data))->is($files);
+    expect(Lost::messages($again->api))->is('one,two,three,');
+    expect(Lost::traced($again->api))->is('one');
+    $again->shut();
+    array<string> $after = Publish::totals($again);
+    expect($after[0])->is($before[0]);
+    expect($after[0])->is($after[1]);
+    expect(Lost::blooms($again->data))->is($blooms);
+}
+
+#[group: "integration"]
+test a_deleted_catalog_is_rebuilt_from_segments_and_the_snapshot
+{
+    $w = Lost::world();
+    string $files = Lost::segments($w->data);
+    int64 $billing = Lost::billing($w->data);
+    Lost::remove($w->data, 'catalog.sqlite');
+    $again = World(reboot: $w, Lost::small());
+    expect(Lost::segments($again->data))->is($files);
+    // the old tokens still work: users and tokens came back from the snapshot
+    expect(Lost::messages($again->api))->is('one,two,three,');
+    expect($again->service('billing'))->is($billing);
+    // no seq is handed out twice
+    int64 $next = $again->send('{"events":[{"msg":"four"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($next)->is(4 as int64);
+    expect($again->settle('billing', $next))->yes();
+    expect(Lost::messages($again->api))->is('one,two,three,four,');
+    $again->shut();
+}
+
+#[group: "integration"]
+test a_malformed_catalog_is_set_aside_and_rebuilt
+{
+    $w = Lost::world();
+    // everything in the main file, then garbage over the pages after the first
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        $st = guard $catalog->select('PRAGMA wal_checkpoint(TRUNCATE)', $none);
+        guard Catalog::next($st);
+        $catalog->close();
+    }
+    Lost::corrupt($w->data / 'catalog.sqlite', 4096, 65536);
+    $again = World(reboot: $w, Lost::small());
+    expect(Lost::setAside($again->data))->is(1);
+    expect(Lost::messages($again->api))->is('one,two,three,');
+    $again->shut();
+}
+
+#[group: "integration"]
+test service_names_come_back_from_the_sidecar_without_a_snapshot
+{
+    $w = Lost::world();
+    int64 $billing = Lost::billing($w->data);
+    // settings changed after the snapshot: the sidecar has them
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        $d = Directory($catalog, $w->data);
+        $s = guard $d->byId($billing);
+        $s->retentionDays = 12;
+        guard $d->update($s);
+        $catalog->close();
+    }
+    Lost::remove($w->data, 'catalog.sqlite');
+    Lost::remove($w->data, 'catalog.snapshot.sqlite');
+    $again = World(reboot: $w, Lost::small());
+    $s = guard $again->app->kernel->services->get<Directory>()->named('billing') else {
+        die('billing did not come back');
+    };
+    expect($s->id)->is($billing);
+    expect($s->retentionDays)->is(12 as int64);
+    // the users are gone with the snapshot; a new admin reads everything
+    Users $users = $again->app->kernel->services->get<Users>();
+    array<int64> $none = [];
+    $admin = guard $users->create('second@example.com', 'test-password-2', Role::admin, $none);
+    string $token = guard $users->token($admin->id, 'test');
+    expect(Lost::messages($again->app->api()->bearer($token)))->is('one,two,three,');
+    $again->shut();
+}
+
+#[group: "integration"]
+test a_header_only_orphan_is_still_removed
+{
+    $w = Lost::world();
+    // what a crash between making a segment and registering it leaves
+    int64 $billing = Lost::billing($w->data);
+    fs::path $orphan = SegmentPaths::file($w->data, $billing, 999);
+    guard fs::writefile($orphan, SegmentHeader($billing as uint32, 999 as uint64, 1)->encode());
+    $again = World(reboot: $w, Lost::small());
+    expect(fs::exists($orphan)->or(true))->no();
+    expect(Lost::setAside($again->data))->is(0);
+    expect(Lost::messages($again->api))->is('one,two,three,');
+    $again->shut();
+}
+
+#[group: "integration"]
+test rebuild_catalog_works_when_the_catalog_cannot_be_opened
+{
+    $w = Lost::world();
+    Lost::corrupt($w->data / 'catalog.sqlite', 0, 100);
+    Lost::remove($w->data, 'catalog.sqlite-wal');
+    string $env = '';
+    foreach ($w->vars as $k => const &$v) {
+        $env->append("{$k}={$v}\n");
+    }
+    fs::path $file = $w->data / 'rebuild.env';
+    guard fs::writefile($file, $env);
+    array<string> $argv = ['sediment', 'rebuild-catalog', '--env-file', $file->string()];
+    expect(nexus::Console::run(Sediment::extensions(), $argv))->is(0);
+    expect(Lost::setAside($w->data))->is(1);
+    $again = World(reboot: $w, Lost::small());
+    expect(Lost::messages($again->api))->is('one,two,three,');
+    $again->shut();
+}

@@ -1,5 +1,6 @@
 namespace Sediment::Services;
 
+use std::fs;
 use std::thread;
 use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
@@ -59,17 +60,103 @@ public enum DirectoryError
 
 /**
  * The services, kept in the catalog and cached in memory, because ingestion asks for one on
- * every batch.
+ * every batch. Each one's name and settings are also written beside its segments
+ * (`segments/<id>/service.json`) whenever they change, so a rebuild can name the services again
+ * when the catalog is gone; nothing on the ingest path writes it.
  */
 #[atomic]
 public class Directory
 {
+    /**
+     * The sidecar's name in a service's segment folder.
+     */
+    public const string SIDECAR = 'service.json';
+
     private Catalog $catalog;
+    private fs::path $data;
     private thread::mutex<map<int64, Service>> $cache = thread::mutex<map<int64, Service>>(map<int64, Service>());
 
-    public constructor(Catalog $catalog)
+    public constructor(Catalog $catalog, const fs::path& $data)
     {
         $this->catalog = $catalog;
+        $this->data = $data;
+    }
+
+    /**
+     * `$s` as its sidecar holds it.
+     */
+    public static function sidecar(const Service& $s) : string
+    {
+        return json::dump(json::object([
+            'id' => $s->id,
+            'name' => $s->name,
+            'retention_days' => $s->retentionDays,
+            'quota_bytes_day' => $s->quotaBytesDay,
+            'redact' => $s->redact,
+            'filter' => $s->filter->name(),
+            'created_at' => $s->createdAt,
+        ]));
+    }
+
+    /**
+     * The service a sidecar holds; null when `$text` is not one.
+     */
+    public static function sidecar(const string& $text) : Service?
+    {
+        json::Value $doc = guard json::parse($text) else {
+            return null;
+        };
+        int64 $id = guard $doc->get('id')?->asInt() else {
+            return null;
+        };
+        string $name = guard $doc->get('name')?->asStr() else {
+            return null;
+        };
+        if ($id <= 0 || !Directory::valid($name)) {
+            return null;
+        }
+        Level $filter = Level::parse($doc->get('filter')?->asStr() ?? 'quick') ?? Level::quick;
+        return Service($id, $name, $doc->get('retention_days')?->asInt() ?? 0, $doc->get('quota_bytes_day')?->asInt() ?? 0, $doc->get('redact')?->asStr() ?? '[]', $doc->get('created_at')?->asInt() ?? 0, $filter);
+    }
+
+    /**
+     * Writes service `$id`'s sidecar from the catalog. A failure is logged and changes nothing
+     * else: the catalog has the service either way.
+     */
+    public function remember(int64 $id) : void
+    {
+        array<sqlite::Value> $args = [.int($id)];
+        $s = guard $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE id = ?', $args) else {
+            return;
+        };
+        $this->write($s);
+    }
+
+    /**
+     * Writes every service's sidecar, so a data folder from before sidecars gets them too.
+     */
+    public function rememberAll() : void
+    {
+        array<Service> $all = guard $this->all() else ($e) {
+            nexus::Logger::process()->warn('the service sidecars were not written', ['error' => "{$e}"]);
+            return;
+        };
+        foreach ($all as const &$s) {
+            $this->write($s);
+        }
+    }
+
+    private function write(const Service& $s) : void
+    {
+        fs::path $dir = $this->data / 'segments' / "{$s->id}";
+        guard fs::mkdir($dir, recursive: true) else ($e) {
+            nexus::Logger::process()->warn('a service sidecar was not written', ['service' => $s->name, 'error' => "{$e}"]);
+            return;
+        };
+        guard fs::replace($dir / Directory::SIDECAR, Directory::sidecar($s)) else ($e) {
+            nexus::Logger::process()->warn('a service sidecar was not written', ['service' => $s->name, 'error' => "{$e}"]);
+            return;
+        };
     }
 
     /**
@@ -114,6 +201,7 @@ public class Directory
         $made = guard $this->named($name) else {
             return .error(.notFound($name));
         };
+        $this->write($made);
         return .ok($made);
     }
 
@@ -157,8 +245,11 @@ public class Directory
     {
         array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .text($s->filter->name()), .int($s->id)];
         try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ?, filter = ? WHERE id = ?', $args);
-        $held = $this->cache->lock();
-        $held->value->remove($s->id);
+        {
+            $held = $this->cache->lock();
+            $held->value->remove($s->id);
+        }
+        $this->remember($s->id);
         return .ok;
     }
 
