@@ -1,11 +1,19 @@
 # Sending logs to sediment
 
-One HTTP endpoint takes everything: `POST /api/ingest`. Anything that can make an HTTP request
-can send logs. Echo programs have a client package for it, PHP apps a Monolog handler (both
-below). For senders that would rather keep a TCP connection open and write lines, such as
-Monolog's stock `LogEntriesHandler`, there is also the [line intake](#the-line-intake-tcp).
+Sediment speaks one protocol, its own, over two transports: `POST /api/ingest` (HTTP, batches,
+acknowledged) and the TCP line intake (one line per event, no answer). The server knows no
+logger. A client library or the ingester turns a logger's records into sediment events:
 
-## The token
+| You have | Use |
+|---|---|
+| Log files, or a program's stdout | [`sediment-ingest`](#sediment-ingest): `send`, `follow` or `pipe` |
+| PHP with Monolog 2 or 3 | [`sediment/monolog`](#php-with-monolog) (`client/php/`) |
+| An Echo program, a nexus app | [`sediment-client`](#echo) (`client/`), `sediment-client-nexus` |
+| Anything else that makes HTTP requests | [the protocol](#the-protocol), below; [curl](#curl) |
+
+## The protocol
+
+### The token
 
 Each producer sends with an **ingest token**. A token belongs to exactly one service, so the
 service is never part of the request body: the token decides it. Make one in the web UI
@@ -17,7 +25,26 @@ sediment token:create --service billing --name billing-prod-1
 
 Send it as `Authorization: Bearer sed_...`. An ingest token can send logs and do nothing else.
 
-## A batch
+### An event
+
+One JSON object:
+
+| Field | What |
+|---|---|
+| `t` | When it happened: RFC 3339 (`2026-12-17T00:00:23.435589+01:00`; a space for the `T` and a missing zone, taken as UTC, are fine too), or a unix number in seconds, milliseconds, microseconds or nanoseconds (told apart by size). Missing: when the server got it. |
+| `level` | `trace`, `debug`, `info`, `warn`, `error`, `fatal`; `warning`, `err`, `notice`, `critical`, `alert`, `emergency` and `panic` map to the nearest. Any other word is kept as it was, beside `info`. |
+| `msg` | The text, kept exactly, line breaks included. |
+| `trace` | Groups the events of one request, job or build. The UI and `get_trace` follow it. |
+| `instance` | The machine, pod or process it came from. |
+| `stream` | `stdout`, `stderr`, `app`, or anything else. |
+| `attrs` | An object of attributes. Strings, numbers, booleans, null, and nested objects and arrays are all kept as they are. |
+
+Every other member becomes an attribute too, so `{"msg": "x", "user": 42}` and
+`{"msg": "x", "attrs": {"user": 42}}` are the same event. No other names are read: `message`,
+`time` or a Monolog `context` arrive as attributes called that. Turning a logger's own shape into
+these fields is the client's job.
+
+### A batch
 
 ```http
 POST /api/ingest
@@ -27,9 +54,10 @@ Content-Type: application/json
 {
   "producer": "billing-prod-1",
   "batch": 4711,
+  "resource": {"instance": "web-1", "pid": 3121, "env": "prod", "version": "1.4.2"},
   "events": [
     {"t": "2026-12-16T10:00:00.123Z", "level": "error", "msg": "payment declined",
-     "trace": "req-3f9a", "instance": "web-1", "attrs": {"user": 42, "code": "card_declined"}},
+     "trace": "req-3f9a", "attrs": {"user": 42, "code": "card_declined"}},
     {"level": "info", "msg": "retrying", "trace": "req-3f9a", "attempt": 2}
   ]
 }
@@ -41,20 +69,20 @@ The answer comes once the batch is safe on disk (fsynced):
 {"accepted": 2, "first_seq": 1201, "last_seq": 1202, "duplicate": false}
 ```
 
-### Fields of an event
+`resource` is what every event of the batch shares, sent once instead of on every event:
+`instance`, `stream` and `trace` fill those fields of an event that has none, every other member
+becomes an attribute of each event that does not have it already. Clients put the host, the
+process and the program there.
 
-| Field | Also read from | What |
-|---|---|---|
-| `t` | `time`, `timestamp`, `ts` | When it happened: RFC 3339, or a unix number in seconds, milliseconds, microseconds or nanoseconds (told apart by size). Missing: when the server got it. |
-| `level` | `lvl`, `severity`, `sev` | `trace`, `debug`, `info`, `warn`, `error`, `fatal`. Any other word (`NOTICE`, `critical`) is kept as it was, beside the nearest of the six. |
-| `msg` | `message` | The text, kept exactly, line breaks included. |
-| `trace` | `trace_id`, `req`, `request_id` | Groups the events of one request, job or build. The UI and `get_trace` follow it. |
-| `instance` | `host` | The machine, pod or process. |
-| `stream` | | `stdout`, `stderr`, `app`, or anything else. |
-| `attrs` | | An object of attributes. Strings, numbers, booleans, null, and nested objects and arrays are all kept as they are. |
+Other shapes:
 
-Every other top-level field becomes an attribute too, so `{"msg": "x", "user": 42}` and
-`{"msg": "x", "attrs": {"user": 42}}` are the same event.
+- A bare JSON array of events, without producer, batch and resource.
+- NDJSON, one event per line, with `Content-Type: application/x-ndjson`. Producer, batch and
+  resource go in the `X-Sediment-Producer`, `X-Sediment-Batch` and `X-Sediment-Resource` (a JSON
+  object) headers.
+- Either one gzipped: `Content-Encoding: gzip`. Logs shrink five to ten times (repetitive error
+  logs far more), so on a slow link this is the biggest saving there is. `SEDIMENT_MAX_BATCH`
+  counts the inflated bytes.
 
 ### Producer and batch: sending twice is safe
 
@@ -63,40 +91,15 @@ and a random id written to a file once is better. `batch` is a number that is di
 batch from that producer. When a request fails or times out, **send the same body again, with the
 same producer and batch**. If the server already stored it, it answers `200` with
 `"duplicate": true` and stores nothing new. Retries are recognised for 24 hours
-(`SEDIMENT_DEDUP_WINDOW`).
+(`SEDIMENT_DEDUP_WINDOW`). Without `producer` and `batch`, every request is stored, so a retry
+after a lost answer can store the batch twice.
 
-Without `producer` and `batch`, every request is stored, so a retry after a lost answer can store
-the batch twice.
-
-### Other shapes
-
-- A bare JSON array of events, without producer and batch.
-- NDJSON, one event per line, with `Content-Type: application/x-ndjson`. Producer and batch go in
-  the `X-Sediment-Producer` and `X-Sediment-Batch` headers. A nexus app's log with
-  `NEXUS_LOG_FORMAT=json` is already in this shape:
-
-  ```sh
-  NEXUS_LOG_FORMAT=json ./app serve 2>&1 | curl -X POST https://logs.example.com/api/ingest \
-    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/x-ndjson' --data-binary @-
-  ```
-
-- Monolog's records as its `JsonFormatter` writes them: `datetime` is the time, `level_name` (or
-  Monolog's level number) the level, and `context` and `extra` become attributes, one per key. A
-  `trace`, `trace_id`, `request_id` or `req` in them, and the `uid` that Monolog's `UidProcessor`
-  puts in `extra`, becomes the trace.
-
-### Compressed bodies
-
-Send `Content-Encoding: gzip` and a gzipped body (any of the shapes above). Logs shrink five to
-ten times, so on a slow link this is the biggest saving there is. `SEDIMENT_MAX_BATCH` counts the
-inflated bytes.
-
-## Answers
+### Answers
 
 | Status | Meaning | What to do |
 |---|---|---|
 | `200` | Stored (or already stored: `duplicate`). | Next batch. |
-| `400` | Not JSON, or not a batch; the answer says where. | Fix the sender. Do not retry the same body. |
+| `400` | Not JSON, not a batch, a `resource` that is not an object, or a time that is not one; the answer says where. | Fix the sender. Do not retry the same body. |
 | `401`, `403` | No token, an unknown or revoked one, or a reader's token. | Fix the token. Keep the batch and retry later. |
 | `413` | One event is bigger than `SEDIMENT_MAX_EVENT` (1 MiB), or the batch bigger than `SEDIMENT_MAX_BATCH` (8 MiB, inflated when gzipped). `index` names the event. Nothing of the batch was stored, and nothing is ever cut short. | Split the batch, or shorten the event. |
 | `415` | A `Content-Encoding` other than `gzip`. | Send gzip, or nothing. |
@@ -104,123 +107,141 @@ inflated bytes.
 | `500` | The journal could not write. | Retry the same body later. |
 
 Retry with backoff: wait about half a second, double the wait after each failure up to about 30
-seconds, and add some randomness so many senders don't retry at the same moment.
+seconds, and add some randomness so many senders don't retry at the same moment. Keep batches
+between a few hundred KB and a few MB, and send one every second or so when there is traffic,
+rather than a request per line.
 
-Keep batches between a few hundred KB and a few MB. Send one every second or so when there is
-traffic, rather than a request per line.
+### Where an event came from
+
+Each event has its service (the token's), the time it happened and the time sediment accepted it.
+Its `instance` is what the event or its batch's resource says; when neither says anything, the
+server uses the producer name, else the sender's address. The clients fill the resource on their
+own: the host name and process (and the file, for the ingester; the SAPI, for PHP). Add what
+tells your deployments apart (`env`, `version`, `region`) as resource members.
+
+### Finding things later
+
+The trace and the attributes are what you filter by (`trace=req-3f9a`, `attr.campaign=58397`).
+Each stored block keeps a Bloom filter of its traces and attribute values (up to 128 bytes, not
+objects or arrays), and a query with a trace or attribute filter skips every block that cannot
+hold the value. "Everything about campaign 58397 over 90 days" therefore opens only the few
+blocks that mention it. Use the same names for the same things everywhere: `user`, `order`,
+`campaign`, `customer` for the business objects, `http.method`, `http.path`, `http.status` for a
+request, `exception.class`, `exception.file`, `exception.line` for an error.
 
 ## Secrets
 
-Mask secrets before they leave the sender: passwords, tokens, `Authorization` headers, cookies.
-The Echo client does that by key name. An admin can also add regular-expression rules per service
-(Admin → Services → Redaction). The server applies them before anything is written, so only the
-masked text is ever stored.
+Secrets are filtered before anything is written, at a level:
 
-## curl
+| Level | What is masked |
+|---|---|
+| `off` | Nothing. |
+| `quick` (default) | The values of secret-looking attribute keys, in nested objects and arrays too: a key that, with camelCase split, contains `password` or `secret`, or is or ends in `token`, `authorization`, `auth`, `cookie`, `api_key`, `apikey`, `private_key`, `session`, `credential(s)`, `signature`, `passwd`, `pwd` (`db_password`, `X-Api-Key`, `accessToken`). Reads keys only, so it costs next to nothing. |
+| `heavy` | Quick, and the message and every text value are searched for secrets written into the text: `token=`/`access_token=`/`password=`... in URLs and forms, `key: value` and `print_r`'s `[key] => value`, `"password": "..."` in JSON (escaped JSON too), `Bearer`/`Basic` credentials, the password in `user:pass@host`, JWTs, private key blocks, and AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic and sediment token shapes. Only the secret is replaced (`access_token=[redacted]`), so the text stays readable. Costs CPU on long messages: about 5 MB/s on one core for 35 KB PHP error lines. |
+
+Every client filters before an event leaves the process (`quick` by default), and the server
+filters again at each service's level (Admin → Services, or `PATCH /api/admin/services/{name}`
+with `{"filter": "heavy"}`). The same rules run everywhere (`client/filter/`, `sediment-filter`;
+the PHP client has its own port of them). A service's own redaction rules (POSIX regular
+expressions, Admin → Services → Redaction) apply on top at every level, `off` included.
+
+## sediment-ingest
+
+One binary (`client/ingest/`, `cd client/ingest && echoc build`) for logs that are files or a
+program's output:
 
 ```sh
-curl -sS -X POST https://logs.example.com/api/ingest \
-  -H "Authorization: Bearer $SEDIMENT_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"producer":"deploy-script","batch":'"$(date +%s%N)"',"events":[{"level":"info","msg":"deploy finished","attrs":{"version":"1.4.2"}}]}'
+# upload files as they are now, then exit; running it again stores nothing new (for 24 hours)
+sediment-ingest send /var/log/app/error-2026-12-15.log /var/log/app/error-2026-12-16.log
+
+# follow files as loggers write them, including files that appear later under the pattern
+sediment-ingest follow '/var/www/var/logs/error-*.log' --format monolog --filter heavy
+
+# a program's output; --tee passes it on to stdout
+NEXUS_LOG_FORMAT=json ./app serve 2>&1 | sediment-ingest pipe --tee
 ```
+
+The server and token come from `SEDIMENT_URL` and `SEDIMENT_TOKEN` (or `--url` and `--token`,
+which the process list shows). `--dry-run` prints the events as sediment JSON instead of sending
+them, which is the quickest way to see how a log will be read.
+
+| Option | Default | What |
+|---|---|---|
+| `--format` | `auto` | `sediment` (passed on as is), `json` (any logger's JSON: the usual names for the time, level, message, trace and host, numeric levels of syslog, pino, bunyan and Monolog, Monolog's `context`/`extra`), `monolog` (`LineFormatter` lines, their context and extra split out into attributes, and `JsonFormatter` lines), `text` (the line is the message; a leading time and a level word are read). `auto` decides per line. |
+| `--join` | `auto` | Lines that continue an event join it: after a Monolog line every line that is not one (stack traces), after any other line a line starting with a space or tab. `none`: one event a line. |
+| `--filter` | `quick` | `off`, `quick` or `heavy`, before sending. |
+| `--resource K=V` | | Added to every event (repeat it): `--resource env=prod --resource app=pjas`. |
+| `--extract K=REGEX` | | An attribute out of the message: the first group of the first match of the POSIX extended regular expression (repeat it). Numbers stay numbers. |
+| `--instance` | host name | The instance events name. |
+| `--state` | `~/.local/state/sediment-ingest/follow-<id>.json` | `follow`: where the offsets are kept. |
+| `--from` | `start` | `follow`: where a file seen for the first time is read from, `start` or `end`. |
+| `--batch-bytes` | 1048576 | Events per request, in bytes. |
+| `--spool` | | `pipe`: keep unsent batches in this folder across restarts. |
+| `--tee` | | `pipe`: copy the input to stdout as well. |
+
+What it adds on its own: the resource names the instance and the file (`log.file`), and a Monolog
+exception becomes `exception.class`, `exception.code`, `exception.file` and `exception.line`
+(the original text stays). A time it cannot read stays an attribute (`time`), and an event that
+alone would pass the server's 1 MiB is cut there, saying so.
+
+How it never loses or doubles a line: a batch is a range of a file's bytes, cut at an event's end,
+and numbered from that range (file, start, end), so the same bytes always make the same batch.
+`follow` writes the range to its state before sending and the new offset after the server
+acknowledged, so after a crash or a stop it sends exactly that range again and the server drops the
+copy. A batch the server refuses as malformed is reported and skipped; anything else is retried
+until it goes. `follow` keeps each file open, so a file renamed away is still read to its end, and
+a truncated file (`copytruncate`) is read again from its start. The last event of a file is sent
+once the file has been quiet for a second, because a stack trace may still be joining it. `pipe`
+goes through the Echo client instead: a slow or absent server never holds the program up, batches
+wait in memory (or in `--spool`), and the oldest are dropped when they pass 64 MiB.
+
+A systemd unit for `follow`:
+
+```ini
+[Unit]
+Description=sediment-ingest for PJAS
+After=network-online.target
+
+[Service]
+User=www-data
+Environment=SEDIMENT_URL=https://logs.example.com
+EnvironmentFile=/etc/sediment-ingest/pjas.env
+ExecStart=/usr/local/bin/sediment-ingest follow /var/www/var/logs/error-*.log --format monolog --filter heavy --state /var/lib/sediment-ingest/pjas.json --resource env=prod --resource app=pjas
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+(`pjas.env` holds `SEDIMENT_TOKEN=sed_...`, readable by root only; SIGTERM stops it cleanly.)
+
+`scripts/ingest-check.sh` runs `send`, `follow` (appends, a new daily file, a stack trace, a stop
+and restart, a truncation) and `pipe` against a real server.
 
 ## PHP with Monolog
 
-Two ways, both with Monolog 3:
-
-| | `SedimentHandler` (HTTPS) | `LogEntriesHandler` (line intake) |
-|---|---|---|
-| Package | `sediment/monolog` (`client/php/`) | none: it ships with Monolog |
-| A log call costs | an array append; one gzipped request per batch | one write on a socket that stays open |
-| Delivery | acknowledged, retried, stored once, spooled to disk while the server is away | no answer: what is in flight when the server crashes is lost |
-| Needs | HTTPS to sediment | the line intake on, TLS in front of it, port 443 |
-
-Take `SedimentHandler` unless you cannot add a package. Both work the same under PHP-FPM and in
-long-running workers (queue workers, Octane, RoadRunner).
-
-### SedimentHandler
-
-```sh
-composer require sediment/monolog
-```
+`sediment/monolog` (`client/php/`, Monolog 2 and 3, PHP 8.1+): `SedimentHandler` batches records
+in memory and sends one gzipped batch at the end of the request (or at 1000 records, 1 MiB, or
+when the oldest is a second old), retried with the same number and spooled to disk while the
+server is away. `SedimentFormatter` makes each record a sediment event (the exception as
+`exception.*` attributes), `RequestProcessor` puts the request id on every record as its trace
+(taken from `X-Request-Id`, else made, and sent back as the `X-Request-Id` response header) with
+`http.method`, `http.path` and `http.ip`, and `ScopeProcessor` adds what `Scope` holds (the order,
+campaign or user being worked on) to every record.
 
 ```php
-use Monolog\Logger;
-use Monolog\Processor\UidProcessor;
-use Sediment\Monolog\SedimentHandler;
-
 $log = new Logger('shop', [
-    new SedimentHandler('https://logs.example.com', getenv('SEDIMENT_TOKEN'), spool: '/var/tmp/sediment-spool'),
-], [new UidProcessor()]);
+    new SedimentHandler('https://logs.example.com', getenv('SEDIMENT_TOKEN'),
+        spool: '/var/tmp/sediment-spool', filter: 'heavy', resource: ['env' => 'prod']),
+], [new RequestProcessor(), new ScopeProcessor()]);
+
+Scope::set('user', $user->id);
+Scope::run(['campaign' => $campaign->id], fn () => $publisher->publish($campaign));
 ```
 
-Records collect in memory and go as one gzipped NDJSON request when 1000 are waiting, at 1 MiB,
-once the oldest is a second old, at the end of the PHP request, and when a worker resets its
-logger between jobs. Under PHP-FPM the last batch goes after the response (after
-`fastcgi_finish_request()`, which Symfony and Laravel call), and on PHP 8.5+ the connection and
-its TLS session are kept across requests, so a request pays no handshake. A batch that cannot be
-sent is retried with the same batch number (the server stores it once), then written to `spool`
-and sent first next time; without a spool it is dropped. Passwords, tokens, cookies and API keys
-in context and extra are masked by key name. The handler never throws into the app; trouble goes
-to PHP's error log once per kind. Its options are in `client/php/README.md`.
-
-Laravel, `config/logging.php` (the handler always sends JSON, so Laravel's formatter is ignored):
-
-```php
-'sediment' => [
-    'driver' => 'monolog',
-    'handler' => Sediment\Monolog\SedimentHandler::class,
-    'handler_with' => [
-        'url' => env('SEDIMENT_URL'),
-        'token' => env('SEDIMENT_TOKEN'),
-        'spool' => storage_path('sediment-spool'),
-    ],
-    'processors' => [Monolog\Processor\UidProcessor::class],
-    'level' => env('LOG_LEVEL', 'debug'),
-],
-```
-
-Symfony, `config/services.yaml` and `config/packages/monolog.yaml`:
-
-```yaml
-services:
-    Sediment\Monolog\SedimentHandler:
-        arguments:
-            $url: '%env(SEDIMENT_URL)%'
-            $token: '%env(SEDIMENT_TOKEN)%'
-            $spool: '%kernel.project_dir%/var/sediment-spool'
-
-monolog:
-    handlers:
-        sediment:
-            type: service
-            id: Sediment\Monolog\SedimentHandler
-```
-
-### LogEntriesHandler
-
-Monolog's own handler for the LogEntries protocol: one line per record, `<token> <record>`, on a
-TCP connection it keeps open (`persistent: true`, so each PHP-FPM worker keeps one across
-requests). It only ever connects to port 443 with TLS, or 80 without, so it needs the
-[line intake](#the-line-intake-tcp) behind a proxy on 443:
-
-```php
-use Monolog\Formatter\JsonFormatter;
-use Monolog\Handler\LogEntriesHandler;
-use Monolog\Handler\WhatFailureGroupHandler;
-
-$tcp = new LogEntriesHandler(getenv('SEDIMENT_TOKEN'), useSSL: true, host: 'intake.logs.example.com',
-    persistent: true, connectionTimeout: 1.0, writingTimeout: 1.0);
-$tcp->setFormatter(new JsonFormatter());
-// a socket that fails must not fail the request
-$log = new Logger('shop', [new WhatFailureGroupHandler([$tcp])], [new UidProcessor()]);
-```
-
-The `JsonFormatter` keeps context and extra as attributes; without it the line arrives as text
-and only its time, channel and level are read. Nothing masks secrets on this path except the
-server's redaction rules. A short `writingTimeout` matters: while the journal is busy the intake
-stops reading, and the write waits up to that long. Symfony's `logentries` handler type cannot
-set the host, so declare the handler as a service there (`type: service`).
+Laravel, Symfony, the TCP intake with Monolog's stock `LogEntriesHandler` and every option:
+[client/php/README.md](../client/php/README.md).
 
 ## PHP without Monolog
 
@@ -325,19 +346,23 @@ For senders that keep a connection open instead of making requests. Turn it on w
 `SEDIMENT_INTAKE=127.0.0.1:3291` (empty, the default, leaves it off) and write lines:
 
 ```
-sed_... {"message":"payment declined","level_name":"ERROR","context":{"user":42}}
-sed_... [2026-12-16T10:00:00+00:00] shop.ERROR: payment declined {"user":42} []
+sed_... {"t":"2026-12-16T10:00:00Z","level":"error","msg":"payment declined","attrs":{"user":42}}
+sed_... any other text is the message of an info event
 ```
 
-Each line is an ingest token, a space, and an event: a JSON object read like any event above, or
-a text line (a Monolog `LineFormatter` line gives its time, channel and level, anything else is
-an `info` message). Lines from every connection are grouped per service and journaled at 1000
-events, 1 MiB or 200 ms. Nothing is sent back. A line with a token that is not a valid ingest
-token, or longer than `SEDIMENT_MAX_EVENT`, is dropped and counted, and a connection that sends
-100 bad tokens is closed. While the journal is busy the intake stops reading, so a fast sender
-waits on its socket rather than losing lines. A clean stop reads every connection until it is
-quiet, journals what came and closes them, so senders that reconnect lose nothing; a crash loses
-what was not yet journaled. `SEDIMENT_INTAKE_CONNS` (1024) caps the open connections.
+Each line is an ingest token, a space, and an event: a sediment JSON event as above, or any other
+text. An event without an instance gets the sender's address. Lines from every connection are
+grouped per service and journaled at 1000 events, 1 MiB or 200 ms. Nothing is sent back, and
+there is no batch, so no resource and no deduplication: put what a resource would say into each
+event. A line with a token that is not a valid ingest token, or longer than `SEDIMENT_MAX_EVENT`,
+is dropped and counted, and a connection that sends 100 bad tokens is closed. While the journal is
+busy the intake stops reading, so a fast sender waits on its socket rather than losing lines. A
+clean stop reads every connection until it is quiet, journals what came and closes them, so
+senders that reconnect lose nothing; a crash loses what was not yet journaled.
+`SEDIMENT_INTAKE_CONNS` (1024) caps the open connections.
+
+Monolog's stock `LogEntriesHandler` writes exactly these lines once `SedimentFormatter` formats
+them (see [client/php/README.md](../client/php/README.md#the-tcp-intake)).
 
 The intake speaks plain TCP. Put TLS in front of it. With an address of its own, that is one
 `stream` server (`listen <ip>:443 ssl; proxy_pass 127.0.0.1:3291;`). To share port 443 with the
@@ -367,7 +392,10 @@ stream {
 
 ```echo
 // any Echo program: sediment-client (client/)
-$c = Sediment::Client::Client('https://logs.example.com', $token, spool: 'var/sediment-spool');
+$o = Sediment::Client::Options('https://logs.example.com', $token, spool: 'var/sediment-spool');
+$o->filter = .heavy;                       // quick by default
+$o->resource['env'] = 'prod';              // instance, pid and program are added on their own
+$c = Sediment::Client::Client($o);
 $e = Sediment::Client::Event('error', 'payment declined', trace: $requestId);
 $e->with('user', 42);
 $c->push($e);
@@ -382,3 +410,43 @@ The client batches on its own thread, retries each batch with the same number un
 takes it, and keeps unsent batches in a bounded spool. The spool is on disk with `spool`, so the
 batches survive a restart. When the spool is full the oldest batches are dropped and counted, or,
 with `Overflow::block`, `push` waits for room.
+
+## curl
+
+```sh
+curl -sS -X POST https://logs.example.com/api/ingest \
+  -H "Authorization: Bearer $SEDIMENT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"producer":"deploy-script","batch":'"$(date +%s%N)"',"resource":{"instance":"'"$(hostname)"'"},"events":[{"level":"info","msg":"deploy finished","attrs":{"version":"1.4.2"}}]}'
+```
+
+## Example: PJAS
+
+PJAS is a Hydrogen app on Monolog 2. Today it writes only errors, to
+`/var/www/var/logs/error-YYYY-MM-DD.log` (`LineFormatter`), with no request id. Two steps, the
+first without touching the app:
+
+1. **Its error files, now.** `sediment-ingest follow` on the server reads the daily files as they
+   are written, with the last 30 days on the first start. `--extract` lifts the ids the pipeline's
+   task dumps carry into attributes, so errors can be found by campaign, order or task:
+
+   ```sh
+   sediment-ingest follow '/var/www/var/logs/error-*.log' --format monolog --filter heavy \
+     --state /var/lib/sediment-ingest/pjas.json --resource env=prod --resource app=pjas \
+     --extract 'campaign=\[channel:protected\] => campaign:([0-9]+)' \
+     --extract 'order=\[channel:protected\] => job:([0-9]+)' \
+     --extract 'task=\[id:protected\] => ([0-9]+)' \
+     --extract 'campaign=campaigns[^0-9]{1,4}([0-9]+)'
+   ```
+
+   `heavy` keeps the activity service's `access_token` (in nearly every line of those files) out
+   of storage. On two real days (3,810 events, 116 MB) this stored 1.2 MB, a ratio of 94, and a
+   lookup of one campaign over all of it opened 2 of 111 blocks.
+
+2. **Everything, with request ids.** The PJAS branch `feature/sediment-logging` adds
+   `app/services/sediment.ctn`, turned on in `app.ctn.env`: `SedimentHandler` at info and up
+   (warnings and info reach sediment, not just errors), `RequestProcessor` and `ScopeProcessor`.
+   A request's id comes from `X-Request-Id` (nginx: `fastcgi_param HTTP_X_REQUEST_ID
+   $request_id;`) and goes back in the response header; its path names its `order`, `campaign`
+   or `customer`, the signed-in client its `client`, `user` and `customer_account`; a pipeline task
+   runs with the trace `task-<id>`, its `task`, `action`, and the `campaign` or `order` of its
+   channel. It needs `sediment/monolog` installed (`composer require`).

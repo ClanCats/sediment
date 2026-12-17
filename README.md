@@ -17,28 +17,42 @@ echoc build
 NEXUS_LISTEN=127.0.0.1:3290 ./ecobuild/sediment serve
 ```
 
-Send logs:
+Send logs, as sediment's protocol has them (one JSON object per event: `t`, `level`, `msg`,
+`trace`, `instance`, `stream`, `attrs`; a batch may carry a `resource` every event shares):
 
 ```sh
 curl -X POST localhost:3290/api/ingest -H "Authorization: Bearer $TOKEN" \
-  -d '{"producer":"host-1","batch":1,"events":[{"level":"error","msg":"boom","req":"r1","user":42}]}'
-
-# or a nexus app's JSON log, as it is
-NEXUS_LOG_FORMAT=json ./app serve 2>&1 | curl -X POST localhost:3290/api/ingest \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/x-ndjson' --data-binary @-
+  -d '{"producer":"host-1","batch":1,"resource":{"instance":"web-1"},"events":[{"level":"error","msg":"boom","trace":"r1","attrs":{"user":42}}]}'
 ```
 
-From another language: [docs/ingest.md](docs/ingest.md) (fields, retries, answers, gzip, curl and
-PHP). PHP apps with Monolog: the `sediment/monolog` handler in `client/php/` (batched, gzipped,
-deduplicated, spooled over HTTPS), or Monolog's stock `LogEntriesHandler` on the line intake
-(`SEDIMENT_INTAKE=127.0.0.1:3291`: one `<token> <event>` line per record on a TCP connection that
-stays open, TLS in front).
-From Echo: the client package in `client/` (`sediment-client`) and, for nexus apps, one line
-with `client/nexus` (`sediment-client-nexus`):
+The server knows no logger; clients turn their logger's records into events:
 
-```echo
-Sediment::Client::Nexus::Extension(),   // in Extensions.eco; then SEDIMENT_URL, SEDIMENT_TOKEN, SEDIMENT_SPOOL
-```
+- **Files and pipes**: `sediment-ingest` (`client/ingest/`) uploads finished files, follows files
+  a logger appends to (across rotation and truncation, resuming where it stopped without sending
+  twice), or reads a program's output on stdin. It reads sediment, JSON (pino, bunyan, zap, nexus,
+  Monolog's JSON...), Monolog `LineFormatter` and plain text, joins stack traces into their
+  event, and filters secrets before sending.
+
+  ```sh
+  sediment-ingest follow '/var/www/var/logs/error-*.log' --format monolog --filter heavy
+  NEXUS_LOG_FORMAT=json ./app serve 2>&1 | sediment-ingest pipe --tee
+  ```
+
+- **PHP with Monolog 2 or 3**: `sediment/monolog` (`client/php/`), a handler (batched, gzipped,
+  deduplicated, spooled over HTTPS), request id and scope processors, and a formatter that also
+  turns Monolog's stock `LogEntriesHandler` into a sender for the TCP line intake
+  (`SEDIMENT_INTAKE=127.0.0.1:3291`, TLS in front).
+- **Echo**: the client package in `client/` (`sediment-client`) and, for nexus apps, one line with
+  `client/nexus` (`sediment-client-nexus`):
+
+  ```echo
+  Sediment::Client::Nexus::Extension(),   // in Extensions.eco; then SEDIMENT_URL, SEDIMENT_TOKEN, SEDIMENT_SPOOL
+  ```
+
+Every client and the server filter secrets at a level, `off`, `quick` (values of secret-looking
+keys) or `heavy` (also tokens and passwords written into the text), with the same rules
+(`client/filter/`, `sediment-filter`). The protocol, the clients and their options:
+[docs/ingest.md](docs/ingest.md).
 
 Read them (`POST /api/auth/login` gives a browser token; `token:create --user` a personal one):
 
@@ -57,7 +71,7 @@ curl -N "localhost:3290/api/tail?sev=error" -H "Authorization: Bearer $USER_TOKE
 
 Open `http://127.0.0.1:3290/` and sign in: **Explore** (filters, paging as you scroll, an
 event's trace and the events around it, export, and a **Live** switch), **Services** (volume and
-compression per service), **Admin** (users, ingest tokens, retention/quota/redaction per service,
+compression per service), **Admin** (users, ingest tokens, retention/quota/filter level/redaction per service,
 server state) and **Settings** (personal tokens, connected apps).
 
 MCP: add `http://<host>/mcp` as a connector in Claude or another MCP client; it signs in through
