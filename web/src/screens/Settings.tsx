@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Copy, Plus, SignOut, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { errorText, signOut } from '@/lib/api'
+import { arrive, useNewIds } from '@/lib/motion'
 import { stamp } from '@/lib/format'
 import { useMe } from '@/lib/me'
 import { setTheme, theme, type Theme } from '@/lib/prefs'
@@ -79,13 +80,14 @@ export function Settings() {
 function Grants() {
   const grants = useGrants()
   const drop = useDropGrant()
+  const fresh = useNewIds(grants.data)
   if (grants.isLoading) return <Loading what="connected apps" />
   if (grants.isError) return <Failure error={grants.error} retry={() => grants.refetch()} />
   if (!grants.data?.length) return <p className="text-[12.5px] text-muted-foreground">None connected.</p>
   return (
     <ul className="divide-y divide-rule border-y border-rule">
-      {grants.data.map((g) => (
-        <li key={g.id} className="group flex items-center gap-3 py-2 text-[13px]">
+      {grants.data.map((g, i) => (
+        <li key={g.id} {...arrive(i, fresh.has(g.id), 'group flex items-center gap-3 py-2 text-[13px]')}>
           <span className="min-w-0 flex-1 truncate text-foreground">{g.name || g.client}</span>
           <span className="font-mono text-[11.5px] text-faint">used {stamp(g.used_at)}</span>
           <Button variant="ghost" size="sm" onClick={() => drop.mutate(g.id)}>
@@ -101,6 +103,7 @@ function Tokens() {
   const tokens = useTokens()
   const create = useCreateToken()
   const revoke = useRevokeToken()
+  const fresh = useNewIds(tokens.data)
   const [name, setName] = useState('')
   const [made, setMade] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -131,8 +134,8 @@ function Tokens() {
       {tokens.isError && <Failure error={tokens.error} retry={() => tokens.refetch()} />}
       {!!tokens.data?.length && (
         <ul className="max-w-[520px] divide-y divide-rule border-y border-rule">
-          {tokens.data.map((t) => (
-            <li key={t.id} className="group flex items-center gap-3 py-2 text-[13px]">
+          {tokens.data.map((t, i) => (
+            <li key={t.id} {...arrive(i, fresh.has(t.id), 'group flex items-center gap-3 py-2 text-[13px]')}>
               <span className="min-w-0 flex-1 truncate text-foreground">{t.name}</span>
               <span className="font-mono text-[11.5px] text-faint">{stamp(t.created_at)}</span>
               <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Revoke ${t.name}`} onClick={() => revoke.mutate(t.id)}>

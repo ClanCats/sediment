@@ -97,11 +97,17 @@ public class Users
     private CatalogTokens $tokens;
     private nexus::auth::Passwords $passwords;
 
-    public constructor(Catalog $catalog, CatalogTokens $tokens, nexus::auth::Passwords $passwords)
+    /**
+     * Told when a user's tokens all end, so nexus-oauth drops the user's grants too.
+     */
+    private nexus::auth::Endings $endings;
+
+    public constructor(Catalog $catalog, CatalogTokens $tokens, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings)
     {
         $this->catalog = $catalog;
         $this->tokens = $tokens;
         $this->passwords = $passwords;
+        $this->endings = $endings;
     }
 
     public function create(const string& $email, const string& $password, Role $role, const array<int64>& $services) : result<User, nexus::Problem>
@@ -203,8 +209,8 @@ public class Users
         string $hash = try $this->passwords->hash($password);
         array<sqlite::Value> $args = [.text($hash), .int($id)];
         try $this->catalog->write('UPDATE users SET pw_hash = ? WHERE id = ?', $args);
-        // every browser signed in as this user signs in again
-        return $this->tokens->removeAll(Subject::ofUser($id));
+        // every browser signed in as this user signs in again, and every connected assistant
+        return $this->endAll($id);
     }
 
     /**
@@ -232,7 +238,7 @@ public class Users
 
     public function remove(int64 $id) : status<nexus::Problem>
     {
-        try $this->tokens->removeAll(Subject::ofUser($id));
+        try $this->endAll($id);
         array<sqlite::Value> $args = [.int($id)];
         try $this->catalog->write('DELETE FROM users WHERE id = ?', $args);
         return .ok;
@@ -248,6 +254,18 @@ public class Users
         $s = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofUser($id), $name: $name, $createdAt: time::timestamp::now());
         try $this->tokens->create($s);
         return .ok($t->text());
+    }
+
+    /**
+     * Removes every token of user `$id` and says so on `Endings`, as `nexus::auth::Tokens::revokeAll`
+     * does: nexus-oauth listens and drops the user's grants, which a bare token delete would leave.
+     */
+    private function endAll(int64 $id) : status<nexus::Problem>
+    {
+        string $subject = Subject::ofUser($id);
+        try $this->tokens->removeAll($subject);
+        $this->endings->ended(nexus::auth::Ending::subject(nexus::auth::BearerGuard::NAME, $subject));
+        return .ok;
     }
 
     private function one(const string& $sql, const array<sqlite::Value>& $args) : result<User?, nexus::Problem>

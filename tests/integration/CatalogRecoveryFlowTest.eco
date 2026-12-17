@@ -128,7 +128,7 @@ internal struct Lost
     public static function messages(ecotest::http::Api $api) : string
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
-        json::Value $doc = $api->get('/api/events', query: $q)->status(200)->document();
+        json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
         string $out = '';
         foreach (($doc->get('events') ?? json::arr())->elements() as const &$e) {
             $out->append($e->get('message')?->asStr() ?? '?');
@@ -143,7 +143,7 @@ internal struct Lost
     public static function traced(ecotest::http::Api $api) : string
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'trace' => 'req-1'];
-        json::Value $doc = $api->get('/api/events', query: $q)->status(200)->document();
+        json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
         return ((($doc->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
     }
 }

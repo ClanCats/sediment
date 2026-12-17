@@ -1,5 +1,5 @@
 /**
- * Signing in and access: login, `/api/me`, personal tokens, and every admin route's answers to
+ * Signing in and access: login, `/v1/me`, personal tokens, and every admin route's answers to
  * what it refuses (unknown names and ids, out-of-range settings, taking away your own access).
  */
 
@@ -14,7 +14,7 @@ internal struct Access
     public static function login(World $w, const string& $email, const string& $password) : string
     {
         string $body = "{\"email\":\"{$email}\",\"password\":\"{$password}\"}";
-        return $w->app->api()->post('/api/auth/login', json: $body)->status(200)->document()->get('token')?->asStr() ?? '';
+        return $w->app->api()->post('/v1/auth/login', json: $body)->status(200)->document()->get('token')?->asStr() ?? '';
     }
 
     /**
@@ -39,7 +39,7 @@ internal struct Access
     public static function reader(World $w, const string& $email) : int64
     {
         string $body = "{\"email\":\"{$email}\",\"password\":\"reader password 1\",\"role\":\"reader\",\"services\":[\"billing\"]}";
-        return $w->api->post('/api/admin/users', json: $body)->status(201)->document()->get('id')?->asInt() ?? 0;
+        return $w->api->post('/v1/admin/users', json: $body)->status(201)->document()->get('id')?->asInt() ?? 0;
     }
 }
 
@@ -47,7 +47,7 @@ internal struct Access
 test health_answers_without_a_token
 {
     $w = World();
-    $w->app->api()->get('/api/health')->status(200)->json('ok', true);
+    $w->app->api()->get('/v1/health')->status(200)->json('ok', true);
     $w->stop();
 }
 
@@ -57,17 +57,17 @@ test login_gives_a_browser_token_for_the_right_password_only
     $w = World();
     string $token = Access::login($w, 'admin@example.com', 'test-password-1');
     expect($token->empty())->no();
-    $w->app->api()->bearer($token)->get('/api/me')->status(200)->json('email', 'admin@example.com')->json('role', 'admin');
+    $w->app->api()->bearer($token)->get('/v1/me')->status(200)->json('email', 'admin@example.com')->json('role', 'admin');
     // the email as it is typed: spaces around it and capitals
     string $again = Access::login($w, ' Admin@Example.COM ', 'test-password-1');
     expect($again->empty())->no();
     // a wrong password and an unknown email are answered alike
-    $w->app->api()->post('/api/auth/login', json: '{"email":"admin@example.com","password":"wrong password"}')->status(401)->has('bad_login');
-    $w->app->api()->post('/api/auth/login', json: '{"email":"nobody@example.com","password":"test-password-1"}')->status(401)->has('bad_login');
-    $w->app->api()->post('/api/auth/login', json: '{"email":"","password":""}')->status(422);
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"admin@example.com","password":"wrong password"}')->status(401)->has('bad_login');
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"nobody@example.com","password":"test-password-1"}')->status(401)->has('bad_login');
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"","password":""}')->status(422);
     // no token, a made-up one
-    $w->app->api()->get('/api/me')->status(401);
-    $w->app->api()->bearer('sed_not_a_token')->get('/api/me')->status(401);
+    $w->app->api()->get('/v1/me')->status(401);
+    $w->app->api()->bearer('sed_not_a_token')->get('/v1/me')->status(401);
     $w->stop();
 }
 
@@ -76,13 +76,13 @@ test me_lists_the_services_a_user_sees
 {
     $w = World();
     $w->send('{"events":[{"msg":"hi"}]}');
-    $w->api->post('/api/admin/services', json: '{"name":"search"}')->status(201);
+    $w->api->post('/v1/admin/services', json: '{"name":"search"}')->status(201);
     Access::reader($w, 'reader@example.com');
     string $token = Access::login($w, 'reader@example.com', 'reader password 1');
-    json::Value $me = $w->app->api()->bearer($token)->get('/api/me')->status(200)->document();
+    json::Value $me = $w->app->api()->bearer($token)->get('/v1/me')->status(200)->document();
     expect($me->get('role')?->asStr() ?? '')->is('reader');
     expect(json::dump($me->get('visible') ?? json::arr()))->is("[{$w->service('billing')}]");
-    json::Value $admin = $w->api->get('/api/me')->status(200)->document();
+    json::Value $admin = $w->api->get('/v1/me')->status(200)->document();
     expect(($admin->get('visible') ?? json::arr())->count())->is(2);
     $w->stop();
 }
@@ -91,29 +91,29 @@ test me_lists_the_services_a_user_sees
 test personal_tokens_are_made_listed_and_revoked_by_their_owner_only
 {
     $w = World();
-    json::Value $made = $w->api->post('/api/tokens', json: '{"name":"claude"}')->status(201)->document();
+    json::Value $made = $w->api->post('/v1/tokens', json: '{"name":"claude"}')->status(201)->document();
     string $text = $made->get('token')?->asStr() ?? '';
     expect($made->get('name')?->asStr() ?? '')->is('claude');
-    $w->app->api()->bearer($text)->get('/api/me')->status(200);
+    $w->app->api()->bearer($text)->get('/v1/me')->status(200);
     // a browser sign-in is not listed, the personal tokens are
     Access::login($w, 'admin@example.com', 'test-password-1');
-    json::Value $list = $w->api->get('/api/tokens')->status(200)->document();
+    json::Value $list = $w->api->get('/v1/tokens')->status(200)->document();
     string $names = json::dump($list);
     expect($names->contains('"name":"claude"'))->yes();
     expect($names->contains('"name":"web"'))->no();
-    string $id = Access::id($w->api, '/api/tokens', 'tokens', 'claude');
+    string $id = Access::id($w->api, '/v1/tokens', 'tokens', 'claude');
     expect($id->empty())->no();
     // someone else's token is not theirs to see or revoke
     Access::reader($w, 'reader@example.com');
     string $other = Access::login($w, 'reader@example.com', 'reader password 1');
     ecotest::http::Api $reader = $w->app->api()->bearer($other);
-    expect(json::dump($reader->get('/api/tokens')->status(200)->document())->contains('claude'))->no();
-    $reader->delete("/api/tokens/{$id}")->status(404);
-    $w->app->api()->bearer($text)->get('/api/me')->status(200);
-    $w->api->delete("/api/tokens/{$id}")->status(204);
-    $w->api->delete("/api/tokens/{$id}")->status(404);
-    $w->app->api()->bearer($text)->get('/api/me')->status(401);
-    $w->api->post('/api/tokens', json: '{"name":""}')->status(422);
+    expect(json::dump($reader->get('/v1/tokens')->status(200)->document())->contains('claude'))->no();
+    $reader->delete("/v1/tokens/{$id}")->status(404);
+    $w->app->api()->bearer($text)->get('/v1/me')->status(200);
+    $w->api->delete("/v1/tokens/{$id}")->status(204);
+    $w->api->delete("/v1/tokens/{$id}")->status(404);
+    $w->app->api()->bearer($text)->get('/v1/me')->status(401);
+    $w->api->post('/v1/tokens', json: '{"name":""}')->status(422);
     $w->stop();
 }
 
@@ -121,19 +121,19 @@ test personal_tokens_are_made_listed_and_revoked_by_their_owner_only
 test services_are_created_once_with_a_valid_name_and_changed_within_range
 {
     $w = World();
-    $w->api->post('/api/admin/services', json: '{"name":"search"}')->status(201)->json('name', 'search');
-    $w->api->post('/api/admin/services', json: '{"name":"search"}')->status(409);
-    $w->api->post('/api/admin/services', json: '{"name":"Bad Name"}')->status(422);
-    $w->api->post('/api/admin/services', json: '{"name":".hidden"}')->status(422);
-    $w->api->post('/api/admin/services', json: '{"name":""}')->status(422);
-    $w->api->patch('/api/admin/services/nope', json: '{"retention_days":3}')->status(404);
-    $w->api->patch('/api/admin/services/search', json: '{"retention_days":-1}')->status(422);
-    $w->api->patch('/api/admin/services/search', json: '{"retention_days":36501}')->status(422);
-    $w->api->patch('/api/admin/services/search', json: '{"quota_bytes_day":-5}')->status(422);
-    $w->api->patch('/api/admin/services/search', json: '{"retention_days":30,"quota_bytes_day":1000}')->status(200)->json('retention_days', 30)->json('quota_bytes_day', 1000);
+    $w->api->post('/v1/admin/services', json: '{"name":"search"}')->status(201)->json('name', 'search');
+    $w->api->post('/v1/admin/services', json: '{"name":"search"}')->status(409);
+    $w->api->post('/v1/admin/services', json: '{"name":"Bad Name"}')->status(422);
+    $w->api->post('/v1/admin/services', json: '{"name":".hidden"}')->status(422);
+    $w->api->post('/v1/admin/services', json: '{"name":""}')->status(422);
+    $w->api->patch('/v1/admin/services/nope', json: '{"retention_days":3}')->status(404);
+    $w->api->patch('/v1/admin/services/search', json: '{"retention_days":-1}')->status(422);
+    $w->api->patch('/v1/admin/services/search', json: '{"retention_days":36501}')->status(422);
+    $w->api->patch('/v1/admin/services/search', json: '{"quota_bytes_day":-5}')->status(422);
+    $w->api->patch('/v1/admin/services/search', json: '{"retention_days":30,"quota_bytes_day":1000}')->status(200)->json('retention_days', 30)->json('quota_bytes_day', 1000);
     // a refused change changes nothing
-    $w->api->patch('/api/admin/services/search', json: '{"retention_days":7,"quota_bytes_day":-1}')->status(422);
-    json::Value $services = $w->api->get('/api/services')->status(200)->document();
+    $w->api->patch('/v1/admin/services/search', json: '{"retention_days":7,"quota_bytes_day":-1}')->status(422);
+    json::Value $services = $w->api->get('/v1/services')->status(200)->document();
     expect(json::dump($services)->contains('"retention_days":30'))->yes();
     $w->stop();
 }
@@ -142,12 +142,12 @@ test services_are_created_once_with_a_valid_name_and_changed_within_range
 test users_are_refused_with_a_bad_role_email_or_password_and_made_once
 {
     $w = World();
-    $w->api->post('/api/admin/users', json: '{"email":"a@example.com","password":"a long enough password","role":"boss"}')->status(422);
-    $w->api->post('/api/admin/users', json: '{"email":"not-an-email","password":"a long enough password"}')->status(422);
-    $w->api->post('/api/admin/users', json: '{"email":"a@example.com","password":"short"}')->status(422);
-    $w->api->post('/api/admin/users', json: '{"email":" ADMIN@example.com ","password":"a long enough password"}')->status(409);
-    $w->api->post('/api/admin/users', json: '{"email":"a@example.com","password":"a long enough password"}')->status(201)->json('role', 'reader');
-    $w->api->post('/api/admin/users', json: '{"email":"A@Example.com","password":"a long enough password"}')->status(409);
+    $w->api->post('/v1/admin/users', json: '{"email":"a@example.com","password":"a long enough password","role":"boss"}')->status(422);
+    $w->api->post('/v1/admin/users', json: '{"email":"not-an-email","password":"a long enough password"}')->status(422);
+    $w->api->post('/v1/admin/users', json: '{"email":"a@example.com","password":"short"}')->status(422);
+    $w->api->post('/v1/admin/users', json: '{"email":" ADMIN@example.com ","password":"a long enough password"}')->status(409);
+    $w->api->post('/v1/admin/users', json: '{"email":"a@example.com","password":"a long enough password"}')->status(201)->json('role', 'reader');
+    $w->api->post('/v1/admin/users', json: '{"email":"A@Example.com","password":"a long enough password"}')->status(409);
     $w->stop();
 }
 
@@ -155,26 +155,26 @@ test users_are_refused_with_a_bad_role_email_or_password_and_made_once
 test admins_change_and_delete_users_but_never_themselves
 {
     $w = World();
-    $w->api->patch('/api/admin/users/999', json: '{"role":"admin"}')->status(404);
-    $w->api->delete('/api/admin/users/999')->status(404);
-    $w->api->delete('/api/admin/users/1')->status(409);
+    $w->api->patch('/v1/admin/users/999', json: '{"role":"admin"}')->status(404);
+    $w->api->delete('/v1/admin/users/999')->status(404);
+    $w->api->delete('/v1/admin/users/1')->status(409);
     int64 $id = Access::reader($w, 'reader@example.com');
-    $w->api->patch("/api/admin/users/{$id}", json: '{"services":["nope"]}')->status(422);
-    $w->api->patch("/api/admin/users/{$id}", json: '{"role":"boss"}')->status(422);
+    $w->api->patch("/v1/admin/users/{$id}", json: '{"services":["nope"]}')->status(422);
+    $w->api->patch("/v1/admin/users/{$id}", json: '{"role":"boss"}')->status(422);
     // a password change signs the user out everywhere
     string $before = Access::login($w, 'reader@example.com', 'reader password 1');
-    $w->app->api()->bearer($before)->get('/api/me')->status(200);
-    $w->api->patch("/api/admin/users/{$id}", json: '{"password":"a brand new password"}')->status(200);
-    $w->app->api()->bearer($before)->get('/api/me')->status(401);
-    $w->app->api()->post('/api/auth/login', json: '{"email":"reader@example.com","password":"reader password 1"}')->status(401);
+    $w->app->api()->bearer($before)->get('/v1/me')->status(200);
+    $w->api->patch("/v1/admin/users/{$id}", json: '{"password":"a brand new password"}')->status(200);
+    $w->app->api()->bearer($before)->get('/v1/me')->status(401);
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"reader@example.com","password":"reader password 1"}')->status(401);
     string $after = Access::login($w, 'reader@example.com', 'a brand new password');
     // made an admin, they see the admin routes
-    $w->api->patch("/api/admin/users/{$id}", json: '{"role":"admin"}')->status(200)->json('role', 'admin');
-    $w->app->api()->bearer($after)->get('/api/admin/users')->status(200);
+    $w->api->patch("/v1/admin/users/{$id}", json: '{"role":"admin"}')->status(200)->json('role', 'admin');
+    $w->app->api()->bearer($after)->get('/v1/admin/users')->status(200);
     // deleted, their tokens go with them
-    $w->api->delete("/api/admin/users/{$id}")->status(204);
-    $w->app->api()->bearer($after)->get('/api/me')->status(401);
-    $w->api->delete("/api/admin/users/{$id}")->status(404);
+    $w->api->delete("/v1/admin/users/{$id}")->status(204);
+    $w->app->api()->bearer($after)->get('/v1/me')->status(401);
+    $w->api->delete("/v1/admin/users/{$id}")->status(404);
     $w->stop();
 }
 
@@ -189,7 +189,7 @@ test a_token_whose_user_is_gone_is_refused
     guard $w->app->kernel->services->get<Catalog>()->write('DELETE FROM users WHERE id = ?', $args) else ($e) {
         die("{$e}");
     };
-    $w->app->api()->bearer($token)->get('/api/me')->status(403);
+    $w->app->api()->bearer($token)->get('/v1/me')->status(403);
     $w->stop();
 }
 
@@ -197,18 +197,18 @@ test a_token_whose_user_is_gone_is_refused
 test ingest_keys_are_revoked_by_id_and_personal_tokens_are_not_keys
 {
     $w = World();
-    $w->api->delete('/api/admin/keys/nope')->status(404);
-    $w->api->post('/api/tokens', json: '{"name":"mine"}')->status(201);
-    string $personal = Access::id($w->api, '/api/tokens', 'tokens', 'mine');
-    $w->api->delete("/api/admin/keys/{$personal}")->status(404);
-    $w->api->post('/api/admin/keys', json: '{"service":"Bad Name"}')->status(422);
+    $w->api->delete('/v1/admin/keys/nope')->status(404);
+    $w->api->post('/v1/tokens', json: '{"name":"mine"}')->status(201);
+    string $personal = Access::id($w->api, '/v1/tokens', 'tokens', 'mine');
+    $w->api->delete("/v1/admin/keys/{$personal}")->status(404);
+    $w->api->post('/v1/admin/keys', json: '{"service":"Bad Name"}')->status(422);
     // without a name, a key is named after its service
-    $w->api->post('/api/admin/keys', json: '{"service":"search"}')->status(201)->json('name', 'search');
-    string $key = Access::id($w->api, '/api/admin/keys', 'keys', 'search');
+    $w->api->post('/v1/admin/keys', json: '{"service":"search"}')->status(201)->json('name', 'search');
+    string $key = Access::id($w->api, '/v1/admin/keys', 'keys', 'search');
     expect($key->empty())->no();
-    $w->api->delete("/api/admin/keys/{$key}")->status(204);
-    $w->api->delete("/api/admin/keys/{$key}")->status(404);
+    $w->api->delete("/v1/admin/keys/{$key}")->status(204);
+    $w->api->delete("/v1/admin/keys/{$key}")->status(404);
     // admin routes need a signed-in user at all
-    $w->app->api()->get('/api/admin/users')->status(401);
+    $w->app->api()->get('/v1/admin/users')->status(401);
     $w->stop();
 }

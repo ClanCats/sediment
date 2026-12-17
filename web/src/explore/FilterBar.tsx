@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { CaretDown, MagnifyingGlass, Plus, TextAa, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { AddChip, chipClass } from '@/components/kit/chip'
+import { Ticks } from '@/components/kit/frame'
 import { RANGES, type Filters } from '@/lib/filters'
-import { useServices } from '@/lib/queries'
+import { useInstances, useServices } from '@/lib/queries'
 import { SEVERITIES, type Severity } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -13,8 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 /**
- * The Explore filters in one bar: services, time range (hidden while live), least severity, the
- * text to find, and trace and attribute chips.
+ * The Explore filters in one bar: services, hosts, time range (hidden while live), least severity,
+ * the text to find, and trace and attribute chips.
  */
 export function FilterBar({ value, onChange, live }: { value: Filters; onChange: (f: Filters) => void; live: boolean }) {
   const set = (p: Partial<Filters>) => onChange({ ...value, ...p })
@@ -25,6 +26,7 @@ export function FilterBar({ value, onChange, live }: { value: Filters; onChange:
     <div className="flex flex-none flex-col gap-2 border-b border-border px-4 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <ServicePicker value={value.services} onChange={(services) => set({ services })} />
+        <HostPicker services={value.services} value={value.instances} onChange={(instances) => set({ instances })} />
         {!live && (
           <Select value={value.range} onValueChange={(range) => set({ range })}>
             <SelectTrigger className="w-[160px]">
@@ -66,7 +68,8 @@ export function FilterBar({ value, onChange, live }: { value: Filters; onChange:
             set({ q })
           }}
         >
-          <div className="relative min-w-0 flex-1">
+          <div className="hud-ticks relative min-w-0 flex-1">
+            <Ticks />
             <MagnifyingGlass size={13} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint" />
             <Input className="h-7 pl-7 font-mono text-[12px]" placeholder="Find text in messages and attributes, Enter to search" value={q} onChange={(e) => setQ(e.target.value)} onBlur={() => q !== value.q && set({ q })} />
           </div>
@@ -87,10 +90,28 @@ export function FilterBar({ value, onChange, live }: { value: Filters; onChange:
 
 function ServicePicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const services = useServices()
-  const label = value.length === 0 ? 'All services' : value.length <= 2 ? value.join(', ') : `${value.length} services`
+  return <MultiPicker noun="service" items={services.data?.map((s) => s.name)} empty="No services yet." value={value} onChange={onChange} />
+}
+
+/** The hosts (the events' `instance`) the picked services sent from, or every service's. */
+function HostPicker({ services, value, onChange }: { services: string[]; value: string[]; onChange: (v: string[]) => void }) {
+  const instances = useInstances(services)
+  return <MultiPicker noun="host" items={instances.data?.map((i) => i.name)} empty="No hosts seen yet." value={value} onChange={onChange} />
+}
+
+/**
+ * A button saying which of `items` are picked ("All hosts", "web-1, web-2", "3 hosts") that opens
+ * a checklist of them. Picked values the list lacks (from a pasted link) stay listed, checked; a
+ * long list gets a field to narrow it.
+ */
+function MultiPicker({ noun, items, empty, value, onChange }: { noun: string; items: string[] | undefined; empty: string; value: string[]; onChange: (v: string[]) => void }) {
+  const [find, setFind] = useState('')
+  const all = [...value.filter((v) => !items?.includes(v)), ...(items ?? [])]
+  const shown = find ? all.filter((n) => n.toLowerCase().includes(find.toLowerCase())) : all
+  const label = value.length === 0 ? `All ${noun}s` : value.length <= 2 ? value.join(', ') : `${value.length} ${noun}s`
   const toggle = (name: string) => onChange(value.includes(name) ? value.filter((v) => v !== name) : [...value, name])
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => !open && setFind('')}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="max-w-[220px] justify-between gap-2">
           <span className="truncate">{label}</span>
@@ -98,18 +119,22 @@ function ServicePicker({ value, onChange }: { value: string[]; onChange: (v: str
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[240px] p-1">
+        {all.length > 15 && <Input autoFocus className="mb-1 h-7 font-mono text-[12px]" placeholder={`Find a ${noun}`} value={find} onChange={(e) => setFind(e.target.value)} />}
         <button className="flex h-7 w-full items-center rounded-xs px-2 text-left text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => onChange([])}>
-          All services
+          All {noun}s
         </button>
         <div className="my-1 h-px bg-border" />
         <div className="max-h-[300px] overflow-y-auto">
-          {(services.data ?? []).map((s) => (
-            <label key={s.id} className="flex h-7 cursor-pointer items-center gap-2 rounded-xs px-2 text-[12.5px] hover:bg-accent">
-              <Checkbox checked={value.includes(s.name)} onCheckedChange={() => toggle(s.name)} />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{s.name}</span>
+          {shown.map((name) => (
+            <label key={name} className="flex h-7 cursor-pointer items-center gap-2 rounded-xs px-2 text-[12.5px] hover:bg-accent">
+              <Checkbox checked={value.includes(name)} onCheckedChange={() => toggle(name)} />
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={name}>
+                {name}
+              </span>
             </label>
           ))}
-          {services.data?.length === 0 && <p className="px-2 py-1.5 text-[12px] text-muted-foreground">No services yet.</p>}
+          {items?.length === 0 && value.length === 0 && <p className="px-2 py-1.5 text-[12px] text-muted-foreground">{empty}</p>}
+          {find && shown.length === 0 && <p className="px-2 py-1.5 text-[12px] text-muted-foreground">No {noun} matches.</p>}
         </div>
       </PopoverContent>
     </Popover>
@@ -178,7 +203,7 @@ function Chips({ value, onChange }: { value: Filters; onChange: (f: Filters) => 
 
 function Chip({ label, value, onRemove }: { label: string; value: string; onRemove: () => void }) {
   return (
-    <span className={chipClass('active', 'pr-0.5 pl-1.5 font-mono text-[11.5px]')}>
+    <span className={chipClass('active', 'chip-print pr-0.5 pl-1.5 font-mono text-[11.5px]')}>
       <span className="text-faint">{label}</span>
       <span className="text-faint">=</span>
       <span className="max-w-[260px] truncate text-foreground">{value}</span>

@@ -25,7 +25,7 @@ public enum Sent
 }
 
 /**
- * Sends batches to `/api/ingest` and waits for each: gzipped, retried with backoff and jitter
+ * Sends batches to `/v1/ingest` and waits for each: gzipped, retried with backoff and jitter
  * until the server answers, with the same producer and batch number every time, so the server
  * stores a batch once however often it arrives.
  */

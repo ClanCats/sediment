@@ -149,11 +149,11 @@ internal class World
     }
 
     /**
-     * Sends `$body` (JSON) to /api/ingest; the answer's document.
+     * Sends `$body` (JSON) to /v1/ingest; the answer's document.
      */
     public function send(const string& $body) : json::Value
     {
-        return $this->ingest->post('/api/ingest', json: $body)->status(200)->document();
+        return $this->ingest->post('/v1/ingest', json: $body)->status(200)->document();
     }
 
     /**
@@ -162,7 +162,7 @@ internal class World
     public function events() : json::Value
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
-        json::Value $doc = $this->api->get('/api/events', query: $q)->status(200)->document();
+        json::Value $doc = $this->api->get('/v1/events', query: $q)->status(200)->document();
         return $doc->get('events') ?? json::arr();
     }
 }

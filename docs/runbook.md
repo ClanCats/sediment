@@ -61,7 +61,7 @@ as private as the logs.
 
 ## Watching it
 
-- `GET /api/health`: `{"ok":true}` while the process answers.
+- `GET /v1/health`: `{"ok":true}` while the process answers.
 - The Admin page, server tab: the write path, the journal queue, what is stored, the disk with its
   marks, what expired, the last compaction.
 - `GET /metrics` with an admin token (`sediment token:create --user you@example.com --name

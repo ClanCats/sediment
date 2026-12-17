@@ -1,26 +1,33 @@
-import { Copy, Crosshair, FunnelSimple, Path, X } from '@phosphor-icons/react'
+import { useEffect, useState } from 'react'
+import { Check, Copy, Crosshair, FunnelSimple, Path, X } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { attrText } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import type { LogEvent } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Sev } from '@/components/kit/Sev'
 
 /**
  * One event in full: the whole message as it was sent, its fields and attributes, and the ways
- * on from it: its trace, the events around it, filtering by one of its attributes.
+ * on from it: its trace, the events around it, filtering by its host or one of its attributes. It scans in
+ * when opened, shuts while `leaving`, and its body crossfades when another event is picked.
  */
 export function EventDetail({
   event,
+  leaving = false,
   onClose,
   onTrace,
   onContext,
   onAttr,
+  onHost,
 }: {
   event: LogEvent
+  leaving?: boolean
   onClose: () => void
   onTrace: (e: LogEvent) => void
   onContext: (e: LogEvent) => void
   onAttr: (key: string, value: string) => void
+  onHost: (host: string) => void
 }) {
   const fields: [string, string | undefined][] = [
     ['time', event.t],
@@ -28,28 +35,35 @@ export function EventDetail({
     ['service', event.service],
     ['seq', String(event.seq)],
     ['level', event.level],
-    ['instance', event.instance],
+    ['host', event.instance],
     ['stream', event.stream],
     ['trace', event.trace],
   ]
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1200)
+    return () => clearTimeout(t)
+  }, [copied])
   const copy = () => {
     void navigator.clipboard.writeText(JSON.stringify(event, null, 2))
+    setCopied(true)
     toast.success('Copied the event as JSON')
   }
   return (
-    <aside className="flex w-[460px] flex-none flex-col border-l border-border bg-background max-lg:w-[380px]" aria-label="Event">
+    <aside className={cn('relative flex w-[460px] flex-none flex-col border-l border-border bg-background max-lg:w-[380px]', leaving ? 'scan-out' : 'scan-in scan-edge')} aria-label="Event">
       <div className="flex h-10 flex-none items-center gap-2 border-b border-border pr-2 pl-4">
         <Sev value={event.severity} />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">{event.service}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Copy as JSON" onClick={copy}>
-          <Copy size={14} />
+          {copied ? <Check size={14} className="fade text-positive" /> : <Copy size={14} />}
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
           <X size={14} />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <pre className="mb-4 max-h-[340px] overflow-auto rounded-xs border border-border bg-code p-3 font-mono text-[12px] leading-[1.55] break-words whitespace-pre-wrap text-foreground">{event.message || ' '}</pre>
+      <div key={event.seq} className="fade min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <pre className="scan-in mb-4 max-h-[340px] overflow-auto rounded-xs border border-border bg-code p-3 font-mono text-[12px] leading-[1.55] break-words whitespace-pre-wrap text-foreground">{event.message || ' '}</pre>
         <div className="mb-5 flex flex-wrap gap-1.5">
           {event.trace && (
             <Button variant="outline" size="sm" onClick={() => onTrace(event)}>
@@ -65,9 +79,14 @@ export function EventDetail({
           {fields
             .filter(([, v]) => v)
             .map(([k, v]) => (
-              <div key={k} className="flex gap-3 border-b border-rule py-1">
+              <div key={k} className="group flex items-start gap-3 border-b border-rule py-1">
                 <dt className="w-[72px] flex-none text-faint">{k}</dt>
                 <dd className="min-w-0 flex-1 break-all text-foreground">{v}</dd>
+                {k === 'host' && v && (
+                  <button className="reveal flex size-5 flex-none items-center justify-center rounded-xs text-faint hover:bg-accent hover:text-foreground" aria-label="Filter by this host" title="Filter by this host" onClick={() => onHost(v)}>
+                    <FunnelSimple size={12} />
+                  </button>
+                )}
               </div>
             ))}
         </dl>

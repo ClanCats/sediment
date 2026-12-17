@@ -14,6 +14,6 @@ public class IngestProvider : nexus::Provider
     {
         $app->bind<RequireProducer>(shared: (Container $c) => RequireProducer($c->get<nexus::auth::Guards>()));
         $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>()))
-            ->route([.post], '/api/ingest');
+            ->route([.post], '/v1/ingest');
     }
 }

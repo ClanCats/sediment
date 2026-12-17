@@ -106,7 +106,7 @@ test an_assistant_connects_reads_logs_and_refreshes_once_per_token
     // the access token reads as the admin who said yes
     Connect::services($w, $access)->status(200)->has('billing');
     // and is no key for the REST API's ingest
-    $w->app->api()->bearer($access)->post('/api/ingest', json: '{"events":[{"msg":"x"}]}')->status(401);
+    $w->app->api()->bearer($access)->post('/v1/ingest', json: '{"events":[{"msg":"x"}]}')->status(401);
     // a refresh token is spent by its first use; reusing it ends the grant
     Reply $next = Connect::refresh($w, $client, $refresh)->status(200);
     string $access2 = $next->capture('$.access_token');
@@ -152,8 +152,8 @@ test grants_are_listed_revoked_and_kept_across_a_restart
 test an_assistant_of_a_deleted_user_reads_nothing
 {
     $w = World();
-    $w->api->post('/api/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"admin"}')->status(201);
-    string $login = $w->app->api()->post('/api/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.token');
+    $w->api->post('/v1/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"admin"}')->status(201);
+    string $login = $w->app->api()->post('/v1/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.token');
     // the second admin connects an assistant
     string $client = Connect::register($w);
     string $challenge = Pkce::challenge(VERIFIER);
@@ -166,9 +166,35 @@ test an_assistant_of_a_deleted_user_reads_nothing
     Reply $pair = Connect::trade($w, $client, $back)->status(200);
     string $access = $pair->capture('$.access_token');
     Connect::services($w, $access)->status(200)->json('$.result.isError', false);
-    string $who = $w->app->api()->bearer($login)->get('/api/me')->status(200)->capture('$.id');
-    $w->api->delete("/api/admin/users/{$who}")->status(204);
+    string $who = $w->app->api()->bearer($login)->get('/v1/me')->status(200)->capture('$.id');
+    $w->api->delete("/v1/admin/users/{$who}")->status(204);
     // the grant went with the user: its access token is refused, its refresh token mints nothing
+    Connect::services($w, $access)->status(401);
+    Connect::refresh($w, $client, $pair->capture('$.refresh_token'))->status(400);
+    $w->stop();
+}
+
+#[group: "integration"]
+test an_assistant_of_a_user_whose_password_changed_reads_nothing
+{
+    $w = World();
+    $w->api->post('/v1/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"reader"}')->status(201);
+    string $login = $w->app->api()->post('/v1/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.token');
+    string $client = Connect::register($w);
+    string $challenge = Pkce::challenge(VERIFIER);
+    string $redirect = nexus::Percent::encode(REDIRECT);
+    string $consent = $w->app->api()->get("/oauth/authorize?response_type=code&client_id={$client}&redirect_uri={$redirect}&code_challenge={$challenge}&code_challenge_method=S256&state=s1&resource=http%3A%2F%2Fapp%2Fmcp")->status(302)->capture(header: 'Location');
+    string $id = Connect::param($consent, 'request');
+    json::Value $yes = json::object();
+    $yes['allow'] = json::bool(true);
+    string $back = $w->app->api()->bearer($login)->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
+    Reply $pair = Connect::trade($w, $client, $back)->status(200);
+    string $access = $pair->capture('$.access_token');
+    Connect::services($w, $access)->status(200)->json('$.result.isError', false);
+    string $who = $w->app->api()->bearer($login)->get('/v1/me')->status(200)->capture('$.id');
+    $w->api->patch("/v1/admin/users/{$who}", json: '{"password":"another password 2"}')->status(200);
+    // a new password signs the user out everywhere: the browser, and the assistant's grant
+    $w->app->api()->bearer($login)->get('/v1/me')->status(401);
     Connect::services($w, $access)->status(401);
     Connect::refresh($w, $client, $pair->capture('$.refresh_token'))->status(400);
     $w->stop();

@@ -47,7 +47,7 @@ internal function stored(World $w, const string& $name, usize $n) : json::Value
     json::Value $events = json::arr();
     int32 $tries = 0;
     while ($tries < 1000) {
-        json::Value $doc = $w->api->get('/api/events', query: $q)->status(200)->document();
+        json::Value $doc = $w->api->get('/v1/events', query: $q)->status(200)->document();
         $events = $doc->get('events') ?? json::arr();
         if (($events->asArray()?->count() ?? 0) >= $n) {
             return $events;
@@ -154,5 +154,37 @@ test a_sender_of_too_many_bad_tokens_is_cut_off
     $i->stop();
     expect($i->stats()->badToken)->is(100 as int64);
     expect($i->stats()->stored)->is(0 as int64);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_token_revoked_while_connected_stops_working
+{
+    World $w = World();
+    Keys $keys = $w->app->kernel->services->get<Keys>();
+    string $shop = guard $keys->issue('shop', 'intake') else {
+        die('no shop token');
+    };
+    LineIntake $i = intake($w, 300);
+    $i->recheckMs = 50;
+    tcp::Stream $s = dial($i);
+    put($s, "{$shop} {\"msg\":\"before\"}\n");
+    thread::sleep(100);
+    nexus::auth::Token $t = guard nexus::auth::Token::parse('sed', $shop) else {
+        die('not a token');
+    };
+    guard $w->app->kernel->services->get<Sediment::Auth::CatalogTokens>()->remove($t->id) else {
+        die('not revoked');
+    };
+    thread::sleep(100);
+    put($s, "{$shop} {\"msg\":\"after\"}\n");
+    thread::sleep(100);
+    $s->close();
+    thread::sleep(300);
+    $i->stop();
+    IntakeStats $st = $i->stats();
+    expect($st->lines)->is(2 as int64);
+    expect($st->stored)->is(1 as int64);
+    expect($st->badToken)->is(1 as int64);
     $w->stop();
 }

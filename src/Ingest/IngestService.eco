@@ -1,6 +1,6 @@
 namespace Sediment::Ingest;
 
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{Clock, Event};
 use Sediment::Config::SedimentConfig;
 use Sediment::Journal::{Ack, Journal, Record, Refusal};
@@ -25,6 +25,11 @@ public struct Accepted
 public enum IngestError
 {
     case tooLarge(int64 $index, int64 $size, int64 $limit);
+
+    /**
+     * The batch's resource, given to each of its `$events`, would add more than `$limit` bytes.
+     */
+    case resourceTooLarge(int64 $events, int64 $size, int64 $limit);
     case bad(string $why);
     case busy;
     case down;
@@ -46,7 +51,7 @@ public enum IngestError
  * where an event without an instance came from (the producer, else the sender's address), checks
  * every event's size (refusing, never truncating), filters secrets at the service's level and
  * with its rules, resolves the producer, and hands the batch to the journal, answering once it is
- * durable.
+ * durable. The instances (hosts) of an accepted batch are noted for Explore's host picker.
  */
 #[atomic]
 public class IngestService
@@ -54,6 +59,7 @@ public class IngestService
     private Engine $engine;
     private Directory $directory;
     private Producers $producers;
+    private Instances $instances;
     private Redactor $redactor;
     private Quotas $quotas;
     private Metrics $metrics;
@@ -64,13 +70,14 @@ public class IngestService
      */
     public const usize $maxBatch;
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config)
     {
         $this->quotas = $quotas;
         $this->metrics = $metrics;
         $this->engine = $engine;
         $this->directory = $directory;
         $this->producers = $producers;
+        $this->instances = $instances;
         $this->redactor = $redactor;
         $this->maxEvent = $config->maxEvent;
         $this->maxBatch = SedimentConfig::BATCH as usize;
@@ -110,6 +117,9 @@ public class IngestService
                     .tooLarge($index, $size, $limit) => {
                         $this->metrics->tooLarge->add(1);
                     },
+                    .resourceTooLarge($events, $size, $limit) => {
+                        $this->metrics->tooLarge->add(1);
+                    },
                     .bad($why) => {
                         $this->metrics->bad->add(1);
                     },
@@ -140,7 +150,15 @@ public class IngestService
         };
         if ($batch->resource != null) {
             json::Value $resource = guard $batch->resource;
-            Parse::apply($batch->events, $resource);
+            Spread $spread = Parse::spread($resource);
+            // what the resource adds is counted before it is added: a small resource on millions
+            // of empty events would otherwise grow far past any batch limit
+            usize $each = $spread->weight();
+            usize $n = $batch->events->count();
+            if ($n > 0 && $each > $this->maxBatch / $n) {
+                return .error(.resourceTooLarge($n as int64, $each as int64, $this->maxBatch as int64));
+            }
+            Parse::give($batch->events, $spread);
         }
         string $from = $batch->producer;
         if ($from->empty()) {
@@ -177,6 +195,19 @@ public class IngestService
             };
         };
         array<Event> $events = mv $batch->events;
+        // a batch is nearly always from one instance; the journal takes the events, so they are
+        // read now and noted once it accepted them; a batch naming many notes only the first few
+        array<string> $hosts = [];
+        map<string, bool> $named = map<string, bool>();
+        foreach ($events as const &$e) {
+            if ($hosts->count() >= Instances::PER_BATCH) {
+                break;
+            }
+            if (!$e->instance->empty() && !$named->has($e->instance)) {
+                $named[$e->instance] = true;
+                $hosts[] = $e->instance;
+            }
+        }
         int64 $redactions = $this->redactor->apply($serviceId, $service->filter, $service->redact, $events);
         int64 $count = $events->count() as int64;
         $journal = guard $this->engine->journal() else {
@@ -202,6 +233,8 @@ public class IngestService
         if (!$ack->duplicate) {
             $this->engine->tally()->add($serviceId, $today, $redactions);
             $this->quotas->add($serviceId, $today, $weight);
+            // only a convenience for the picker: a write that fails is tried with the next batch
+            status<CatalogError> $noted = $this->instances->seenAll($serviceId, $hosts);
         }
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions, $weight));
     }
@@ -213,6 +246,7 @@ public function from(const Sediment::Ingest::IngestError& $e) : string
 {
     return match ($e) {
         .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
+        .resourceTooLarge($events, $size, $limit) => "the resource, {$size} bytes on each of {$events} events, comes to more than {$limit}",
         .bad($why) => $why,
         .busy => 'busy',
         .down => 'ingestion is not running',

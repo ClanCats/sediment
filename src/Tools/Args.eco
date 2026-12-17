@@ -41,6 +41,12 @@ public struct SearchArgs
     public string $trace = '';
 
     /**
+     * Instances (hosts) to keep, comma separated: an event's `instance`. Every instance when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $instance = '';
+
+    /**
      * A substring of the message or of a text attribute; case ignored unless `exact`.
      */
     #[nexus::rule: { max: 500 }]
@@ -149,6 +155,12 @@ public struct RecentArgs
     public string $q = '';
 
     public string $trace = '';
+
+    /**
+     * Instances (hosts) to keep, comma separated: an event's `instance`. Every instance when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $instance = '';
 
     /**
      * How many, 1 to 500.

@@ -28,9 +28,9 @@ echoc build
 if [ ! -f "$ENV" ]; then
     echo "== first run: admin and ingest token"
     mkdir -p "$SEDIMENT_DATA"
-    $S user:create --email dev@example.test --password 'dev password 123' --admin >/dev/null
+    $S user:create --email dev@example.test --password devpassword --admin >/dev/null
     TOKEN=$($S token:create --service dev --name dev | tail -1)
-    printf 'DEV_EMAIL=dev@example.test\nDEV_PASSWORD=%s\nTOKEN=%s\n' "'dev password 123'" "$TOKEN" >"$ENV"
+    printf 'DEV_EMAIL=dev@example.test\nDEV_PASSWORD=devpassword\nTOKEN=%s\n' "$TOKEN" >"$ENV"
 fi
 # shellcheck disable=SC1090
 source "$ENV"
@@ -57,7 +57,7 @@ $([ "$WEB" = 1 ] && echo "  web      http://localhost:5173   (hot reload)")
   login    $DEV_EMAIL / $DEV_PASSWORD
   token    $TOKEN   (service dev, in $ENV)
 
-  curl -X POST $URL/api/ingest -H "Authorization: Bearer \$TOKEN" \\
+  curl -X POST $URL/v1/ingest -H "Authorization: Bearer \$TOKEN" \\
     -d '{"producer":"dev","batch":1,"events":[{"level":"info","msg":"hello"}]}'
 
 EOF

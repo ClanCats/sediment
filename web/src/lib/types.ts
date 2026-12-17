@@ -27,6 +27,9 @@ export type LogEvent = {
   attrs: Record<string, unknown>
 }
 
+/** A host (an events' `instance`) a service sent from, and when it last did. */
+export type Instance = { name: string; last_seen: string | null }
+
 export type EventPage = {
   events: LogEvent[]
   next: string | null

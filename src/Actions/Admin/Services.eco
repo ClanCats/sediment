@@ -6,7 +6,7 @@ use Sediment::Inputs::{NewService, ServiceChange};
 use Sediment::Services::{Directory, Service};
 
 /**
- * `POST /api/admin/services`: makes a service (an ingest token for an unknown one makes it too).
+ * `POST /v1/admin/services`: makes a service (an ingest token for an unknown one makes it too).
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class CreateService : nexus::Action
@@ -34,7 +34,7 @@ public class CreateService : nexus::Action
 }
 
 /**
- * `PATCH /api/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled
+ * `PATCH /v1/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled
  * before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply
  * to batches accepted from now on.
  */

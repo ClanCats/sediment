@@ -1,0 +1,28 @@
+/**
+ * What `Query::matches` keeps.
+ */
+
+use ecotest::expect;
+use Sediment::Codec::Event;
+use Sediment::Query::Query;
+
+internal function sentFrom(const string& $instance) : Event
+{
+    $e = Event();
+    $e->instance = $instance;
+    $e->message = 'hello';
+    return $e;
+}
+
+#[group: "unit"]
+test an_instance_filter_keeps_only_the_instances_it_names
+{
+    $q = Query();
+    expect($q->matches(sentFrom('web-1'), ''))->yes();
+    expect($q->matches(sentFrom(''), ''))->yes();
+    $q->instances = ['web-1', 'web-2'];
+    expect($q->matches(sentFrom('web-1'), ''))->yes();
+    expect($q->matches(sentFrom('web-2'), ''))->yes();
+    expect($q->matches(sentFrom('web-3'), ''))->no();
+    expect($q->matches(sentFrom(''), ''))->no();
+}

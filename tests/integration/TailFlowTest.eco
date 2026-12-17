@@ -71,7 +71,7 @@ test a_tail_says_hello_then_sends_the_backlog_and_every_new_event
 {
     $w = World();
     int64 $last = $w->send('{"events":[{"msg":"a1"},{"msg":"a2"},{"msg":"a3"}]}')->get('last_seq')?->asInt() ?? 0;
-    TestEventStream $s = Tails::open($w, '/api/tail?service=billing&backlog=2', $w->userToken);
+    TestEventStream $s = Tails::open($w, '/v1/tail?service=billing&backlog=2', $w->userToken);
     expect($s->opened())->yes();
     expect($s->events()->empty())->no();
     nexus::ServerEvent $first = $s->events()[0];
@@ -93,10 +93,10 @@ test a_tail_says_hello_then_sends_the_backlog_and_every_new_event
 test a_tail_sends_only_what_its_filters_want
 {
     $w = World();
-    TestEventStream $sev = Tails::open($w, '/api/tail?service=billing&sev=error&backlog=0', $w->userToken);
-    TestEventStream $attr = Tails::open($w, '/api/tail?service=billing&attr.user=42&backlog=0', $w->userToken);
-    TestEventStream $text = Tails::open($w, '/api/tail?service=billing&q=refund&backlog=0', $w->userToken);
-    TestEventStream $trace = Tails::open($w, '/api/tail?service=billing&trace=r9&backlog=0', $w->userToken);
+    TestEventStream $sev = Tails::open($w, '/v1/tail?service=billing&sev=error&backlog=0', $w->userToken);
+    TestEventStream $attr = Tails::open($w, '/v1/tail?service=billing&attr.user=42&backlog=0', $w->userToken);
+    TestEventStream $text = Tails::open($w, '/v1/tail?service=billing&q=refund&backlog=0', $w->userToken);
+    TestEventStream $trace = Tails::open($w, '/v1/tail?service=billing&trace=r9&backlog=0', $w->userToken);
     $w->send('{"events":[{"msg":"charge failed","level":"error","attrs":{"user":7}},{"msg":"refund sent","attrs":{"user":42}},{"msg":"ok","trace":"r9"},{"msg":"refund failed","level":"error","trace":"r9","attrs":{"user":42}}]}');
     expect(str::join(Tails::logs($w, $sev, 2), ','))->is('charge failed,refund failed');
     expect(str::join(Tails::logs($w, $attr, 2), ','))->is('refund sent,refund failed');
@@ -113,11 +113,11 @@ test a_tail_resumes_after_the_last_event_id_without_repeating
     int64 $first = $ack->get('first_seq')?->asInt() ?? 0;
     // the client saw r1 and r2, then lost its connection
     map<string, string> $h = ['Authorization' => "Bearer {$w->userToken}", 'Last-Event-ID' => "{$first + 1}"];
-    TestEventStream $resumed = $w->app->events('/api/tail?service=billing', $h);
+    TestEventStream $resumed = $w->app->events('/v1/tail?service=billing', $h);
     expect(str::join(Tails::logs($w, $resumed, 2), ','))->is('r3,r4');
     // no gap: the ring still reaches back that far
     expect($resumed->named('gap')->count())->is(0);
-    TestEventStream $after = Tails::open($w, "/api/tail?service=billing&after={$first + 2}", $w->userToken);
+    TestEventStream $after = Tails::open($w, "/v1/tail?service=billing&after={$first + 2}", $w->userToken);
     expect(str::join(Tails::logs($w, $after, 1), ','))->is('r4');
     $w->stop();
 }
@@ -132,7 +132,7 @@ test a_tail_resuming_from_before_a_restart_gets_a_gap_first
     // what App.start says (TestApp never runs it): everything before this run is not in the ring
     Tails::feed($w)->floor($w->engine()->began() - 1);
     $w->send('{"events":[{"msg":"g3"}]}');
-    TestEventStream $s = Tails::open($w, '/api/tail?service=billing&after=1', $w->userToken);
+    TestEventStream $s = Tails::open($w, '/v1/tail?service=billing&after=1', $w->userToken);
     expect(str::join(Tails::logs($w, $s, 1), ','))->is('g3');
     array<nexus::ServerEvent> $all = $s->events();
     expect($all[0]->event ?? '')->is('hello');
@@ -141,7 +141,7 @@ test a_tail_resuming_from_before_a_restart_gets_a_gap_first
     expect($gap->get('after')?->asInt() ?? 0)->is(1);
     expect($gap->get('floor')?->asInt() ?? 0)->is($last);
     // a client that saw everything before the restart gets no gap
-    TestEventStream $caught = Tails::open($w, "/api/tail?service=billing&after={$last}", $w->userToken);
+    TestEventStream $caught = Tails::open($w, "/v1/tail?service=billing&after={$last}", $w->userToken);
     expect(str::join(Tails::logs($w, $caught, 1), ','))->is('g3');
     expect($caught->named('gap')->count())->is(0);
     $w->stop();
@@ -162,7 +162,7 @@ test a_tail_resuming_from_events_the_ring_evicted_gets_a_gap_and_the_rest
         $i++;
     }
     int64 $last = $w->send("{\"events\":[{$events}]}")->get('last_seq')?->asInt() ?? 0;
-    TestEventStream $s = Tails::open($w, '/api/tail?service=billing&after=1', $w->userToken);
+    TestEventStream $s = Tails::open($w, '/v1/tail?service=billing&after=1', $w->userToken);
     array<string> $got = Tails::logs($w, $s, 1);
     array<nexus::ServerEvent> $gaps = $s->named('gap');
     expect($gaps->count())->is(1);
@@ -189,13 +189,13 @@ test a_tail_backlog_is_at_most_a_thousand_events
         $i++;
     }
     $w->send("{\"events\":[{$events}]}");
-    TestEventStream $s = Tails::open($w, '/api/tail?service=billing&backlog=5000', $w->userToken);
+    TestEventStream $s = Tails::open($w, '/v1/tail?service=billing&backlog=5000', $w->userToken);
     array<string> $got = Tails::logs($w, $s, 1000);
     expect($got->count())->is(1000);
     // the newest thousand, oldest first
     expect($got[0])->is('b100');
     expect($got[999])->is('b1099');
-    TestEventStream $none = Tails::open($w, '/api/tail?service=billing&backlog=-3', $w->userToken);
+    TestEventStream $none = Tails::open($w, '/v1/tail?service=billing&backlog=-3', $w->userToken);
     expect(Tails::logs($w, $none, 0)->count())->is(0);
     $w->stop();
 }
@@ -205,11 +205,11 @@ test a_reader_tails_only_their_services
 {
     $w = World();
     string $token = reader($w);
-    TestEventStream $refused = Tails::open($w, '/api/tail?service=billing', $token);
+    TestEventStream $refused = Tails::open($w, '/v1/tail?service=billing', $token);
     expect($refused->opened())->no();
     expect($refused->status)->is(403);
     // without a service: every service they may see, here `web` only
-    TestEventStream $all = Tails::open($w, '/api/tail?backlog=10', $token);
+    TestEventStream $all = Tails::open($w, '/v1/tail?backlog=10', $token);
     expect($all->opened())->yes();
     expect(str::join(Tails::logs($w, $all, 1), ','))->is('web event');
     $w->send('{"events":[{"msg":"billing only"}]}');
@@ -217,7 +217,7 @@ test a_reader_tails_only_their_services
     thread::sleep(100);
     expect(str::join(Tails::logs($w, $all, 1), ','))->is('web event');
     // an ingest token is no reader
-    TestEventStream $producer = Tails::open($w, '/api/tail', $w->ingestToken);
+    TestEventStream $producer = Tails::open($w, '/v1/tail', $w->ingestToken);
     expect($producer->opened())->no();
     expect($producer->status)->is(403);
     $w->stop();

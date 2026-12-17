@@ -18,7 +18,7 @@ SEND=./client/ecobuild/sediment-send
 count() {
     local got=
     for _ in $(seq 40); do
-        got=$(curl -s "$URL/api/events?trace=$1&limit=5000" -H "Authorization: Bearer $USER" | python3 -c '
+        got=$(curl -s "$URL/v1/events?trace=$1&limit=5000" -H "Authorization: Bearer $USER" | python3 -c '
 import json, sys
 ev = json.load(sys.stdin)["events"]
 masked = all(e["attrs"].get("password") == "[redacted]" for e in ev)
@@ -33,7 +33,7 @@ serve
 $SEND "$URL" "$TOKEN" 2000 "" one >/dev/null
 [ "$(count one "2000 2000 True")" = "2000 2000 True" ] || fail "sending while up"
 echo "ok   sent 2000 while up, stored once, masked"
-res=$(curl -s "$URL/api/events?trace=one&limit=1" -H "Authorization: Bearer $USER" | python3 -c '
+res=$(curl -s "$URL/v1/events?trace=one&limit=1" -H "Authorization: Bearer $USER" | python3 -c '
 import json, sys
 e = json.load(sys.stdin)["events"][0]
 print(bool(e.get("instance")), "pid" in e["attrs"], "program" in e["attrs"])')
@@ -53,7 +53,7 @@ $SEND "$URL" "$TOKEN" 0 "$T/spool" drain 20000 | grep -q "sent=300" || fail "the
 [ "$(count two "300 300 True")" = "300 300 True" ] || fail "draining"
 echo "ok   spool drained, 300 stored once"
 
-curl -s "$URL/api/ingest" -H "Authorization: Bearer $TOKEN" --data-binary @"$T/again.json" | grep -q '"duplicate":true' || fail "a batch sent again was not a duplicate"
+curl -s "$URL/v1/ingest" -H "Authorization: Bearer $TOKEN" --data-binary @"$T/again.json" | grep -q '"duplicate":true' || fail "a batch sent again was not a duplicate"
 sleep 1   # a duplicate stored by mistake would be searchable by now
 [ "$(count two "300 300 True")" = "300 300 True" ] || fail "a duplicate was stored"
 echo "ok   a batch sent again is a duplicate, stored once"

@@ -1,21 +1,26 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { DownloadSimple, Pause, Play } from '@phosphor-icons/react'
+import { ArrowUp, DownloadSimple, Pause, Play } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { download, errorText, get } from '@/lib/api'
 import { apiParams, EMPTY, localInput, readFilters, writeFilters, type Filters } from '@/lib/filters'
 import { count, bytes } from '@/lib/format'
 import { useEvents } from '@/lib/queries'
+import { useArrival } from '@/lib/motion'
+import { usePresence } from '@/lib/presence'
+import { cn } from '@/lib/utils'
 import type { EventPage, LogEvent } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, Failure, Loading, Toolbar } from '@/components/kit/frame'
 import { Led } from '@/components/kit/status'
+import { Decode, ScanBar } from '@/components/kit/ScanBar'
 import { FilterBar } from '@/explore/FilterBar'
 import { EventList } from '@/explore/EventList'
 import { EventDetail } from '@/explore/EventDetail'
 import { useTail } from '@/explore/useTail'
+import { fillGap, type Gap } from '@/explore/gap'
 
 /**
  * Explore: find stored events with filters (newest first, paged as you scroll), or switch to Live
@@ -43,19 +48,34 @@ export function Explore() {
   const lastPage = pages.data?.pages[pages.data.pages.length - 1]
 
   // a gap in the tail: what was missed is in blocks by now, or will be in seconds
-  const tailGap = useCallback(() => {
-    toast('Reconnected after a gap; filled in from storage')
-    const p = apiParams(filters, true)
-    p.set('from', '15m')
-    p.set('limit', '500')
-    get<EventPage>(`/api/events?${p}`).then((r) => tail.merge(r.events), () => {})
+  const held = useRef<LogEvent[]>([])
+  const tailGap = useCallback(
+    (gap: Gap) => {
+      fillGap((p) => get<EventPage>(`/v1/events?${p}`), liveQuery, gap, held.current).then(
+        (missed) => {
+          tail.merge(missed)
+          toast(`Reconnected after a gap; ${count(missed.length)} missed events filled in from storage`)
+        },
+        (e) => toast.error(`Reconnected after a gap that could not be filled: ${errorText(e)}`),
+      )
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveQuery])
+    [liveQuery],
+  )
   const tail = useTail(liveQuery, live, tailGap)
+  held.current = tail.events
 
   const events = live ? tail.events : stored
   const [picked, setPicked] = useState<LogEvent | null>(null)
   const selected = picked
+  const detail = usePresence(selected, 120)
+  const list = useRef<HTMLDivElement>(null)
+
+  // the query whose rows are on screen: a new one cascades in once its own rows are there
+  const shown = useRef(query)
+  if (!pages.isPlaceholderData && pages.data) shown.current = query
+  const arriving = useArrival(live ? `live:${liveQuery}:${tail.events.length > 0}` : `stored:${shown.current}`)
+  const swapping = !live && pages.isFetching && !pages.isFetchingNextPage
 
   const more = useCallback(() => {
     if (!live && pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage()
@@ -70,7 +90,7 @@ export function Explore() {
     try {
       const p = new URLSearchParams(query)
       p.set('format', format)
-      const blob = await download(`/api/export?${p}`)
+      const blob = await download(`/v1/export?${p}`)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download = `sediment-${new Date().toISOString().replace(/[:.]/g, '-')}.${format === 'ndjson' ? 'ndjson' : 'log'}`
@@ -87,12 +107,15 @@ export function Explore() {
         title="Explore"
         lead={
           live ? (
-            <Led kind={tail.connected ? 'ready' : 'waiting'} label={tail.connected ? `live · ${count(tail.events.length)}` : 'connecting'} />
+            <Led
+              kind={tail.ended ? 'failed' : !tail.connected ? 'waiting' : tail.paused ? 'held' : 'ready'}
+              label={tail.ended ? tailEnd(tail.ended) : tail.connected ? <Decode text={`${tail.paused ? 'paused' : 'live'} · ${count(tail.events.length)}`} /> : 'connecting'}
+            />
           ) : pages.data ? (
-            <span className="font-mono text-[11.5px] text-faint">
-              {count(stored.length)}
-              {pages.hasNextPage ? '+' : ''} events · {count(lastPage?.stats.opened ?? 0)} blocks · {bytes(lastPage?.stats.scanned_bytes ?? 0)} read
-            </span>
+            <Decode
+              className="font-mono text-[11.5px] text-faint"
+              text={`${count(stored.length)}${pages.hasNextPage ? '+' : ''} events · ${count(lastPage?.stats.opened ?? 0)} blocks · ${bytes(lastPage?.stats.scanned_bytes ?? 0)} read`}
+            />
           ) : null
         }
       >
@@ -127,13 +150,31 @@ export function Explore() {
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={cn('relative flex min-w-0 flex-1 flex-col transition-opacity duration-(--dur)', pages.isPlaceholderData && !live && 'opacity-55')}>
+          <ScanBar active={swapping} className="absolute inset-x-0 top-0 z-10" />
+          {live && tail.paused && (
+            <>
+              <div className="held-band absolute inset-x-0 top-0 z-10" aria-hidden="true" />
+              <div className="pointer-events-none absolute inset-x-0 top-2.5 z-10 flex justify-center">
+                <button
+                  className="drop-in pointer-events-auto flex h-6 items-center gap-1.5 rounded-xs border border-primary/40 bg-popover px-2 font-mono text-[11.5px] text-foreground transition-colors duration-(--dur-snap) hover:border-primary"
+                  onClick={() => {
+                    list.current?.scrollTo({ top: 0 })
+                    tail.setPaused(false)
+                  }}
+                >
+                  <ArrowUp size={11} className="text-primary" />
+                  {tail.held ? <Decode text={`${count(tail.held)} new`} /> : 'paused, back to live'}
+                </button>
+              </div>
+            </>
+          )}
           {!live && pages.isLoading && <Loading what="events" className="px-4" />}
           {!live && pages.isError && <Failure error={pages.error} retry={() => pages.refetch()} className="m-4" />}
           {events.length === 0 && (live ? tail.connected : pages.isSuccess) ? (
             <div className="p-4">
-              <Empty title={live ? 'Waiting for events' : 'No events match'}>
-                {live ? 'Events that match these filters show up here the moment a producer sends them.' : 'Widen the time range, pick other services, or remove a filter.'}
+              <Empty title={live ? 'Waiting for events' : 'No events match'} sweep={live}>
+                {live ? 'Events that match these filters show up here the moment a producer sends them.' : 'Widen the time range, pick other services or hosts, or remove a filter.'}
               </Empty>
             </div>
           ) : (
@@ -142,21 +183,32 @@ export function Explore() {
               selected={selected?.seq ?? null}
               onSelect={setPicked}
               onEnd={more}
+              arriving={arriving}
+              fresh={live ? tail.fresh : undefined}
+              boxRef={list}
               onScrolledAway={live ? (away) => away !== tail.paused && tail.setPaused(away) : undefined}
               footer={!live && pages.isFetchingNextPage ? <Loading what="more" className="px-4" /> : null}
             />
           )}
         </div>
-        {selected && (
+        {detail.shown && (
           <EventDetail
-            event={selected}
+            event={detail.shown}
+            leaving={detail.leaving}
             onClose={() => setPicked(null)}
             onTrace={(e) => setFilters({ ...EMPTY, trace: e.trace ?? '' }, false)}
             onContext={(e) => around(e, 60_000, { services: [e.service] })}
             onAttr={(key, value) => setFilters({ ...filters, attrs: [...filters.attrs.filter((a) => a.key !== key), { key, value }] })}
+            onHost={(host) => !filters.instances.includes(host) && setFilters({ ...filters, instances: [...filters.instances, host] })}
           />
         )}
       </div>
     </div>
   )
+}
+
+/** Why a live tail ended for good, from the status the server refused it with. */
+export function tailEnd(status: number): string {
+  if (status === 403) return 'ended · not allowed to read these services'
+  return 'ended · no longer available'
 }

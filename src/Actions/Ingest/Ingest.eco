@@ -5,7 +5,7 @@ use Sediment::Middleware::Producer;
 use Sediment::Native::Gzip;
 
 /**
- * `POST /api/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
+ * `POST /v1/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
  * "resource", "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one
  * event per line, producer, batch and resource in `X-Sediment-Producer`, `X-Sediment-Batch` and
  * `X-Sediment-Resource`). The answer comes once the batch is in the synced journal: `{"accepted",
@@ -69,6 +69,7 @@ public class Ingest : nexus::Action
         $a = guard $this->ingest->accept($who->service, mv $batch, $payload->request->peer) else ($e) {
             return .ok(match ($e) {
                 .tooLarge($index, $size, $limit) => nexus::Response(json: json::object(['error' => "event {$index} is {$size} bytes, more than the {$limit} taken; nothing was stored", 'index' => $index, 'limit' => $limit]), status: 413),
+                .resourceTooLarge($events, $size, $limit) => nexus::Response(json: json::object(['error' => "{$e}; nothing was stored", 'limit' => $limit]), status: 413),
                 .bad($why) => Ingest::refuse(400, $why),
                 .busy => Ingest::later(1, 'too many batches are waiting; retry shortly'),
                 .down => Ingest::later(5, 'ingestion is not running'),

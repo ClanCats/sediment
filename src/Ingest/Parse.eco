@@ -17,6 +17,39 @@ public struct Parsed
     public json::Value? $resource = null;
 }
 
+/**
+ * A batch's resource, read once: what it gives every event of the batch that leaves it out.
+ */
+public struct Spread
+{
+    public string $instance = '';
+    public string $stream = '';
+    public string $trace = '';
+    public array<Attr> $attrs = [];
+
+    /**
+     * Where each key of `attrs` is in it.
+     */
+    public map<string, usize> $index = map<string, usize>();
+
+    /**
+     * The most bytes it adds to one event, counted as `Event::weight` counts them.
+     */
+    public const function weight() : usize
+    {
+        usize $n = $this->instance->size() + $this->stream->size() + $this->trace->size();
+        foreach ($this->attrs as const &$a) {
+            $n = $n + $a->key->size() + 8;
+            $n = $n + match ($a->value) {
+                .text($v) => $v->size(),
+                .json($raw) => $raw->size(),
+                else => 0 as usize,
+            };
+        }
+        return $n;
+    }
+}
+
 public enum ParseError
 {
     case badJson(string $why);
@@ -190,42 +223,70 @@ public struct Parse
      */
     public static function apply(array<Event>& $events, const json::Value& $resource) : void
     {
-        string $instance = '';
-        string $stream = '';
-        string $trace = '';
-        array<Attr> $attrs = [];
+        Parse::give($events, Parse::spread($resource));
+    }
+
+    /**
+     * A resource read once, ready to give to every event of its batch; a key the resource names
+     * twice counts once, the first time.
+     */
+    public static function spread(const json::Value& $resource) : Spread
+    {
+        Spread $out = Spread();
         foreach ($resource->members() as $key => const &$v) {
             if ($key == 'instance') {
-                $instance = Parse::text($v);
+                $out->instance = Parse::text($v);
             } else if ($key == 'stream') {
-                $stream = Parse::text($v);
+                $out->stream = Parse::text($v);
             } else if ($key == 'trace') {
-                $trace = Parse::text($v);
-            } else {
-                $attrs[] = Attr($key, Parse::value($v));
+                $out->trace = Parse::text($v);
+            } else if (!$out->index->has($key)) {
+                $out->index[$key] = $out->attrs->count();
+                $out->attrs[] = Attr($key, Parse::value($v));
             }
+        }
+        return $out;
+    }
+
+    /**
+     * What `$spread` says, given to each of `$events`, as `apply` describes. Each event's own keys
+     * are looked up in the resource's, so a wide resource on wide events stays linear.
+     */
+    public static function give(array<Event>& $events, const Spread& $spread) : void
+    {
+        array<bool> $has = [];
+        foreach ($spread->attrs as const &$a) {
+            $has[] = false;
         }
         foreach ($events as &$e) {
             if ($e->instance->empty()) {
-                $e->instance = $instance;
+                $e->instance = $spread->instance;
             }
             if ($e->stream->empty()) {
-                $e->stream = $stream;
+                $e->stream = $spread->stream;
             }
             if ($e->trace->empty()) {
-                $e->trace = $trace;
+                $e->trace = $spread->trace;
             }
-            foreach ($attrs as const &$a) {
-                bool $has = false;
-                foreach ($e->attrs as const &$own) {
-                    if ($own->key == $a->key) {
-                        $has = true;
-                        break;
-                    }
+            if ($spread->attrs->empty()) {
+                continue;
+            }
+            usize $k = 0;
+            while ($k < $has->count()) {
+                $has[$k] = false;
+                $k++;
+            }
+            foreach ($e->attrs as const &$own) {
+                if ($spread->index->has($own->key)) {
+                    $has[$spread->index->get($own->key)] = true;
                 }
-                if (!$has) {
-                    $e->attrs[] = $a;
+            }
+            $k = 0;
+            while ($k < $has->count()) {
+                if (!$has[$k]) {
+                    $e->attrs[] = $spread->attrs[$k];
                 }
+                $k++;
             }
         }
     }

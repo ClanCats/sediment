@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router'
 import { ago, bytes, count, ratio } from '@/lib/format'
+import { arrive, useNewIds } from '@/lib/motion'
 import { useServices } from '@/lib/queries'
 import { Empty, Failure, Loading, Page, Toolbar } from '@/components/kit/frame'
 
@@ -9,6 +10,7 @@ import { Empty, Failure, Loading, Page, Toolbar } from '@/components/kit/frame'
  */
 export function Services() {
   const services = useServices()
+  const fresh = useNewIds(services.data)
   const go = useNavigate()
   const total = (services.data ?? []).reduce((a, s) => ({ raw: a.raw + s.raw_bytes, stored: a.stored + s.stored_bytes, events: a.events + s.events }), { raw: 0, stored: 0, events: 0 })
   return (
@@ -47,8 +49,8 @@ export function Services() {
               </tr>
             </thead>
             <tbody>
-              {services.data.map((s) => (
-                <tr key={s.id} className="cursor-pointer border-b border-rule hover:bg-accent/50" onClick={() => go(`/explore?service=${encodeURIComponent(s.name)}`)}>
+              {services.data.map((s, i) => (
+                <tr key={s.id} {...arrive(i, fresh.has(s.id), 'cursor-pointer border-b border-rule hover:bg-accent/50')} onClick={() => go(`/explore?service=${encodeURIComponent(s.name)}`)}>
                   <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{s.name}</td>
                   <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums">{count(s.events)}</td>
                   <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums">{bytes(s.raw_bytes)}</td>

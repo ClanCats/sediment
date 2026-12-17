@@ -1,7 +1,7 @@
 namespace Sediment::Actions::System;
 
 /**
- * `GET /api/health`: up, for a load balancer or systemd's watchdog. No token needed.
+ * `GET /v1/health`: up, for a load balancer or systemd's watchdog. No token needed.
  */
 public class Health : nexus::Action
 {

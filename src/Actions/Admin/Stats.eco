@@ -13,7 +13,7 @@ use Sediment::Query::Render;
 use Sediment::Tail::TailFeed;
 
 /**
- * `GET /api/admin/stats`: the server's own state: whether the write path runs, the journal's
+ * `GET /v1/admin/stats`: the server's own state: whether the write path runs, the journal's
  * queue, what is stored, the disk, open tails and the main settings.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]

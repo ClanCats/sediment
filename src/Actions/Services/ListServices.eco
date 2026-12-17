@@ -23,7 +23,7 @@ internal struct Volume
 }
 
 /**
- * `GET /api/services`: the services this user sees, with what they sent and what it takes on
+ * `GET /v1/services`: the services this user sees, with what they sent and what it takes on
  * disk: events, raw bytes, stored bytes (every block byte, headers included), the ratio between
  * them, and the newest event's time.
  */
@@ -47,7 +47,7 @@ public class ListServices : nexus::Action
     }
 
     /**
-     * The services `$c` sees, with their volume and ratio; `/api/services` and the MCP tool
+     * The services `$c` sees, with their volume and ratio; `/v1/services` and the MCP tool
      * `list_services` answer it.
      */
     public static function list(Directory $directory, Catalog $catalog, const Caller& $c) : result<json::Value, nexus::Problem>

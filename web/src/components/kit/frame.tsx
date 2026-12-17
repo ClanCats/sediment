@@ -4,6 +4,7 @@ import { CaretRight } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { errorText } from '@/lib/api'
+import { Decode } from './ScanBar'
 
 export type Crumb = { label: ReactNode; to?: string }
 
@@ -27,7 +28,7 @@ export function Toolbar({ crumbs = [], title, lead, children, className }: { cru
             <CaretRight size={10} className="text-faint" />
           </span>
         ))}
-        <h1 className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h1>
+        <h1 className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">{typeof title === 'string' ? <Decode text={title} onMount /> : title}</h1>
         {lead ? <div className="ml-2 flex flex-none items-center gap-3">{lead}</div> : null}
       </div>
       {children ? <div className="flex flex-none items-center gap-2">{children}</div> : null}
@@ -64,11 +65,13 @@ export function Field({ label, hint, error, children, className }: { label: Reac
 
 /**
  * An empty region that keeps its frame: the dot grid, one line saying what belongs here, and the
- * action that puts it there.
+ * action that puts it there. `sweep` when it is waiting for something to come: a slow radar line
+ * crosses the grid.
  */
-export function Empty({ title, children, action, className }: { title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
+export function Empty({ title, children, action, sweep, className }: { title: string; children?: ReactNode; action?: ReactNode; sweep?: boolean; className?: string }) {
   return (
-    <div className={cn('enter hud-grid rounded-sm border border-dashed border-input px-5 py-6', className)}>
+    <div className={cn('enter hud-grid relative overflow-hidden rounded-sm border border-dashed border-input px-5 py-6', className)}>
+      {sweep ? <div className="sweep" aria-hidden="true" /> : null}
       <p className="text-[13px] font-medium text-foreground">{title}</p>
       {children ? <div className="mt-1 max-w-[560px] text-[13px] text-muted-foreground">{children}</div> : null}
       {action ? <div className="mt-3">{action}</div> : null}
@@ -107,7 +110,7 @@ export function Loading({ what, className }: { what: string; className?: string 
 export function Page({ children, className, width = 'max-w-[1240px]' }: { children: ReactNode; className?: string; width?: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className={cn('enter mx-auto w-full px-6 py-6 max-md:px-4', width, className)}>{children}</div>
+      <div className={cn('mx-auto w-full px-6 py-6 max-md:px-4', width, className)}>{children}</div>
     </div>
   )
 }
@@ -141,7 +144,7 @@ export function LineTabs<T extends string>({ tabs, value, onChange, className }:
           onClick={() => onChange(t.id)}
           className={cn(
             'relative flex items-center gap-1.5 px-2.5 text-[12.5px] whitespace-nowrap transition-colors first:pl-0',
-            value === t.id ? 'text-foreground after:absolute after:inset-x-2.5 after:bottom-[-1px] after:h-[2px] after:bg-primary after:duration-200 after:animate-in after:fade-in-0 first:after:left-0' : 'text-muted-foreground hover:text-foreground',
+            value === t.id ? 'text-foreground after:absolute after:inset-x-2.5 after:bottom-[-1px] after:h-[2px] after:bg-primary tab-line first:after:left-0' : 'text-muted-foreground hover:text-foreground',
           )}
         >
           {t.label}

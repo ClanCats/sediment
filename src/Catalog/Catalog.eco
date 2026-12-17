@@ -4,8 +4,8 @@ use std::fs;
 use std::thread;
 
 /**
- * The SQLite catalog in the data folder: users, services, producers and their batch numbers,
- * tokens, and where every segment and block is. Message bodies never go in here; the segments are
+ * The SQLite catalog in the data folder: users, services, producers and their batch numbers, the
+ * instances (hosts) seen, tokens, and where every segment and block is. Message bodies never go in here; the segments are
  * the archive, and `rebuild-catalog` finds every block again from their headers.
  *
  * One `Catalog` is one connection, and SQLite serializes it. A write from one thread while another
@@ -150,6 +150,9 @@ public class Catalog
         CREATE TABLE IF NOT EXISTS producers (
             id INTEGER PRIMARY KEY AUTOINCREMENT, service_id INTEGER NOT NULL REFERENCES services (id),
             key TEXT NOT NULL, last_seen INTEGER NOT NULL, UNIQUE (service_id, key));
+        CREATE TABLE IF NOT EXISTS instances (
+            service_id INTEGER NOT NULL REFERENCES services (id), name TEXT NOT NULL,
+            last_seen INTEGER NOT NULL, PRIMARY KEY (service_id, name));
         CREATE TABLE IF NOT EXISTS dedup (
             producer_id INTEGER NOT NULL, batch INTEGER NOT NULL, first_seq INTEGER NOT NULL,
             last_seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (producer_id, batch));

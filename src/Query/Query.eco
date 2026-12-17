@@ -61,6 +61,11 @@ public struct Query
     public string $trace = '';
 
     /**
+     * The instances (hosts) wanted; empty means every one.
+     */
+    public array<string> $instances = [];
+
+    /**
      * A substring of the message or of a text attribute, case ignored unless `exact`.
      */
     public string $text = '';
@@ -105,6 +110,18 @@ public struct Query
         }
         if (!$this->trace->empty() && $e->trace != $this->trace) {
             return false;
+        }
+        if (!$this->instances->empty()) {
+            bool $hit = false;
+            foreach ($this->instances as const &$i) {
+                if ($i == $e->instance) {
+                    $hit = true;
+                    break;
+                }
+            }
+            if (!$hit) {
+                return false;
+            }
         }
         foreach ($this->attrs as const &$f) {
             bool $hit = false;

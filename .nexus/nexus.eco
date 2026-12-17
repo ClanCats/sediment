@@ -24,7 +24,7 @@ public struct ListKeysDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/admin/keys`: every ingest token, with its service.';
+        return '`GET /v1/admin/keys`: every ingest token, with its service.';
     }
 
     /**
@@ -80,7 +80,7 @@ public struct CreateKeyDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/admin/keys`: a new ingest token for a service (made when it does not exist). The token\'s text is in this answer only.';
+        return '`POST /v1/admin/keys`: a new ingest token for a service (made when it does not exist). The token\'s text is in this answer only.';
     }
 
     /**
@@ -136,7 +136,7 @@ public struct RevokeKeyDispatch
      */
     public static function about() : string
     {
-        return '`DELETE /api/admin/keys/{id}`: the producer using it gets 401 from its next batch.';
+        return '`DELETE /v1/admin/keys/{id}`: the producer using it gets 401 from its next batch.';
     }
 
     /**
@@ -246,7 +246,7 @@ public struct CreateServiceDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/admin/services`: makes a service (an ingest token for an unknown one makes it too).';
+        return '`POST /v1/admin/services`: makes a service (an ingest token for an unknown one makes it too).';
     }
 
     /**
@@ -309,7 +309,7 @@ public struct UpdateServiceDispatch
      */
     public static function about() : string
     {
-        return '`PATCH /api/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
+        return '`PATCH /v1/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
     }
 
     /**
@@ -367,7 +367,7 @@ public struct StatsDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/admin/stats`: the server\'s own state: whether the write path runs, the journal\'s queue, what is stored, the disk, open tails and the main settings.';
+        return '`GET /v1/admin/stats`: the server\'s own state: whether the write path runs, the journal\'s queue, what is stored, the disk, open tails and the main settings.';
     }
 
     /**
@@ -416,7 +416,7 @@ public struct ListUsersDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/admin/users`.';
+        return '`GET /v1/admin/users`.';
     }
 
     /**
@@ -472,7 +472,7 @@ public struct CreateUserDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/admin/users`.';
+        return '`POST /v1/admin/users`.';
     }
 
     /**
@@ -535,7 +535,7 @@ public struct UpdateUserDispatch
      */
     public static function about() : string
     {
-        return '`PATCH /api/admin/users/{id}`: role, services, password. An admin cannot take away their own admin role, so there is always one left.';
+        return '`PATCH /v1/admin/users/{id}`: role, services, password. An admin cannot take away their own admin role, so there is always one left.';
     }
 
     /**
@@ -596,7 +596,7 @@ public struct DeleteUserDispatch
      */
     public static function about() : string
     {
-        return '`DELETE /api/admin/users/{id}`: the user and every token they had. Not yourself.';
+        return '`DELETE /v1/admin/users/{id}`: the user and every token they had. Not yourself.';
     }
 
     /**
@@ -660,7 +660,7 @@ public struct LoginDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/auth/login`: an email and a password for a browser token.';
+        return '`POST /v1/auth/login`: an email and a password for a browser token.';
     }
 
     /**
@@ -711,7 +711,7 @@ public struct MeDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/me`: who is signed in, and which services they see.';
+        return '`GET /v1/me`: who is signed in, and which services they see.';
     }
 
     /**
@@ -760,7 +760,7 @@ public struct ListTokensDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/tokens`: your personal tokens (for MCP clients and scripts); browser sign-ins are not listed.';
+        return '`GET /v1/tokens`: your personal tokens (for MCP clients and scripts); browser sign-ins are not listed.';
     }
 
     /**
@@ -816,7 +816,7 @@ public struct CreateTokenDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/tokens`: a new personal token; its text is in this answer only.';
+        return '`POST /v1/tokens`: a new personal token; its text is in this answer only.';
     }
 
     /**
@@ -872,7 +872,7 @@ public struct RevokeTokenDispatch
      */
     public static function about() : string
     {
-        return '`DELETE /api/tokens/{id}`: one of your own tokens.';
+        return '`DELETE /v1/tokens/{id}`: one of your own tokens.';
     }
 
     /**
@@ -929,7 +929,7 @@ public struct IngestDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/ingest`: a batch of events for the token\'s service. JSON (`{"producer", "batch", "resource", "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line, producer, batch and resource in `X-Sediment-Producer`, `X-Sediment-Batch` and `X-Sediment-Resource`). The answer comes once the batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`. A body sent with `Content-Encoding: gzip` is inflated first, to at most `SEDIMENT_MAX_BATCH` bytes.';
+        return '`POST /v1/ingest`: a batch of events for the token\'s service. JSON (`{"producer", "batch", "resource", "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line, producer, batch and resource in `X-Sediment-Producer`, `X-Sediment-Batch` and `X-Sediment-Resource`). The answer comes once the batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`. A body sent with `Content-Encoding: gzip` is inflated first, to at most `SEDIMENT_MAX_BATCH` bytes.';
     }
 
     /**
@@ -981,7 +981,7 @@ public struct EventsDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/events`: one page of events matching the parameters (see `Params`), newest first unless `order=asc`, with the cursor of the next page.';
+        return '`GET /v1/events`: one page of events matching the parameters (see `Params`), newest first unless `order=asc`, with the cursor of the next page.';
     }
 
     /**
@@ -1030,7 +1030,7 @@ public struct ExportDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/export`: every event matching the parameters, streamed as the blocks are read (each once), oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`. Only the events that could still be overtaken by an unread block wait in memory. Blocks that could not be read end the stream with an `{"error": ...}` line each.';
+        return '`GET /v1/export`: every event matching the parameters, streamed as the blocks are read (each once), oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`. Only the events that could still be overtaken by an unread block wait in memory. Blocks that could not be read end the stream with an `{"error": ...}` line each.';
     }
 
     /**
@@ -1062,6 +1062,55 @@ public struct ExportDispatch
 namespace Sediment::Actions::Services;
 
 /**
+ * Runs Sediment::Actions::Services::ListInstances.
+ */
+public struct ListInstancesDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Services::ListInstances::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Services::ListInstances>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Services::ListInstances unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/instances?service=a,b`: the instances (hosts) the given services sent from, or every service this user sees when none is given, one entry a name, the most recently seen first. Only instances seen since sediment started keeping them are here; one more batch from a host lists it.';
+    }
+
+    /**
+     * What Sediment::Actions::Services::ListInstances offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Services::ListInstancesDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Services::ListInstances', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Services::ListInstancesDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Services::ListInstances::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Services::ListInstances>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
  * Runs Sediment::Actions::Services::ListServices.
  */
 public struct ListServicesDispatch
@@ -1082,7 +1131,7 @@ public struct ListServicesDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/services`: the services this user sees, with what they sent and what it takes on disk: events, raw bytes, stored bytes (every block byte, headers included), the ratio between them, and the newest event\'s time.';
+        return '`GET /v1/services`: the services this user sees, with what they sent and what it takes on disk: events, raw bytes, stored bytes (every block byte, headers included), the ratio between them, and the newest event\'s time.';
     }
 
     /**
@@ -1134,7 +1183,7 @@ public struct HealthDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/health`: up, for a load balancer or systemd\'s watchdog. No token needed.';
+        return '`GET /v1/health`: up, for a load balancer or systemd\'s watchdog. No token needed.';
     }
 
     /**
@@ -1184,7 +1233,7 @@ public struct TailDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/tail`: accepted events as they come (server-sent events, one `log` event each, its id the seq). Filters as `/api/events` takes them: `service`, `sev`, `trace`, `q`, `exact`, `attr.k=v`; times are ignored. `Last-Event-ID` (or `after`) resumes; without one, `backlog` (default 100, at most 1000) of the newest wanted events come first.';
+        return '`GET /v1/tail`: accepted events as they come (server-sent events, one `log` event each, its id the seq). Filters as `/v1/events` takes them: `service`, `instance`, `sev`, `trace`, `q`, `exact`, `attr.k=v`; times are ignored. `Last-Event-ID` (or `after`) resumes; without one, `backlog` (default 100, at most 1000) of the newest wanted events come first.';
     }
 
     /**
@@ -1848,6 +1897,15 @@ public struct SearchArgsDecoder
             $xTrace = guard $rTrace;
             $okTrace = mv $xTrace;
         }
+        // instance
+        $v->at('instance', 'string', '');
+        string $okInstance = '';
+        $rInstance = $f->string('instance', required: false);
+        if ($rInstance != null) {
+            $xInstance = guard $rInstance;
+            $v->maxLength($xInstance, 1000);
+            $okInstance = mv $xInstance;
+        }
         // q
         $v->at('q', 'string', '');
         string $okQ = '';
@@ -1908,7 +1966,7 @@ public struct SearchArgsDecoder
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder, $full: $okFull);
+        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $instance: mv $okInstance, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder, $full: $okFull);
     }
 }
 
@@ -2092,6 +2150,15 @@ public struct RecentArgsDecoder
             $xTrace = guard $rTrace;
             $okTrace = mv $xTrace;
         }
+        // instance
+        $v->at('instance', 'string', '');
+        string $okInstance = '';
+        $rInstance = $f->string('instance', required: false);
+        if ($rInstance != null) {
+            $xInstance = guard $rInstance;
+            $v->maxLength($xInstance, 1000);
+            $okInstance = mv $xInstance;
+        }
         // limit
         $v->at('limit', 'integer', '');
         int64 $okLimit = 50;
@@ -2111,7 +2178,7 @@ public struct RecentArgsDecoder
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $limit: $okLimit, $full: $okFull);
+        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $instance: mv $okInstance, $limit: $okLimit, $full: $okFull);
     }
 }
 
@@ -2207,7 +2274,7 @@ public struct SearchLogsToolMcp
      */
     public static function about() : string
     {
-        return 'Searches stored logs by service, time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).';
+        return 'Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, instance, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).';
     }
 
     /**
@@ -2218,7 +2285,7 @@ public struct SearchLogsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::SearchLogsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2300,7 +2367,7 @@ public struct TailRecentToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::TailRecentToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"limit":{"type":"integer","description":"How many, 1 to 500."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"limit":{"type":"integer","description":"How many, 1 to 500."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2406,6 +2473,10 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Query::ExportDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Query::Export>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
+    $g->action<Sediment::Actions::Services::ListInstances>('Sediment::Actions::Services::ListInstances', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Services::ListInstancesDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Services::ListInstances>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
     $g->action<Sediment::Actions::Services::ListServices>('Sediment::Actions::Services::ListServices', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Services::ListServicesDispatch::dispatch($payload);
     });
@@ -2434,6 +2505,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Actions::Admin::TokenJson>('Sediment::Actions::Admin::TokenJson');
     $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
     $g->name<Sediment::Actions::Admin::Access>('Sediment::Actions::Admin::Access');
+    $g->name<Sediment::Actions::Services::Seen>('Sediment::Actions::Services::Seen');
     $g->name<Sediment::Actions::Services::Volume>('Sediment::Actions::Services::Volume');
     $g->name<Sediment::App>('Sediment::App');
     $g->name<Sediment::Auth::CatalogOAuth>('Sediment::Auth::CatalogOAuth');
@@ -2464,7 +2536,9 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
     $g->name<Sediment::Ingest::Accepted>('Sediment::Ingest::Accepted');
     $g->name<Sediment::Ingest::IngestService>('Sediment::Ingest::IngestService');
+    $g->name<Sediment::Ingest::Instances>('Sediment::Ingest::Instances');
     $g->name<Sediment::Ingest::Parsed>('Sediment::Ingest::Parsed');
+    $g->name<Sediment::Ingest::Spread>('Sediment::Ingest::Spread');
     $g->name<Sediment::Ingest::Parse>('Sediment::Ingest::Parse');
     $g->name<Sediment::Ingest::Producers>('Sediment::Ingest::Producers');
     $g->name<Sediment::Ingest::Quotas>('Sediment::Ingest::Quotas');
@@ -2481,6 +2555,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::Credentials>('Sediment::Inputs::Credentials');
     $g->name<Sediment::Intake::IntakeStats>('Sediment::Intake::IntakeStats');
     $g->name<Sediment::Intake::Conn>('Sediment::Intake::Conn');
+    $g->name<Sediment::Intake::Checked>('Sediment::Intake::Checked');
     $g->name<Sediment::Intake::Pending>('Sediment::Intake::Pending');
     $g->name<Sediment::Intake::Job>('Sediment::Intake::Job');
     $g->name<Sediment::Intake::LineIntake>('Sediment::Intake::LineIntake');
@@ -2846,7 +2921,7 @@ public function envs() : array<nexus::EnvVar>
     int64 $d27 = 1024;
     $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE_CONNS', $type: 'int64', $fallback: nexus::EnvVar::text($d27), $required: false, $secret: false, $doc: 'The most connections the line intake keeps open at once; more are closed as they come.', $owner: 'Sediment::Config::SedimentConfig');
     string $d28 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `before-catalog`, for the recovery tests.', $owner: 'Sediment::Config::SedimentConfig');
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`, for the recovery tests.', $owner: 'Sediment::Config::SedimentConfig');
     return $all;
 }
 
@@ -2877,6 +2952,7 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Ingest::Ingest>(Sediment::Actions::Ingest::IngestDispatch::offer());
     $o->add<Sediment::Actions::Query::Events>(Sediment::Actions::Query::EventsDispatch::offer());
     $o->add<Sediment::Actions::Query::Export>(Sediment::Actions::Query::ExportDispatch::offer());
+    $o->add<Sediment::Actions::Services::ListInstances>(Sediment::Actions::Services::ListInstancesDispatch::offer());
     $o->add<Sediment::Actions::Services::ListServices>(Sediment::Actions::Services::ListServicesDispatch::offer());
     $o->add<Sediment::Actions::System::Health>(Sediment::Actions::System::HealthDispatch::offer());
     $o->add<Sediment::Actions::Tail::Tail>(Sediment::Actions::Tail::TailDispatch::offer());

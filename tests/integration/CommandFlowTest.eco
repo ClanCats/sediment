@@ -52,8 +52,8 @@ test user_create_makes_users_once_and_refuses_unknown_services
     expect(Cli::run($old, $short) != 0)->yes();
     // the user made on the command line signs in on the server
     $w = World(reboot: $old);
-    $w->app->api()->post('/api/auth/login', json: '{"email":"cli@example.com","password":"cli password 12"}')->status(200);
-    $w->app->api()->post('/api/auth/login', json: '{"email":"scoped@example.com","password":"cli password 12"}')->status(401);
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"cli@example.com","password":"cli password 12"}')->status(200);
+    $w->app->api()->post('/v1/auth/login', json: '{"email":"scoped@example.com","password":"cli password 12"}')->status(401);
     $w->stop();
 }
 
@@ -76,8 +76,8 @@ test token_create_makes_ingest_and_personal_tokens
     expect(Cli::run($old, $personal))->is(0);
     $w = World(reboot: $old);
     // the service a key was made for exists, and the key is listed under its name
-    $w->api->get('/api/admin/keys')->status(200)->has('search-prod');
-    $w->api->get('/api/tokens')->status(200)->has('"name":"script"');
+    $w->api->get('/v1/admin/keys')->status(200)->has('search-prod');
+    $w->api->get('/v1/tokens')->status(200)->has('"name":"script"');
     $w->stop();
 }
 

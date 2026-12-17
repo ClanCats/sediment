@@ -49,7 +49,7 @@ internal struct Access
 }
 
 /**
- * `GET /api/admin/users`.
+ * `GET /v1/admin/users`.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListUsers : nexus::Action
@@ -75,7 +75,7 @@ public class ListUsers : nexus::Action
 }
 
 /**
- * `POST /api/admin/users`.
+ * `POST /v1/admin/users`.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class CreateUser : nexus::Action
@@ -101,7 +101,7 @@ public class CreateUser : nexus::Action
 }
 
 /**
- * `PATCH /api/admin/users/{id}`: role, services, password. An admin cannot take away their own
+ * `PATCH /v1/admin/users/{id}`: role, services, password. An admin cannot take away their own
  * admin role, so there is always one left.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
@@ -152,7 +152,7 @@ public class UpdateUser : nexus::Action
 }
 
 /**
- * `DELETE /api/admin/users/{id}`: the user and every token they had. Not yourself.
+ * `DELETE /v1/admin/users/{id}`: the user and every token they had. Not yourself.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class DeleteUser : nexus::Action

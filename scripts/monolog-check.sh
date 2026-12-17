@@ -22,8 +22,8 @@ P="php scripts/monolog-check.php"
 count() {
     local got=
     for _ in $(seq 60); do
-        # export streams every event (a page of /api/events stops at 5000)
-        got=$(curl -s "$URL/api/export?service=php&trace=$1&from=1h&format=ndjson" -H "Authorization: Bearer $USER" | python3 -c '
+        # export streams every event (a page of /v1/events stops at 5000)
+        got=$(curl -s "$URL/v1/export?service=php&trace=$1&from=1h&format=ndjson" -H "Authorization: Bearer $USER" | python3 -c '
 import json, sys
 ev = [json.loads(l) for l in sys.stdin if l.strip()]
 masked = all(e["attrs"].get("password") == "[redacted]" for e in ev)

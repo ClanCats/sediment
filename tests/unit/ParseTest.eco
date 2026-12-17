@@ -5,7 +5,7 @@
 
 use ecotest::expect;
 use Sediment::Codec::{Attr, Clock, Event, Severity, Value};
-use Sediment::Ingest::{Parse, Parsed};
+use Sediment::Ingest::{Parse, Parsed, Spread};
 
 internal function record(const string& $json) : Event
 {
@@ -83,6 +83,20 @@ test a_batch_resource_fills_what_its_events_leave_out
     expect(attrs($p->events[0]))->is('pid=77;env=prod;');
     expect($p->events[1]->instance)->is('web-2');
     expect(attrs($p->events[1]))->is('env=stage;pid=77;');
+}
+
+#[group: "unit"]
+test an_events_own_keys_win_over_the_resource
+{
+    Parsed $p = guard Parse::batch('{"resource":{"env":"prod","pid":1,"region":"eu","app":"shop"},"events":[{"msg":"a","attrs":{"region":"us","pid":9}},{"msg":"b"}]}') else ($e) {
+        die("{$e}");
+    };
+    json::Value $r = guard $p->resource;
+    Spread $s = Parse::spread($r);
+    expect($s->attrs->count())->is(4 as usize);
+    Parse::give($p->events, $s);
+    expect(attrs($p->events[0]))->is('region=us;pid=9;env=prod;app=shop;');
+    expect(attrs($p->events[1]))->is('env=prod;pid=1;region=eu;app=shop;');
 }
 
 #[group: "unit"]

@@ -20,32 +20,32 @@ public class AdminProvider : nexus::Provider
     public function register(nexus::App $app) : void
     {
         $app->bindAction<CreateService>((Container $c) => CreateService($c->get<Directory>()))
-            ->route([.post], '/api/admin/services');
+            ->route([.post], '/v1/admin/services');
         $app->bindAction<UpdateService>((Container $c) => UpdateService($c->get<Directory>()))
-            ->route([.patch], '/api/admin/services/{name}');
+            ->route([.patch], '/v1/admin/services/{name}');
         $app->bindAction<ListUsers>((Container $c) => ListUsers($c->get<Users>(), $c->get<Directory>()))
-            ->route([.get], '/api/admin/users');
+            ->route([.get], '/v1/admin/users');
         $app->bindAction<CreateUser>((Container $c) => CreateUser($c->get<Users>(), $c->get<Directory>()))
-            ->route([.post], '/api/admin/users');
+            ->route([.post], '/v1/admin/users');
         $app->bindAction<UpdateUser>((Container $c) => UpdateUser($c->get<Users>(), $c->get<Directory>()))
-            ->route([.patch], '/api/admin/users/{id}');
+            ->route([.patch], '/v1/admin/users/{id}');
         $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>(), $c->get<CatalogOAuth>()))
-            ->route([.delete], '/api/admin/users/{id}');
+            ->route([.delete], '/v1/admin/users/{id}');
         $app->bindAction<ListKeys>((Container $c) => ListKeys($c->get<CatalogTokens>(), $c->get<Directory>()))
-            ->route([.get], '/api/admin/keys');
+            ->route([.get], '/v1/admin/keys');
         $app->bindAction<CreateKey>((Container $c) => CreateKey($c->get<Keys>()))
-            ->route([.post], '/api/admin/keys');
+            ->route([.post], '/v1/admin/keys');
         $app->bindAction<RevokeKey>((Container $c) => RevokeKey($c->get<CatalogTokens>()))
-            ->route([.delete], '/api/admin/keys/{id}');
+            ->route([.delete], '/v1/admin/keys/{id}');
         $app->bindAction<Stats>((Container $c) => Stats($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
-            ->route([.get], '/api/admin/stats');
+            ->route([.get], '/v1/admin/stats');
         $app->bindAction<Scrape>((Container $c) => Scrape($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
             ->route([.get], '/metrics');
         $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<CatalogTokens>()))
-            ->route([.get], '/api/tokens');
+            ->route([.get], '/v1/tokens');
         $app->bindAction<CreateToken>((Container $c) => CreateToken($c->get<Users>()))
-            ->route([.post], '/api/tokens');
+            ->route([.post], '/v1/tokens');
         $app->bindAction<RevokeToken>((Container $c) => RevokeToken($c->get<CatalogTokens>()))
-            ->route([.delete], '/api/tokens/{id}');
+            ->route([.delete], '/v1/tokens/{id}');
     }
 }

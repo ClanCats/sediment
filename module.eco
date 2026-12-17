@@ -1,7 +1,7 @@
 /*
  * sediment: a compression-first log server, on nexus.
  *
- * Producers push batches over HTTP (`POST /api/ingest`); a batch is acknowledged once it is in the
+ * Producers push batches over HTTP (`POST /v1/ingest`); a batch is acknowledged once it is in the
  * fsynced journal. A pipeline then packs the events of each service into zstd blocks, appends them
  * to that service's segment files, and publishes them in an SQLite catalog, which is what queries,
  * the live tail, retention and compaction work from. Everything lives in `SEDIMENT_DATA`.

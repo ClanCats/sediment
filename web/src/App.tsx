@@ -67,10 +67,15 @@ export function App() {
   )
 }
 
-// each route gets a fresh try after an error
+// each route gets a fresh try after an error, and scans in when the screen changes
 function Screens({ children }: { children: ReactNode }) {
   const at = useLocation()
-  return <Boundary reset={at.pathname}>{children}</Boundary>
+  const screen = at.pathname.split('/')[1]
+  return (
+    <div key={screen} className="scan-in scan-edge relative flex min-h-0 flex-1 flex-col">
+      <Boundary reset={at.pathname}>{children}</Boundary>
+    </div>
+  )
 }
 
 function NotFound() {

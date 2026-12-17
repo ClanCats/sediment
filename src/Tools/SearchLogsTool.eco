@@ -6,7 +6,7 @@ use Sediment::Query::{Page, Params, Query, Search};
 use Sediment::Services::Directory;
 
 /**
- * Searches stored logs by service, time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).
+ * Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, instance, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class SearchLogsTool : nexus::mcp::Tool
@@ -29,6 +29,7 @@ public class SearchLogsTool : nexus::mcp::Tool
         SearchLogsTool::put($p, 'to', $in->to);
         SearchLogsTool::put($p, 'sev', $in->sev);
         SearchLogsTool::put($p, 'trace', $in->trace);
+        SearchLogsTool::put($p, 'instance', $in->instance);
         SearchLogsTool::put($p, 'q', $in->q);
         SearchLogsTool::put($p, 'cursor', $in->cursor);
         SearchLogsTool::put($p, 'order', $in->order);

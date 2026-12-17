@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-export type LedKind = 'waiting' | 'ready' | 'off' | 'failed'
+export type LedKind = 'waiting' | 'held' | 'ready' | 'off' | 'failed'
 
 /**
  * A status light: a 6px dot, and a mono label when there is one.

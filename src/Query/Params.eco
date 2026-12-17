@@ -28,7 +28,8 @@ public enum ParamError
  * A query from a request's parameters (or an MCP tool's arguments):
  *
  *   service=billing,web   from=2026-12-16T09:00:00Z | from=15m (ago) | from=<unix>
- *   to=...  sev=warn  trace=3f9a...  q=timeout  exact=1  attr.user=42  limit=100
+ *   to=...  sev=warn  trace=3f9a...  instance=web-1,web-2  q=timeout  exact=1  attr.user=42
+ *   limit=100
  *   cursor=<from the last page>  order=asc|desc
  */
 public struct Params
@@ -71,6 +72,15 @@ public struct Params
             $q->severity = $s;
         }
         $q->trace = $p->get('trace') ?? '';
+        string $instances = $p->get('instance') ?? '';
+        if (!$instances->empty()) {
+            foreach (str::split($instances, ',')->owned() as const &$name) {
+                string $n = string(str::trim($name));
+                if (!$n->empty()) {
+                    $q->instances[] = $n;
+                }
+            }
+        }
         $q->text = $p->get('q') ?? '';
         $q->exact = ($p->get('exact') ?? '') == '1' || ($p->get('exact') ?? '') == 'true';
         string $limit = $p->get('limit') ?? '';

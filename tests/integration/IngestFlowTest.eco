@@ -153,7 +153,7 @@ test an_event_over_the_limit_is_refused_and_nothing_is_stored
         $i++;
     }
     string $body = "{\"events\":[{\"msg\":\"fine\"},{\"msg\":\"{$big}\"}]}";
-    $w->ingest->post('/api/ingest', json: $body)->status(413)->json('$.index', 1 as int64);
+    $w->ingest->post('/v1/ingest', json: $body)->status(413)->json('$.index', 1 as int64);
     int64 $last = $w->send('{"events":[{"msg":"marker"}]}')->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     expect($w->events()->asArray()?->count() ?? 0)->is(1 as usize);
@@ -165,7 +165,7 @@ test ndjson_lines_go_in_one_event_each
 {
     $w = World();
     string $lines = "{\"t\":\"2026-11-09T12:00:01.123Z\",\"level\":\"info\",\"msg\":\"post published\",\"trace\":\"3f9a\",\"post\":12}\n\n{\"t\":\"2026-11-09T12:00:02Z\",\"level\":\"error\",\"msg\":\"oops\"}\n";
-    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'app-1')->with('X-Sediment-Batch', '1')->post('/api/ingest', body: $lines, type: 'application/x-ndjson')->status(200)->document();
+    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'app-1')->with('X-Sediment-Batch', '1')->post('/v1/ingest', body: $lines, type: 'application/x-ndjson')->status(200)->document();
     expect($ack->get('accepted')?->asInt() ?? 0)->is(2 as int64);
     expect($w->settle('billing', $ack->get('last_seq')?->asInt() ?? 0))->yes();
     json::Value $e = $w->events()->at(0) ?? json::object();
@@ -178,9 +178,9 @@ test ndjson_lines_go_in_one_event_each
 test a_person_cannot_ingest_and_a_producer_cannot_read
 {
     $w = World();
-    $w->api->post('/api/ingest', json: '{"events":[{"msg":"x"}]}')->status(403);
-    $w->ingest->get('/api/events')->status(403);
-    $w->app->api()->post('/api/ingest', json: '{"events":[]}')->status(401);
+    $w->api->post('/v1/ingest', json: '{"events":[{"msg":"x"}]}')->status(403);
+    $w->ingest->get('/v1/events')->status(403);
+    $w->app->api()->post('/v1/ingest', json: '{"events":[]}')->status(401);
     $w->stop();
 }
 
@@ -190,9 +190,9 @@ test a_gzipped_ndjson_batch_goes_in_and_its_retry_is_a_duplicate
     $w = World();
     string $lines = '{"msg":"payment declined","level":"error","t":"2026-12-16T10:00:00.123456+00:00","trace":"u-1","attrs":{"user":42}}\n';
     string $packed = Sediment::Native::Gzip::deflate($lines, 1)->or('');
-    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('X-Sediment-Resource', '{"channel":"shop","pid":7}')->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
+    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('X-Sediment-Resource', '{"channel":"shop","pid":7}')->with('Content-Encoding', 'gzip')->post('/v1/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
     expect($ack->get('accepted')?->asInt() ?? 0)->is(1 as int64);
-    json::Value $again = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
+    json::Value $again = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('Content-Encoding', 'gzip')->post('/v1/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
     expect($again->get('duplicate')?->asBool() ?? false)->yes();
     expect($w->settle('billing', $ack->get('last_seq')?->asInt() ?? 0))->yes();
     json::Value $events = $w->events();
@@ -203,7 +203,7 @@ test a_gzipped_ndjson_batch_goes_in_and_its_retry_is_a_duplicate
     expect($e->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456Z');
     expect($e->get('instance')?->asStr() ?? '')->is('php-1');
     expect(json::dump($e->get('attrs') ?? json::object()))->is('{"user":42,"channel":"shop","pid":7}');
-    $w->ingest->with('X-Sediment-Resource', 'web-1')->post('/api/ingest', body: $lines, type: 'application/x-ndjson')->status(400);
+    $w->ingest->with('X-Sediment-Resource', 'web-1')->post('/v1/ingest', body: $lines, type: 'application/x-ndjson')->status(400);
     $w->stop();
 }
 
@@ -215,8 +215,49 @@ test a_gzip_bomb_and_broken_gzip_are_refused
     string $big = str::repeat('{"msg":"x"}\n', 20000);
     string $bomb = Sediment::Native::Gzip::deflate($big, 9)->or('');
     expect($bomb->size() < 100000)->yes();
-    $w->ingest->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $bomb, type: 'application/x-ndjson')->status(413);
-    $w->ingest->with('Content-Encoding', 'gzip')->post('/api/ingest', body: 'not gzip', type: 'application/x-ndjson')->status(400);
-    $w->ingest->with('Content-Encoding', 'br')->post('/api/ingest', body: '{"events":[]}', type: 'application/json')->status(415);
+    $w->ingest->with('Content-Encoding', 'gzip')->post('/v1/ingest', body: $bomb, type: 'application/x-ndjson')->status(413);
+    $w->ingest->with('Content-Encoding', 'gzip')->post('/v1/ingest', body: 'not gzip', type: 'application/x-ndjson')->status(400);
+    $w->ingest->with('Content-Encoding', 'br')->post('/v1/ingest', body: '{"events":[]}', type: 'application/json')->status(415);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_resource_repeated_past_the_batch_limit_is_refused
+{
+    map<string, string> $small = ['SEDIMENT_MAX_BATCH' => '100000'];
+    $w = World($small);
+    string $wide = str::repeat('r', 2000);
+    // 2 KB of resource on 100 events is 200 KB, twice the limit, from a body of a few KB
+    string $events = str::repeat('{},', 99);
+    string $body = "{\"resource\":{\"pad\":\"{$wide}\"},\"events\":[{$events}{}]}";
+    $w->ingest->post('/v1/ingest', json: $body)->status(413)->json('$.limit', 100000 as int64);
+    string $lines = str::repeat('{"msg":"x"}\n', 100);
+    $w->ingest->with('X-Sediment-Resource', "{\"pad\":\"{$wide}\"}")->post('/v1/ingest', body: $lines, type: 'application/x-ndjson')->status(413);
+    // the same resource on a few events is fine
+    $w->ingest->post('/v1/ingest', json: "{\"resource\":{\"pad\":\"{$wide}\"},\"events\":[{},{}]}")->status(200);
+    int64 $last = $w->send('{"events":[{"msg":"marker"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect($w->events()->asArray()?->count() ?? 0)->is(3 as usize);
+    $w->stop();
+}
+
+#[group: "integration"]
+test only_a_few_new_hosts_are_noted_per_batch
+{
+    $w = World();
+    string $events = '';
+    int32 $i = 0;
+    while ($i < 100) {
+        if ($i > 0) {
+            $events->append(',');
+        }
+        $events->append("{\"msg\":\"m\",\"instance\":\"host-{$i}\"}");
+        $i++;
+    }
+    json::Value $ack = $w->send("{\"events\":[{$events}]}");
+    expect($ack->get('accepted')?->asInt() ?? 0)->is(100 as int64);
+    ordered_map<string, string> $billing = ['service' => 'billing'];
+    json::Value $listed = $w->api->get('/v1/instances', query: $billing)->status(200)->document();
+    expect(($listed->get('instances') ?? json::arr())->asArray()?->count() ?? 0)->is(16 as usize);
     $w->stop();
 }

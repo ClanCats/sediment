@@ -5,7 +5,7 @@ use Sediment::Query::{Hit, Page, Params, Query, Render, Search};
 use Sediment::Services::Directory;
 
 /**
- * `GET /api/events`: one page of events matching the parameters (see `Params`), newest first
+ * `GET /v1/events`: one page of events matching the parameters (see `Params`), newest first
  * unless `order=asc`, with the cursor of the next page.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]

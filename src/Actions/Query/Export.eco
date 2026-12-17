@@ -5,7 +5,7 @@ use Sediment::Query::{Hit, Params, Query, Render, Search, SearchError};
 use Sediment::Services::Directory;
 
 /**
- * `GET /api/export`: every event matching the parameters, streamed as the blocks are read (each
+ * `GET /v1/export`: every event matching the parameters, streamed as the blocks are read (each
  * once), oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line)
  * or `format=text`. Only the events that could still be overtaken by an unread block wait in
  * memory. Blocks that could not be read end the stream with an `{"error": ...}` line each.

@@ -4,7 +4,7 @@ use Sediment::Inputs::Credentials;
 use Sediment::Services::Users;
 
 /**
- * `POST /api/auth/login`: an email and a password for a browser token.
+ * `POST /v1/auth/login`: an email and a password for a browser token.
  */
 public class Login : nexus::Action
 {

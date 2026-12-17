@@ -34,9 +34,9 @@ internal class Conn
     public string $buf = '';
 
     /**
-     * The tokens this connection used, each checked once; 0 for one that is not valid.
+     * The tokens this connection used, with what checking them last said.
      */
-    public map<string, int64> $tokens = map<string, int64>();
+    public map<string, Checked> $tokens = map<string, Checked>();
 
     public int32 $bad = 0;
 
@@ -55,6 +55,22 @@ internal class Conn
         $this->stream = $stream;
         $this->origin = $stream->peer->host();
     }
+}
+
+/**
+ * What checking a token said, and when.
+ */
+internal struct Checked
+{
+    /**
+     * The service it sends for; 0 for a token that is not valid.
+     */
+    public int64 $service;
+
+    /**
+     * When it was checked, unix nanoseconds.
+     */
+    public int64 $at;
 }
 
 /**
@@ -121,6 +137,12 @@ public class LineIntake
     private atomic<int64> $tooLong = atomic<int64>(0);
     private atomic<int64> $failed = atomic<int64>(0);
     private atomic<int64> $refused = atomic<int64>(0);
+
+    /**
+     * How long a connection trusts what checking a token said, in milliseconds: a token revoked or
+     * expired while a connection is open stops working within this long.
+     */
+    public int64 $recheckMs = 30000;
 
     public constructor(IngestService $ingest, Keys $keys, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
     {
@@ -416,13 +438,21 @@ public class LineIntake
         $this->lines->add(1);
         string $token = string($raw->sub(0, $space));
         int64 $service = 0;
+        int64 $now = Clock::now();
+        bool $fresh = false;
         if ($c->tokens->has($token)) {
-            $service = $c->tokens->get($token);
-        } else {
+            Checked $was = $c->tokens->get($token);
+            // a clock that went back checks again too
+            if ($now >= $was->at && $now - $was->at < $this->recheckMs * 1000000) {
+                $service = $was->service;
+                $fresh = true;
+            }
+        }
+        if (!$fresh) {
             $service = $this->keys->producerService($token);
             // a few tokens per connection at most; a sender trying many is not cached
-            if ($c->tokens->count() < 16) {
-                $c->tokens[$token] = $service;
+            if ($c->tokens->has($token) || $c->tokens->count() < 16) {
+                $c->tokens[$token] = Checked($service, $now);
             }
         }
         if ($service == 0) {

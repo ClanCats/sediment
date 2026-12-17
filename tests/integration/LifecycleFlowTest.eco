@@ -66,7 +66,7 @@ internal struct Life
         int64 $seq = 0;
         int64 $i = 0;
         while ($i < $n) {
-            $seq = $api->post('/api/ingest', json: "{\"events\":[{\"msg\":\"{$service} {$i}\"}]}")->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+            $seq = $api->post('/v1/ingest', json: "{\"events\":[{\"msg\":\"{$service} {$i}\"}]}")->status(200)->document()->get('last_seq')?->asInt() ?? 0;
             expect($w->settle($service, $seq))->yes();
             $i++;
         }
@@ -88,7 +88,7 @@ internal struct Life
         string $token = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
             die('no audit token');
         };
-        $w->api->patch('/api/admin/services/audit', json: '{"retention_days":400}')->status(200);
+        $w->api->patch('/v1/admin/services/audit', json: '{"retention_days":400}')->status(200);
         return $w->app->api()->bearer($token);
     }
 
@@ -245,8 +245,8 @@ test at_the_critical_mark_ingestion_answers_503_until_the_disk_is_under_it_again
 {
     $w = World();
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(96, 100));
-    expect($w->ingest->post('/api/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('error')?->asStr() ?? '')->is('the disk is full; retry later');
-    expect($w->api->get('/api/admin/stats')->status(200)->document()->get('disk_state')?->asStr() ?? '')->is('full');
+    expect($w->ingest->post('/v1/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('error')?->asStr() ?? '')->is('the disk is full; retry later');
+    expect($w->api->get('/v1/admin/stats')->status(200)->document()->get('disk_state')?->asStr() ?? '')->is('full');
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(10, 100));
     $w->send('{"events":[{"msg":"room again"}]}');
     $w->stop();
@@ -261,19 +261,19 @@ test a_service_over_its_daily_quota_gets_429_and_a_retry_of_a_stored_batch_does_
     while ($word->size() < 100) {
         $word->append('q');
     }
-    $w->api->patch('/api/admin/services/billing', json: '{"quota_bytes_day":1000}')->status(200);
+    $w->api->patch('/v1/admin/services/billing', json: '{"quota_bytes_day":1000}')->status(200);
     string $batch = Publish::batch(3, $word, 1);
     $w->send($batch);
     // the same batch again is a duplicate: it adds nothing to the day
     expect($w->send($batch)->get('duplicate')?->asBool() ?? false)->yes();
     int64 $second = $w->send(Publish::batch(3, $word, 2))->get('last_seq')?->asInt() ?? 0;
-    string $after = $w->ingest->post('/api/ingest', json: Publish::batch(3, $word, 3))->status(429)->capture(header: 'Retry-After');
+    string $after = $w->ingest->post('/v1/ingest', json: Publish::batch(3, $word, 3))->status(429)->capture(header: 'Retry-After');
     int64 $secs = str::int($after) ?? 0;
     expect($secs > 0 && $secs <= 86400)->yes();
     expect($w->settle('billing', $second))->yes();
     expect($w->events()->asArray()?->count() ?? 0)->is(6 as usize);
     // the refused events reach the day's statistics with the next round that publishes
-    $w->api->patch('/api/admin/services/billing', json: '{"quota_bytes_day":0}')->status(200);
+    $w->api->patch('/v1/admin/services/billing', json: '{"quota_bytes_day":0}')->status(200);
     int64 $last = $w->send(Publish::batch(1, 'free', 4))->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     expect(Life::count($w, 'SELECT SUM(rejected) FROM stats_daily'))->is(3 as int64);
@@ -354,9 +354,9 @@ test sealed_segments_are_compacted_into_one_column_block_at_the_compaction_level
     expect(Life::count($w, 'SELECT SUM(blocks) FROM codec_totals'))->is(Life::count($w, 'SELECT COUNT(*) FROM blocks'));
     // the trace and attribute filters still find the event in its new block
     ordered_map<string, string> $t = ['service' => 'billing', 'trace' => 'req-c'];
-    expect($w->api->get('/api/events', query: $t)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->api->get('/v1/events', query: $t)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
     ordered_map<string, string> $a = ['service' => 'billing', 'attr.order' => '7'];
-    expect($w->api->get('/api/events', query: $a)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->api->get('/v1/events', query: $a)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
     // what it wrote is settled
     expect(Compaction::compactor($w)->run() == null)->yes();
     Life::keeper($w)->sweep();

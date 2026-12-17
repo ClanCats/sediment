@@ -113,7 +113,7 @@ public class TailFeed
     }
 
     /**
-     * The event stream of `GET /api/tail`: a `hello` with the newest seq, then the wanted events
+     * The event stream of `GET /v1/tail`: a `hello` with the newest seq, then the wanted events
      * after `$after` (the client's `Last-Event-ID`), or when it gives none the newest `$backlog`
      * wanted events in the ring, then every wanted event as it is accepted.
      */

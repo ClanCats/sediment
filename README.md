@@ -17,11 +17,15 @@ echoc build
 NEXUS_LISTEN=127.0.0.1:3290 ./ecobuild/sediment serve
 ```
 
+Or all of it at once for development: `scripts/dev.sh` builds, makes a dev admin and ingest token
+on the first run (kept in `var/dev.env`), and runs the server with the UI on hot reload
+(`--no-web` for the server only).
+
 Send logs, as sediment's protocol has them (one JSON object per event: `t`, `level`, `msg`,
 `trace`, `instance`, `stream`, `attrs`; a batch may carry a `resource` every event shares):
 
 ```sh
-curl -X POST localhost:3290/api/ingest -H "Authorization: Bearer $TOKEN" \
+curl -X POST localhost:3290/v1/ingest -H "Authorization: Bearer $TOKEN" \
   -d '{"producer":"host-1","batch":1,"resource":{"instance":"web-1"},"events":[{"level":"error","msg":"boom","trace":"r1","attrs":{"user":42}}]}'
 ```
 
@@ -54,22 +58,22 @@ keys) or `heavy` (also tokens and passwords written into the text), with the sam
 (`client/filter/`, `sediment-filter`). The protocol, the clients and their options:
 [docs/ingest.md](docs/ingest.md).
 
-Read them (`POST /api/auth/login` gives a browser token; `token:create --user` a personal one):
+Read them (`POST /v1/auth/login` gives a browser token; `token:create --user` a personal one):
 
 ```sh
-curl "localhost:3290/api/events?service=billing&sev=warn&q=timeout&from=1h" -H "Authorization: Bearer $USER_TOKEN"
-curl "localhost:3290/api/export?service=billing&from=2026-12-16T00:00:00Z&format=text" -H "Authorization: Bearer $USER_TOKEN"
+curl "localhost:3290/v1/events?service=billing&sev=warn&q=timeout&from=1h" -H "Authorization: Bearer $USER_TOKEN"
+curl "localhost:3290/v1/export?service=billing&from=2026-12-16T00:00:00Z&format=text" -H "Authorization: Bearer $USER_TOKEN"
 ```
 
 Watch them arrive (server-sent events, filters as above, `Last-Event-ID` resumes):
 
 ```sh
-curl -N "localhost:3290/api/tail?sev=error" -H "Authorization: Bearer $USER_TOKEN"
+curl -N "localhost:3290/v1/tail?sev=error" -H "Authorization: Bearer $USER_TOKEN"
 ```
 
 ## Web UI and assistants
 
-Open `http://127.0.0.1:3290/` and sign in: **Explore** (filters, paging as you scroll, an
+Open `http://127.0.0.1:3290/` and sign in: **Explore** (filters by service, host, time, severity, text, trace and attributes, paging as you scroll, an
 event's trace and the events around it, export, and a **Live** switch), **Services** (volume and
 compression per service), **Admin** (users, ingest tokens, retention/quota/filter level/redaction per service,
 server state) and **Settings** (personal tokens, connected apps).

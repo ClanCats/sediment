@@ -70,7 +70,7 @@ describe('stream', () => {
   it('reconnects with the last event id, backing off from 500 ms and resetting after an answer', async () => {
     const got: SseMessage[] = []
     answers = [answer(200, ['id: 7\nevent: log\ndata: {}\n\n']), answer(503), answer(503), answer(200, ['id: 8\nevent: log\ndata: {}\n\n'])]
-    const stop = stream('/api/tail', (m) => got.push(m))
+    const stop = stream('/v1/tail', (m) => got.push(m))
     await vi.advanceTimersByTimeAsync(0)
     expect(calls).toHaveLength(1)
     expect(calls[0].headers.Authorization).toBe('Bearer sed_test')
@@ -97,7 +97,7 @@ describe('stream', () => {
 
   it('waits at most 10 s between tries', async () => {
     answers = Array.from({ length: 8 }, () => answer(502))
-    const stop = stream('/api/tail', () => {})
+    const stop = stream('/v1/tail', () => {})
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(500 + 1000 + 2000 + 4000 + 8000)
     expect(calls).toHaveLength(6)
@@ -112,7 +112,7 @@ describe('stream', () => {
     const ended: number[] = []
     const states: boolean[] = []
     answers = [answer(status)]
-    stream('/api/tail', () => {}, (s) => states.push(s), (s) => ended.push(s))
+    stream('/v1/tail', () => {}, (s) => states.push(s), (s) => ended.push(s))
     await vi.advanceTimersByTimeAsync(30000)
     expect(ended).toEqual([status])
     expect(states).toEqual([false])
@@ -123,7 +123,7 @@ describe('stream', () => {
     const out = vi.fn()
     window.addEventListener('sediment:signed-out', out)
     answers = [answer(401)]
-    stream('/api/tail', () => {})
+    stream('/v1/tail', () => {})
     await vi.advanceTimersByTimeAsync(30000)
     expect(out).toHaveBeenCalledOnce()
     expect(calls).toHaveLength(1)
@@ -132,7 +132,7 @@ describe('stream', () => {
 
   it('stops trying once stopped', async () => {
     answers = [answer(503), answer(503)]
-    const stop = stream('/api/tail', () => {})
+    const stop = stream('/v1/tail', () => {})
     await vi.advanceTimersByTimeAsync(0)
     stop()
     await vi.advanceTimersByTimeAsync(30000)

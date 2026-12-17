@@ -31,7 +31,7 @@ public enum Outcome
 
 /**
  * sediment's ingest protocol as every Echo sender speaks it: the batch body, one try of
- * `POST /api/ingest` and what its answer means, and the wait before the next try. The client and
+ * `POST /v1/ingest` and what its answer means, and the wait before the next try. The client and
  * the ingester both send through it.
  */
 public struct Wire
@@ -79,7 +79,7 @@ public struct Wire
     public static function send(curl::Client $http, const string& $body, const string& $packed = '') : Outcome
     {
         // relative, so a path on the base URL (`https://host/logs`) is kept
-        $req = curl::Request::postJson('api/ingest', $body);
+        $req = curl::Request::postJson('v1/ingest', $body);
         if (!$packed->empty()) {
             $req->body = $packed;
             $req->headers->set('Content-Encoding', 'gzip');

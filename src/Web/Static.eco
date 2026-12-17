@@ -45,7 +45,7 @@ public struct Static
 
     public static function index(nexus::Payload& $payload) : nexus::Response
     {
-        string $html = "<!doctype html><meta charset=\"utf-8\"><title>sediment</title><p>The web UI is not built: run <code>scripts/web.sh</code>, then build sediment again. The API is under /api.</p>";
+        string $html = "<!doctype html><meta charset=\"utf-8\"><title>sediment</title><p>The web UI is not built: run <code>scripts/web.sh</code>, then build sediment again. The API is under /v1.</p>";
         Asset? $found = Assets::find('index.html');
         if ($found != null) {
             Asset $a = guard $found;

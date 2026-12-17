@@ -1,0 +1,130 @@
+namespace Sediment::Ingest;
+
+use std::thread;
+use std::time;
+use Sediment::Catalog::{Catalog, CatalogError};
+
+/**
+ * The instances (hosts) each service has sent from, with when each was last seen, so Explore can
+ * offer them to filter by. An instance is written when it is new and then at most every `EVERY`
+ * seconds, so a busy host costs one catalog write in ten minutes, not one a batch. A batch notes
+ * at most `PER_BATCH` of them, in one transaction.
+ */
+#[atomic]
+public class Instances
+{
+    /**
+     * How often one instance's `last_seen` is written again, in seconds.
+     */
+    public const int64 EVERY = 600;
+
+    /**
+     * The longest name kept, in bytes; a longer one is still stored on its events, just not listed.
+     */
+    public const usize LONGEST = 200;
+
+    /**
+     * The most instances one batch notes; a batch naming more still keeps them on its events,
+     * and the rest are noted with the batches that follow.
+     */
+    public const usize PER_BATCH = 16;
+
+    /**
+     * The most names remembered at once; past it, names not written for `EVERY` are forgotten,
+     * and while it is still full new names are not noted.
+     */
+    public const usize TRACKED = 50000;
+
+    private Catalog $catalog;
+
+    /**
+     * When each `service:name` was last written, unix seconds.
+     */
+    private thread::mutex<map<string, int64>> $written = thread::mutex<map<string, int64>>(map<string, int64>());
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    /**
+     * Notes that service `$service` sent from instance `$name`; nothing for an empty name or one
+     * longer than `LONGEST`.
+     */
+    public function seen(int64 $service, const string& $name) : status<CatalogError>
+    {
+        array<string> $one = [$name];
+        return $this->seenAll($service, $one);
+    }
+
+    /**
+     * Notes that service `$service` sent from each of `$names`, in one catalog transaction: a
+     * batch costs at most one synced write, whatever it names. Names written less than `EVERY`
+     * ago, empty ones and ones longer than `LONGEST` are skipped, and so are new ones while
+     * `TRACKED` names are remembered.
+     */
+    public function seenAll(int64 $service, const array<string>& $names) : status<CatalogError>
+    {
+        int64 $now = time::timestamp::now()->unix_secs();
+        array<string> $due = [];
+        array<string> $keys = [];
+        {
+            $held = $this->written->lock();
+            foreach ($names as const &$name) {
+                if ($name->empty() || $name->size() > Instances::LONGEST) {
+                    continue;
+                }
+                string $key = "{$service}:{$name}";
+                bool $known = $held->value->has($key);
+                if ($known && $now - $held->value->get($key) < Instances::EVERY) {
+                    continue;
+                }
+                if (!$known && $held->value->count() >= Instances::TRACKED) {
+                    Instances::prune($held->value, $now);
+                    if ($held->value->count() >= Instances::TRACKED) {
+                        continue;
+                    }
+                }
+                // claimed before the write, so threads seeing it at once write it once
+                $held->value[$key] = $now;
+                $due[] = $name;
+                $keys[] = $key;
+            }
+        }
+        if ($due->empty()) {
+            return .ok;
+        }
+        Catalog $catalog = $this->catalog;
+        status<CatalogError> $r = $this->catalog->transaction(function[$catalog, $service, $due, $now]() : status<CatalogError> {
+            foreach ($due as const &$name) {
+                array<sqlite::Value> $args = [.int($service), .text($name), .int($now)];
+                try $catalog->run('INSERT INTO instances (service_id, name, last_seen) VALUES (?, ?, ?) ON CONFLICT (service_id, name) DO UPDATE SET last_seen = excluded.last_seen', $args);
+            }
+            return .ok;
+        });
+        if ($r->failed()) {
+            // the next batch from them tries again
+            $held = $this->written->lock();
+            foreach ($keys as const &$key) {
+                $held->value->remove($key);
+            }
+        }
+        return $r;
+    }
+
+    /**
+     * Forgets the names last written `EVERY` or more ago: writing one of them again is due anyway.
+     */
+    private static function prune(map<string, int64>& $written, int64 $now) : void
+    {
+        array<string> $old = [];
+        foreach ($written as $key => $at) {
+            if ($now - $at >= Instances::EVERY) {
+                $old[] = $key;
+            }
+        }
+        foreach ($old as const &$key) {
+            $written->remove($key);
+        }
+    }
+}

@@ -27,7 +27,7 @@ test a_crash_after_the_journal_keeps_the_batch_and_the_retry_is_a_duplicate
     map<string, string> $fault = ['SEDIMENT_FAULT' => 'after-journal'];
     $w = World($fault);
     // synced, then the "crash": the producer never hears back
-    $w->ingest->post('/api/ingest', json: ONE)->status(500);
+    $w->ingest->post('/v1/ingest', json: ONE)->status(500);
     expect($w->crashed())->yes();
     $w->stop();
     $again = World(reboot: $w);

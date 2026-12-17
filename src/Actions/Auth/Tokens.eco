@@ -7,7 +7,7 @@ use Sediment::Middleware::Caller;
 use Sediment::Services::Users;
 
 /**
- * `GET /api/tokens`: your personal tokens (for MCP clients and scripts); browser sign-ins are not
+ * `GET /v1/tokens`: your personal tokens (for MCP clients and scripts); browser sign-ins are not
  * listed.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
@@ -37,7 +37,7 @@ public class ListTokens : nexus::Action
 }
 
 /**
- * `POST /api/tokens`: a new personal token; its text is in this answer only.
+ * `POST /v1/tokens`: a new personal token; its text is in this answer only.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class CreateToken : nexus::Action
@@ -58,7 +58,7 @@ public class CreateToken : nexus::Action
 }
 
 /**
- * `DELETE /api/tokens/{id}`: one of your own tokens.
+ * `DELETE /v1/tokens/{id}`: one of your own tokens.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class RevokeToken : nexus::Action

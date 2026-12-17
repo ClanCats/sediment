@@ -29,6 +29,7 @@ public class TailRecentTool : nexus::mcp::Tool
         SearchLogsTool::put($p, 'sev', $in->sev);
         SearchLogsTool::put($p, 'q', $in->q);
         SearchLogsTool::put($p, 'trace', $in->trace);
+        SearchLogsTool::put($p, 'instance', $in->instance);
         $f = try Tail::filter($p, $this->directory, $c);
         array<Hit> $hits = $this->feed->recent($f, Params::clamp($in->limit, 1, 500));
         json::Value $events = json::arr();

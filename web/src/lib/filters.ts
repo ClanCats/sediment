@@ -4,6 +4,7 @@ import type { Severity } from './types'
 
 export type Filters = {
   services: string[]
+  instances: string[] // hosts: the events' `instance`
   range: string // an age like 1h, or 'custom'
   from: string
   to: string
@@ -14,8 +15,8 @@ export type Filters = {
   attrs: { key: string; value: string }[]
 }
 
-/** No filters: every service, all time. */
-export const EMPTY: Filters = { services: [], range: 'all', from: '', to: '', sev: '', q: '', exact: false, trace: '', attrs: [] }
+/** No filters: every service and host, all time. */
+export const EMPTY: Filters = { services: [], instances: [], range: 'all', from: '', to: '', sev: '', q: '', exact: false, trace: '', attrs: [] }
 
 export const RANGES = [
   { id: '15m', label: 'Last 15 minutes' },
@@ -33,6 +34,7 @@ export function readFilters(p: URLSearchParams): Filters {
   for (const [k, v] of p) if (k.startsWith('attr.')) attrs.push({ key: k.slice(5), value: v })
   return {
     services: (p.get('service') ?? '').split(',').filter(Boolean),
+    instances: (p.get('instance') ?? '').split(',').filter(Boolean),
     range: p.get('range') ?? (p.get('from') ? 'custom' : '1h'),
     from: p.get('from') ?? '',
     to: p.get('to') ?? '',
@@ -68,6 +70,7 @@ export function apiParams(f: Filters, live = false): URLSearchParams {
 function params(f: Filters, range: (p: URLSearchParams) => void): URLSearchParams {
   const p = new URLSearchParams()
   if (f.services.length) p.set('service', f.services.join(','))
+  if (f.instances.length) p.set('instance', f.instances.join(','))
   range(p)
   if (f.sev) p.set('sev', f.sev)
   if (f.q) p.set('q', f.q)

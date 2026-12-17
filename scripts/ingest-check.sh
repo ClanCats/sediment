@@ -28,7 +28,7 @@ ingest=./client/ingest/ecobuild/sediment-ingest
 
 # how many events the server has whose message contains $1
 count() {
-    curl -sf -G "$URL/api/events" -H "Authorization: Bearer $USER" \
+    curl -sf -G "$URL/v1/events" -H "Authorization: Bearer $USER" \
         --data-urlencode service=checked --data-urlencode limit=5000 \
         --data-urlencode "q=$1" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))'
 }
@@ -123,7 +123,7 @@ expect small- 2000 "--batch-bytes splits a file into many batches, each stored o
 for i in $(seq 1 5); do echo "{\"level\":\"error\",\"msg\":\"json-x-$i GET /v1/campaigns/58397 failed access_token=abc123def456\"}"; done >"$work/app.json"
 "$ingest" send --format json --filter heavy --extract 'campaign=campaigns/([0-9]+)' "$work/app.json"
 expect json-x- 5 "--format json"
-got=$(curl -sf -G "$URL/api/events" -H "Authorization: Bearer $USER" --data-urlencode service=checked --data-urlencode attr.campaign=58397 --data-urlencode q=json-x- \
+got=$(curl -sf -G "$URL/v1/events" -H "Authorization: Bearer $USER" --data-urlencode service=checked --data-urlencode attr.campaign=58397 --data-urlencode q=json-x- \
     | python3 -c 'import json,sys; ev=json.load(sys.stdin)["events"]; print(len(ev), any("abc123def456" in e["message"] for e in ev))')
 [ "$got" = "5 False" ] || fail "--extract and --filter heavy: $got"
 echo "ok   --extract lifts campaign out of the text and --filter heavy masks the token"

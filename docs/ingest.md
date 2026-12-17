@@ -1,6 +1,6 @@
 # Sending logs to sediment
 
-Sediment speaks one protocol, its own, over two transports: `POST /api/ingest` (HTTP, batches,
+Sediment speaks one protocol, its own, over two transports: `POST /v1/ingest` (HTTP, batches,
 acknowledged) and the TCP line intake (one line per event, no answer). The server knows no
 logger. A client library or the ingester turns a logger's records into sediment events:
 
@@ -47,7 +47,7 @@ these fields is the client's job.
 ### A batch
 
 ```http
-POST /api/ingest
+POST /v1/ingest
 Authorization: Bearer sed_...
 Content-Type: application/json
 
@@ -101,7 +101,7 @@ after a lost answer can store the batch twice.
 | `200` | Stored (or already stored: `duplicate`). | Next batch. |
 | `400` | Not JSON, not a batch, a `resource` that is not an object, or a time that is not one; the answer says where. | Fix the sender. Do not retry the same body. |
 | `401`, `403` | No token, an unknown or revoked one, or a reader's token. | Fix the token. Keep the batch and retry later. |
-| `413` | One event is bigger than `SEDIMENT_MAX_EVENT` (1 MiB), or the batch bigger than `SEDIMENT_MAX_BATCH` (8 MiB, inflated when gzipped). `index` names the event. Nothing of the batch was stored, and nothing is ever cut short. | Split the batch, or shorten the event. |
+| `413` | One event is bigger than `SEDIMENT_MAX_EVENT` (1 MiB), or the batch bigger than `SEDIMENT_MAX_BATCH` (8 MiB, inflated when gzipped), or its `resource` repeated on every event comes to more than `SEDIMENT_MAX_BATCH`. `index` names the event when one is too big. Nothing of the batch was stored, and nothing is ever cut short. | Split the batch, or shorten the event or the resource. |
 | `415` | A `Content-Encoding` other than `gzip`. | Send gzip, or nothing. |
 | `429` | The service sent its daily quota (`quota_bytes_day`, events as they weigh, counted per UTC day). Nothing of the batch was stored. `Retry-After` is the seconds until midnight UTC. | Keep the batch (spool it) and retry after that. |
 | `503` | Busy (`Retry-After: 1`), not running (`5`), or the disk at its critical mark (`30`, "the disk is full"). | Retry the same body after that. |
@@ -120,8 +120,8 @@ server uses the producer name, else the sender's address. The clients fill the r
 own: the host name and process (and the file, for the ingester; the SAPI, for PHP). Add what
 tells your deployments apart (`env`, `version`, `region`) as resource members.
 
-Explore offers the instances each service has sent from as its host picker, and `/api/events`,
-`/api/tail` and the MCP tools `search_logs` and `tail_recent` filter by them
+Explore offers the instances each service has sent from as its host picker, and `/v1/events`,
+`/v1/tail` and the MCP tools `search_logs` and `tail_recent` filter by them
 (`instance=web-1,web-2`). An instance filter has no Bloom filter of its own: it narrows what a
 scan keeps, so pair it with a time range.
 
@@ -146,7 +146,7 @@ Secrets are filtered before anything is written, at a level:
 | `heavy` | Quick, and the message and every text value are searched for secrets written into the text: `token=`/`access_token=`/`password=`... in URLs and forms, `key: value` and `print_r`'s `[key] => value`, `"password": "..."` in JSON (escaped JSON too), `Bearer`/`Basic` credentials, the password in `user:pass@host`, JWTs, private key blocks, and AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic and sediment token shapes. Only the secret is replaced (`access_token=[redacted]`), so the text stays readable. Ordinary words are left alone: after `Bearer`/`Basic`/`Digest`/`token` only a credential-looking value (8 or more characters with a digit, an upper-case letter, `+`, `/` or `=`) is masked, and a token shape counts only as a word of its own (`disk-usage-...` holds no `sk-` token). Costs CPU on long messages: about 5 MB/s on one core for 35 KB PHP error lines. |
 
 Every client filters before an event leaves the process (`quick` by default), and the server
-filters again at each service's level (Admin → Services, or `PATCH /api/admin/services/{name}`
+filters again at each service's level (Admin → Services, or `PATCH /v1/admin/services/{name}`
 with `{"filter": "heavy"}`). The same rules run everywhere (`client/filter/`, `sediment-filter`;
 the PHP client has its own port of them). A service's own redaction rules (POSIX regular
 expressions, Admin → Services → Redaction) apply on top at every level, `off` included.
@@ -300,7 +300,7 @@ final class SedimentLogger
 
         $wait = 0.5;
         for ($try = 1; $try <= 5; $try++) {
-            $ch = curl_init(rtrim($this->url, '/') . '/api/ingest');
+            $ch = curl_init(rtrim($this->url, '/') . '/v1/ingest');
             curl_setopt_array($ch, [
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => $body,
@@ -421,7 +421,7 @@ with `Overflow::block`, `push` waits for room.
 ## curl
 
 ```sh
-curl -sS -X POST https://logs.example.com/api/ingest \
+curl -sS -X POST https://logs.example.com/v1/ingest \
   -H "Authorization: Bearer $SEDIMENT_TOKEN" -H 'Content-Type: application/json' \
   -d '{"producer":"deploy-script","batch":'"$(date +%s%N)"',"resource":{"instance":"'"$(hostname)"'"},"events":[{"level":"info","msg":"deploy finished","attrs":{"version":"1.4.2"}}]}'
 ```

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { errorText } from '@/lib/api'
+import { arrive, useNewIds } from '@/lib/motion'
 import { bytes, count, ratio, stamp } from '@/lib/format'
 import { useMe } from '@/lib/me'
 import { useCreateKey, useCreateService, useCreateUser, useDeleteUser, useKeys, useRevokeKey, useServices, useStats, useUpdateService, useUpdateUser, useUsers } from '@/lib/queries'
@@ -58,6 +59,7 @@ const head = 'border-b border-border text-left font-mono text-[10.5px] tracking-
 
 function UsersTab() {
   const users = useUsers()
+  const freshUsers = useNewIds(users.data)
   const me = useMe()
   const [editing, setEditing] = useState<User | 'new' | null>(null)
   const [deleting, setDeleting] = useState<User | null>(null)
@@ -84,8 +86,8 @@ function UsersTab() {
             </tr>
           </thead>
           <tbody>
-            {users.data.map((u) => (
-              <tr key={u.id} className="group border-b border-rule">
+            {users.data.map((u, i) => (
+              <tr key={u.id} {...arrive(i, freshUsers.has(u.id), 'group border-b border-rule')}>
                 <td className="py-2 pr-4 text-foreground">{u.email}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{u.role}</td>
                 <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{u.role === 'admin' || u.service_names.length === 0 ? 'every service' : u.service_names.join(', ')}</td>
@@ -222,6 +224,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
 function KeysTab() {
   const keys = useKeys()
   const services = useServices()
+  const freshKeys = useNewIds(keys.data)
   const create = useCreateKey()
   const revoke = useRevokeKey()
   const [open, setOpen] = useState(false)
@@ -253,7 +256,7 @@ function KeysTab() {
     <>
       <div className="mb-4 flex items-center justify-between gap-4">
         <p className="text-[12.5px] text-muted-foreground">
-          A producer sends logs with an ingest token: each names exactly one service and can do nothing else. Send with <code className="font-mono text-[12px]">Authorization: Bearer &lt;token&gt;</code> to <code className="font-mono text-[12px]">POST /api/ingest</code>.
+          A producer sends logs with an ingest token: each names exactly one service and can do nothing else. Send with <code className="font-mono text-[12px]">Authorization: Bearer &lt;token&gt;</code> to <code className="font-mono text-[12px]">POST /v1/ingest</code>.
         </p>
         <Button size="sm" className="flex-none" onClick={() => setOpen(true)}>
           <Plus size={13} /> New token
@@ -274,8 +277,8 @@ function KeysTab() {
             </tr>
           </thead>
           <tbody>
-            {keys.data.map((k) => (
-              <tr key={k.id} className="group border-b border-rule">
+            {keys.data.map((k, i) => (
+              <tr key={k.id} {...arrive(i, freshKeys.has(k.id), 'group border-b border-rule')}>
                 <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{k.service}</td>
                 <td className="py-2 pr-4">{k.name}</td>
                 <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{k.id}</td>
@@ -348,6 +351,7 @@ function KeysTab() {
 
 function ServicesTab() {
   const services = useServices()
+  const freshServices = useNewIds(services.data)
   const create = useCreateService()
   const [editing, setEditing] = useState<Service | null>(null)
   const [name, setName] = useState('')
@@ -383,8 +387,8 @@ function ServicesTab() {
             </tr>
           </thead>
           <tbody>
-            {services.data.map((s) => (
-              <tr key={s.id} className="group border-b border-rule">
+            {services.data.map((s, i) => (
+              <tr key={s.id} {...arrive(i, freshServices.has(s.id), 'group border-b border-rule')}>
                 <td className="py-2 pr-4 font-mono text-[12.5px] text-foreground">{s.name}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.retention_days ? `${s.retention_days} days` : 'server default'}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.quota_bytes_day ? bytes(s.quota_bytes_day) : 'none'}</td>
