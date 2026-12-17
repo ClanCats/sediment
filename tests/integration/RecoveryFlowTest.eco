@@ -95,7 +95,7 @@ test a_torn_journal_tail_is_cut_and_the_rest_replayed
 test a_rebuild_records_each_segment_under_its_own_path_when_others_are_left_out
 {
     $w = World();
-    int64 $last = $w->send(ONE)->get('last_seq')?->asInt() ?? 0;
+    int64 $last = $w->send('{"events":[{"msg":"traced","trace":"req-1","attrs":{"order":7}}]}')->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     $w->stop();
     // files that are no segments, sorted before the real one: the rebuild leaves them out, and
@@ -127,4 +127,9 @@ test a_rebuild_records_each_segment_under_its_own_path_when_others_are_left_out
         $segments++;
     }
     expect($segments)->is(1);
+    // the blocks' Bloom filters come back from the segments too
+    $blooms = guard $catalog->select('SELECT COUNT(*) FROM blocks WHERE bloom IS NOT NULL', $none);
+    bool $one = guard Catalog::next($blooms);
+    expect($one)->yes();
+    expect(($blooms->int(0) ?? 0) > 0)->yes();
 }

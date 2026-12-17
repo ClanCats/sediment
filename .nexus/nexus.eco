@@ -1899,7 +1899,7 @@ public struct TraceArgsDecoder
         }
         // window
         $v->at('window', 'string', '');
-        string $okWindow = '1h';
+        string $okWindow = '';
         $rWindow = $f->string('window', required: false);
         if ($rWindow != null) {
             $xWindow = guard $rWindow;
@@ -2052,7 +2052,7 @@ public struct GetTraceToolMcp
      */
     public static function about() : string
     {
-        return 'Every event of one trace (a request, job or build), oldest first, across services. Traces are found by scanning a time window around `at` (default: one hour either side of now), so give `at` when the trace is older.';
+        return 'Every event of one trace (a request, job or build), oldest first, across services, over all time unless `at` or `window` narrow it. Each block\'s Bloom filter says whether it can hold the trace, so only blocks that may are read.';
     }
 
     /**
@@ -2063,7 +2063,7 @@ public struct GetTraceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::GetTraceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`); now when empty."},"window":{"type":"string","description":"How far before and after `at` to look: `15m`, `1h`, `1d`. Default 1h."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap."},"window":{"type":"string","description":"How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default: 1h around a given `at`, all time without one."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2432,6 +2432,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Providers::QueryProvider>('Sediment::Providers::QueryProvider');
     $g->name<Sediment::Providers::SystemProvider>('Sediment::Providers::SystemProvider');
     $g->name<Sediment::Providers::WebProvider>('Sediment::Providers::WebProvider');
+    $g->name<Sediment::Query::Bloom>('Sediment::Query::Bloom');
     $g->name<Sediment::Query::Params>('Sediment::Query::Params');
     $g->name<Sediment::Query::Cursor>('Sediment::Query::Cursor');
     $g->name<Sediment::Query::AttrFilter>('Sediment::Query::AttrFilter');

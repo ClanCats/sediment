@@ -82,14 +82,16 @@ public struct TraceArgs
     public string $trace;
 
     /**
-     * A time the trace ran around: RFC 3339, unix, or an age (`2h`); now when empty.
+     * A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at
+     * all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap.
      */
     public string $at = '';
 
     /**
-     * How far before and after `at` to look: `15m`, `1h`, `1d`. Default 1h.
+     * How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default:
+     * 1h around a given `at`, all time without one.
      */
-    public string $window = '1h';
+    public string $window = '';
 
     /**
      * Service names, comma separated; every service you may read when empty.

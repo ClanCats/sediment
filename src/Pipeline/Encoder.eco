@@ -3,6 +3,7 @@ namespace Sediment::Pipeline;
 use std::thread;
 use Sediment::Codec::{Event, RawBlock};
 use Sediment::Native::Zstd;
+use Sediment::Query::Bloom;
 use Sediment::Store::{Block, BlockHeader};
 
 /**
@@ -16,8 +17,8 @@ public struct Encoded
 }
 
 /**
- * Turns a job's events into a block: the header's ranges and severity mask, the raw payload, and
- * zstd over it. Several run at once, each on a thread of its own.
+ * Turns a job's events into a block: the header's ranges and severity mask, the raw payload, zstd
+ * over it, and the Bloom filter of its traces and attribute values. Several run at once, each on a thread of its own.
  */
 public struct Encoder
 {
@@ -65,6 +66,7 @@ public struct Encoder
             },
         };
         $b = Block($h, $payload);
+        $b->bloom = Bloom::build($job->events);
         $b->seal();
         return Encoded($job->service, $job->ordinal, $b);
     }

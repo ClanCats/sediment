@@ -75,6 +75,27 @@ test the_filter_level_masks_keys_at_quick_and_text_at_heavy
 }
 
 #[group: "integration"]
+test attribute_and_trace_filters_skip_blocks_that_cannot_match
+{
+    $w = World();
+    int64 $a = $w->send('{"events":[{"msg":"publish failed","trace":"req-a","attrs":{"campaign":58397,"user":"u1"}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $a))->yes();
+    int64 $b = $w->send('{"events":[{"msg":"other","trace":"req-b","attrs":{"campaign":11,"user":"u2"}}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $b))->yes();
+    ordered_map<string, string> $q = ['service' => 'billing', 'attr.campaign' => '58397'];
+    json::Value $page = $w->api->get('/api/events', query: $q)->status(200)->document();
+    expect($page->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    json::Value $stats = $page->get('stats') ?? json::object();
+    expect($stats->get('candidates')?->asInt() ?? 0)->is(2 as int64);
+    expect($stats->get('skipped')?->asInt() ?? 0)->is(1 as int64);
+    ordered_map<string, string> $t = ['service' => 'billing', 'trace' => 'req-b'];
+    json::Value $traced = $w->api->get('/api/events', query: $t)->status(200)->document();
+    expect((($traced->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '')->is('other');
+    expect(($traced->get('stats') ?? json::object())->get('skipped')?->asInt() ?? 0)->is(1 as int64);
+    $w->stop();
+}
+
+#[group: "integration"]
 test a_reader_sees_only_the_services_they_are_limited_to
 {
     $w = World();

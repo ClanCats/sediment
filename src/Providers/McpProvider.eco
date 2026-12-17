@@ -16,7 +16,7 @@ public class McpProvider : nexus::Provider
     /**
      * What the MCP server tells the model in `initialize`.
      */
-    public const string INSTRUCTIONS = 'sediment keeps the logs of our services. Start with list_services for the service names. search_logs finds stored events by service, time window, least severity, trace, attributes and a substring (newest first, paged with next); narrow windows like from=15m or 2h answer fastest, and a page may say partial when a budget stopped the scan. get_trace shows every event of one request, job or build (its trace id, from any event) oldest first, around a time. tail_recent shows what arrived in the last seconds, before it is searchable. service_stats gives a service\'s daily volume, compression and refusals. Everything is read-only.';
+    public const string INSTRUCTIONS = 'sediment keeps the logs of our services. Start with list_services for the service names. search_logs finds stored events by service, time window, least severity, trace, attributes and a substring (newest first, paged with next); narrow windows like from=15m or 2h answer fastest, and a page may say partial when a budget stopped the scan. Trace and attribute filters (attrs {"campaign": 58397}, {"user": 42}, {"order": 85492}) are cheap over long windows: blocks that cannot hold the value are skipped. get_trace shows every event of one request, job or build (its trace id, from any event) oldest first, over all time. tail_recent shows what arrived in the last seconds, before it is searchable. service_stats gives a service\'s daily volume, compression and refusals. Everything is read-only.';
 
     public function register(nexus::App $app) : void
     {

@@ -113,9 +113,9 @@ public class RebuildCommand : nexus::Command
                         .int($h->minT), .int($h->maxT), .int($h->minIngest), .int($h->maxIngest),
                         .int($h->firstSeq as int64), .int($h->lastSeq as int64), .int($h->count as int64),
                         .int($h->sevMask as int64), .int($h->codec as int64), .int($h->level as int64),
-                        .int($h->rawLen as int64), .int(($h->storedLen + $h->bloomLen) as int64),
+                        .int($h->rawLen as int64), .int(($h->storedLen + $h->bloomLen) as int64), Catalog::blob($b->bloom),
                     ];
-                    try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+                    try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
                     array<sqlite::Value> $prog = [.int($svc), .int($h->lastSeq as int64)];
                     try $catalog->run('INSERT INTO progress (service_id, published_seq) VALUES (?, ?) ON CONFLICT (service_id) DO UPDATE SET published_seq = MAX(published_seq, excluded.published_seq)', $prog);
                 }

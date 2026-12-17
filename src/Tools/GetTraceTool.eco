@@ -6,7 +6,7 @@ use Sediment::Query::{Params, Search};
 use Sediment::Services::Directory;
 
 /**
- * Every event of one trace (a request, job or build), oldest first, across services. Traces are found by scanning a time window around `at` (default: one hour either side of now), so give `at` when the trace is older.
+ * Every event of one trace (a request, job or build), oldest first, across services, over all time unless `at` or `window` narrow it. Each block's Bloom filter says whether it can hold the trace, so only blocks that may are read.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class GetTraceTool : nexus::mcp::Tool
@@ -31,18 +31,20 @@ public class GetTraceTool : nexus::mcp::Tool
             $at = $t;
         }
         string $w = $in->window;
-        if ($w->empty()) {
-            $w = '1h';
-        }
-        int64 $span = guard Params::span($w) else {
-            return .error(.badRequest("'window' is a span like 15m, 1h or 1d"));
-        };
         $p = nexus::Query();
         $p->add('trace', $in->trace);
-        int64 $from = $at - $span;
-        int64 $to = $at + $span;
-        $p->add('from', "{$from}");
-        $p->add('to', "{$to}");
+        if (!$w->empty() || !$in->at->empty()) {
+            if ($w->empty()) {
+                $w = '1h';
+            }
+            int64 $span = guard Params::span($w) else {
+                return .error(.badRequest("'window' is a span like 15m, 1h or 1d"));
+            };
+            int64 $from = $at - $span;
+            int64 $to = $at + $span;
+            $p->add('from', "{$from}");
+            $p->add('to', "{$to}");
+        }
         $p->add('order', 'asc');
         $p->add('limit', '500');
         SearchLogsTool::put($p, 'service', $in->service);

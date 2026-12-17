@@ -214,7 +214,11 @@ public struct SegmentReader
                     break;
                 }
             }
-            $out->blocks[] = Located($at, $b);
+            string $bloom = '';
+            if ($b->bloomLen > 0) {
+                $bloom = $f->read($at + (BlockHeader::SIZE as int64) + ($b->storedLen as int64), $b->bloomLen as usize)->or('');
+            }
+            $out->blocks[] = Located($at, $b, $bloom);
             $at = $at + $b->length();
         }
         $out->end = $at;
@@ -226,6 +230,11 @@ public struct Located
 {
     public int64 $offset;
     public BlockHeader $header;
+
+    /**
+     * The block's Bloom filter as stored behind its payload; empty when it has none.
+     */
+    public string $bloom = '';
 }
 
 public struct Scan

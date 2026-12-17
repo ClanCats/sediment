@@ -1,0 +1,222 @@
+namespace Sediment::Query;
+
+use Sediment::Codec::{Attr, Event, In, Out, Value};
+
+/**
+ * A block's Bloom filter: which traces and which attribute `key=value` pairs its events hold, so a
+ * query for a trace, a user, an order or a campaign skips every block that cannot have it. A "no"
+ * is certain; a "maybe" is wrong about one time in a hundred while the filter is not full.
+ *
+ * Kept are the trace of every event and every attribute whose value renders (as `Render::value`,
+ * which is what attribute filters compare) to at most `VALUE` bytes and is not an object or array.
+ * A filter for a longer value, or one that starts like JSON, never asks the filter.
+ *
+ *   version u8 (1) | k u8 | bits u32 | the bits, (bits / 8) bytes
+ */
+public struct Bloom
+{
+    public const uint8 VERSION = 1;
+
+    /**
+     * The longest attribute value kept, in bytes.
+     */
+    public const usize VALUE = 128;
+
+    /**
+     * Bits per distinct entry: about 1% false maybes.
+     */
+    public const uint64 PER = 10;
+
+    /**
+     * The most bits one filter has (32 KiB); a block with more distinct entries than fit gets more
+     * false maybes, never a false no.
+     */
+    public const uint64 MAX_BITS = 262144;
+
+    /**
+     * The filter of `$events`; empty when there is nothing to keep.
+     */
+    public static function build(const array<Event>& $events) : string
+    {
+        array<uint64> $hashes = [];
+        foreach ($events as const &$e) {
+            if (!$e->trace->empty()) {
+                $hashes[] = Bloom::hash(Bloom::traceKey($e->trace));
+            }
+            foreach ($e->attrs as const &$a) {
+                string? $k = Bloom::attrKey($a);
+                if ($k != null) {
+                    string $key = guard $k;
+                    $hashes[] = Bloom::hash($key);
+                }
+            }
+        }
+        if ($hashes->empty()) {
+            return '';
+        }
+        $hashes->sort();
+        uint64 $distinct = 0;
+        uint64 $prev = 0;
+        usize $i = 0;
+        while ($i < $hashes->count()) {
+            if ($i == 0 || $hashes[$i] != $prev) {
+                $distinct++;
+                $prev = $hashes[$i];
+            }
+            $i++;
+        }
+        uint64 $bits = $distinct * Bloom::PER;
+        if ($bits < 64) {
+            $bits = 64;
+        }
+        if ($bits > Bloom::MAX_BITS) {
+            $bits = Bloom::MAX_BITS;
+        }
+        $bits = (($bits + 7) / 8) * 8;
+        usize $size = ($bits / 8) as usize;
+        array<uint8> $set = arr::room<uint8>($size);
+        while ($set->count() < $size) {
+            $set[] = 0;
+        }
+        uint8 $k = 7;
+        $prev = 0;
+        $i = 0;
+        while ($i < $hashes->count()) {
+            if ($i == 0 || $hashes[$i] != $prev) {
+                Bloom::add($set, $bits, $k, $hashes[$i]);
+                $prev = $hashes[$i];
+            }
+            $i++;
+        }
+        $o = Out();
+        $o->u8(Bloom::VERSION);
+        $o->u8($k);
+        $o->u32($bits as uint32);
+        $o->bytes->reserve(6 + $size);
+        foreach ($set as $b) {
+            $o->bytes->push($b);
+        }
+        return $o->bytes;
+    }
+
+    /**
+     * Whether a block with filter `$bloom` may hold every one of `$keys`: false only when it
+     * certainly does not. A missing or unreadable filter says maybe.
+     */
+    public static function may(const string& $bloom, const array<string>& $keys) : bool
+    {
+        if ($bloom->size() < 6 || $keys->empty()) {
+            return true;
+        }
+        $in = In($bloom, 0, 6);
+        uint8 $version = $in->u8();
+        uint8 $k = $in->u8();
+        uint64 $bits = $in->u32() as uint64;
+        if ($version != Bloom::VERSION || $k == 0 || $bits == 0 || ($bloom->size() - 6) as uint64 * 8 < $bits) {
+            return true;
+        }
+        foreach ($keys as const &$key) {
+            uint64 $h1 = Bloom::hash($key);
+            uint64 $h2 = Bloom::mix($h1) | 1;
+            uint8 $j = 0;
+            while ($j < $k) {
+                uint64 $bit = ($h1 + ($j as uint64) * $h2) % $bits;
+                uint8 $byte = $bloom->byte(6 + ($bit / 8) as usize);
+                if (($byte & ((1 << ($bit % 8)) as uint8)) == 0) {
+                    return false;
+                }
+                $j++;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The entries a query asks the filters about: its trace and the attribute filters a filter can
+     * answer.
+     */
+    public static function keys(const Query& $q) : array<string>
+    {
+        array<string> $out = [];
+        if (!$q->trace->empty()) {
+            $out[] = Bloom::traceKey($q->trace);
+        }
+        foreach ($q->attrs as const &$f) {
+            if ($f->value->size() > Bloom::VALUE) {
+                continue;
+            }
+            if (!$f->value->empty() && ($f->value->byte(0) == 123 || $f->value->byte(0) == 91)) {
+                continue;
+            }
+            $out[] = Bloom::pairKey($f->key, $f->value);
+        }
+        return $out;
+    }
+
+    public static function traceKey(const string& $trace) : string
+    {
+        return "t\n{$trace}";
+    }
+
+    public static function pairKey(const string& $key, const string& $value) : string
+    {
+        return "a\n{$key}\n{$value}";
+    }
+
+    /**
+     * The entry attribute `$a` makes; null when its value is too long or JSON.
+     */
+    private static function attrKey(const Attr& $a) : string?
+    {
+        bool $json = match ($a->value) {
+            .json($raw) => true,
+            else => false,
+        };
+        if ($json) {
+            return null;
+        }
+        string $v = Render::value($a->value);
+        if ($v->size() > Bloom::VALUE) {
+            return null;
+        }
+        return Bloom::pairKey($a->key, $v);
+    }
+
+    private static function add(array<uint8>& $set, uint64 $bits, uint8 $k, uint64 $h1) : void
+    {
+        uint64 $h2 = Bloom::mix($h1) | 1;
+        uint8 $j = 0;
+        while ($j < $k) {
+            uint64 $bit = ($h1 + ($j as uint64) * $h2) % $bits;
+            usize $at = ($bit / 8) as usize;
+            $set[$at] = $set[$at] | ((1 << ($bit % 8)) as uint8);
+            $j++;
+        }
+    }
+
+    /**
+     * FNV-1a, 64 bits.
+     */
+    public static function hash(const string& $s) : uint64
+    {
+        uint64 $h = 14695981039346656037;
+        usize $i = 0;
+        while ($i < $s->size()) {
+            $h = $h ^ ($s->byte($i) as uint64);
+            $h = $h * 1099511628211;
+            $i++;
+        }
+        return $h;
+    }
+
+    /**
+     * splitmix64's finalizer: a second hash from the first, for double hashing.
+     */
+    private static function mix(uint64 $x) : uint64
+    {
+        uint64 $z = $x + 11400714819323198485;
+        $z = ($z ^ ($z >> 30)) * 13787848793156543929;
+        $z = ($z ^ ($z >> 27)) * 10723151780598845931;
+        return $z ^ ($z >> 31);
+    }
+}

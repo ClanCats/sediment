@@ -271,6 +271,17 @@ public class Catalog
         return $st->text(0);
     }
 
+    /**
+     * Bytes as a BLOB, or NULL when there are none.
+     */
+    public static function blob(const string& $bytes) : sqlite::Value
+    {
+        if ($bytes->empty()) {
+            return .none;
+        }
+        return .blob($bytes);
+    }
+
     public function setMeta(const string& $key, const string& $value) : status<CatalogError>
     {
         array<sqlite::Value> $args = [.text($key), .text($value)];

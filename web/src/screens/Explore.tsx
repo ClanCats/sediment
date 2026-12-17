@@ -153,7 +153,7 @@ export function Explore() {
           <EventDetail
             event={selected}
             onClose={() => setPicked(null)}
-            onTrace={(e) => around(e, 3600_000, { trace: e.trace ?? '' })}
+            onTrace={(e) => setFilters({ services: [], range: 'all', from: '', to: '', sev: '', q: '', exact: false, trace: e.trace ?? '', attrs: [] }, false)}
             onContext={(e) => around(e, 60_000, { services: [e.service] })}
             onAttr={(key, value) => setFilters({ ...filters, attrs: [...filters.attrs.filter((a) => a.key !== key), { key, value }] })}
           />

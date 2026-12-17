@@ -173,16 +173,17 @@ public class Coordinator
         int64 $segSize = $seg->size();
         string $day = Clock::day($h->minIngest);
         BlockHeader $hc = $e->block->header;
+        string $bloom = $e->block->bloom;
         Catalog $catalog = $this->catalog;
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $hc, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<CatalogError> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $hc, $bloom, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<CatalogError> {
             array<sqlite::Value> $row = [
                 .int($blockId), .int($segId), .int($offset), .int($length), .int($service),
                 .int($hc->minT), .int($hc->maxT), .int($hc->minIngest), .int($hc->maxIngest),
                 .int($hc->firstSeq as int64), .int($hc->lastSeq as int64), .int($hc->count as int64),
                 .int($hc->sevMask as int64), .int($hc->codec as int64), .int($hc->level as int64),
-                .int($hc->rawLen as int64), .int(($hc->storedLen + $hc->bloomLen) as int64),
+                .int($hc->rawLen as int64), .int(($hc->storedLen + $hc->bloomLen) as int64), Catalog::blob($bloom),
             ];
-            try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+            try $catalog->run('INSERT INTO blocks (id, segment_id, offset, length, service_id, min_t, max_t, min_ingest, max_ingest, first_seq, last_seq, count, sev_mask, codec, level, raw_bytes, stored_bytes, bloom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
             array<sqlite::Value> $segRow = [.int($segSize), .int($hc->minIngest), .int($hc->maxIngest), .int($segId)];
             try $catalog->run('UPDATE segments SET bytes = ?, min_ingest = MIN(COALESCE(min_ingest, ?2), ?2), max_ingest = MAX(COALESCE(max_ingest, ?3), ?3) WHERE id = ?4', $segRow);
             array<sqlite::Value> $prog = [.int($service), .int($hc->lastSeq as int64)];

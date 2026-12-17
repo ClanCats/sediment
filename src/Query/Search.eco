@@ -42,13 +42,18 @@ public struct Page
     public bool $partial = false;
     public string $reason = '';
     public int64 $candidates = 0;
+
+    /**
+     * Candidates whose Bloom filter said they hold no event the query wants, so never opened.
+     */
+    public int64 $skipped = 0;
     public int64 $opened = 0;
     public int64 $scanned = 0;
     public array<string> $errors = [];
 
     public const function stats() : json::Value
     {
-        return json::object(['candidates' => $this->candidates, 'opened' => $this->opened, 'scanned_bytes' => $this->scanned]);
+        return json::object(['candidates' => $this->candidates, 'skipped' => $this->skipped, 'opened' => $this->opened, 'scanned_bytes' => $this->scanned]);
     }
 }
 
@@ -80,7 +85,8 @@ internal struct Found
 
 /**
  * Runs queries over the published blocks. The catalog picks the candidate blocks (service, time
- * range, severity mask); they are read newest first (or oldest first), a wave of them at a time on
+ * range, severity mask), and for a trace or attribute filter each block's Bloom filter drops the
+ * ones that cannot hold a match; they are read newest first (or oldest first), a wave of them at a time on
  * as many threads as there are workers, decompressed and matched exactly. A query stops as soon as
  * no unread block can hold anything better than the page it has, or when a budget (bytes read,
  * time) runs out, in which case the page says so. Queries beyond `SEDIMENT_WORKERS` at once wait.
@@ -141,7 +147,12 @@ public class Search
         time::instant $deadline = time::instant::now() + $this->timeout;
         int64 $limit = Params::clamp($q->limit, 1, 5000);
 
+        // a trace or attribute filter asks each block's Bloom filter before the block is opened
+        array<string> $keys = Bloom::keys($q);
         string $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
+        if (!$keys->empty()) {
+            $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes, b.bloom FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
+        }
         array<sqlite::Value> $args = [];
         usize $i = 0;
         while ($i < $services->count()) {
@@ -193,6 +204,10 @@ public class Search
                 }
                 $c = Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, $st->int(7) ?? 0);
                 $page->candidates++;
+                if (!$keys->empty() && !Bloom::may($st->blob(8) ?? '', $keys)) {
+                    $page->skipped++;
+                    continue;
+                }
                 // a full page with nothing in this block that could beat its worst event: done
                 if ($pool->count() as int64 >= $limit && !Search::helps($q, $c, $pool[($limit - 1) as usize])) {
                     $more = false;
