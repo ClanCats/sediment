@@ -49,6 +49,9 @@ for (const file of walk(dist).sort()) {
   let gz = ''
   if (squeezable.has(ext) && path !== 'index.html') {
     const packed = gzipSync(bytes, { level: 9 })
+    // the header's OS byte is the build machine's (19 on macOS, 3 on Linux): pin it, so the bundle
+    // a Mac commits is the one CI rebuilds
+    packed[9] = 3
     if (packed.length < bytes.length * 0.9) {
       writeFileSync(`${file}.gz`, packed)
       gz = `${path}.gz`

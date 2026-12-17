@@ -11,7 +11,7 @@
 #
 # An update keeps the binary it replaces as /usr/local/bin/sediment.prev. When the new one does not
 # answer on /v1/health within 60s, it is put back and the update exits 1. The catalog's schema
-# only moves forward (docs/runbook.md, Upgrades): a new binary that started and migrated it may
+# only moves forward (docs/guide/upgrades.md): a new binary that started and migrated it may
 # leave a catalog the old one cannot read. --backup takes a `sediment backup` first, into
 # /var/backups/sediment/pre-update-*, for exactly that; it copies the whole archive, so it is off
 # by default.
@@ -125,7 +125,7 @@ if [ "$ROLLBACK" = 1 ]; then
     say "back to sediment $(cat "$SHARE/VERSION" 2>/dev/null || echo '(unknown version)')"
     restart
     if [ "$SYSTEMD" = 1 ]; then
-        wait_healthy || die "it does not answer on $HEALTH either (journalctl -u sediment); a backup may be needed (docs/runbook.md)"
+        wait_healthy || die "it does not answer on $HEALTH either (journalctl -u sediment); a backup may be needed (docs/guide/backups.md)"
         say "it answers on $HEALTH"
     fi
     exit 0
@@ -212,4 +212,4 @@ restart
 if [ "$SYSTEMD" = 1 ] && wait_healthy; then
     die "sediment $CURRENT is running again; $TARGET did not start (journalctl -u sediment)"
 fi
-die "sediment $CURRENT does not answer either (journalctl -u sediment); docs/runbook.md, Backups"
+die "sediment $CURRENT does not answer either (journalctl -u sediment); docs/guide/backups.md"

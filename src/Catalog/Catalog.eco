@@ -31,6 +31,13 @@ public class Catalog
      */
     private thread::mutex<int32> $gate = thread::mutex<int32>(0);
 
+    /**
+     * How often a write SQLite refuses busy at once is tried again (`retrying`), `RETRY_MS`
+     * milliseconds apart: two seconds in all.
+     */
+    public const int32 RETRIES = 100;
+    public const int32 RETRY_MS = 20;
+
     private constructor(sqlite::Database $db)
     {
         $this->db = $db;
@@ -316,12 +323,35 @@ public class Catalog
     }
 
     /**
+     * `run`, tried again while SQLite answers busy at once. The busy timeout waits out a lock
+     * another connection holds, but not this: a write on this connection while another thread
+     * reads through it, after another connection committed, is refused at once (a stale snapshot)
+     * and goes through as soon as that read ends. A statement refused busy changed nothing.
+     */
+    private function retrying(const string& $sql, const array<sqlite::Value>& $args) : status<CatalogError>
+    {
+        int32 $tries = 0;
+        while (true) {
+            guard $this->run($sql, $args) else ($e) {
+                if (!$e->busy() || $tries >= Catalog::RETRIES) {
+                    return .error($e);
+                }
+                $tries++;
+                thread::sleep(Catalog::RETRY_MS);
+                continue;
+            };
+            break;
+        }
+        return .ok;
+    }
+
+    /**
      * Runs one writing statement outside any transaction, behind the gate.
      */
     public function write(const string& $sql, const array<sqlite::Value>& $args) : status<CatalogError>
     {
         $held = $this->gate->lock();
-        return $this->run($sql, $args);
+        return $this->retrying($sql, $args);
     }
 
     /**
@@ -330,7 +360,7 @@ public class Catalog
     public function changed(const string& $sql, const array<sqlite::Value>& $args) : result<int64, CatalogError>
     {
         $held = $this->gate->lock();
-        try $this->run($sql, $args);
+        try $this->retrying($sql, $args);
         return .ok($this->db->changes() as int64);
     }
 
@@ -395,7 +425,18 @@ public class Catalog
     public function transaction(function<status<CatalogError>()> $work) : status<CatalogError>
     {
         $held = $this->gate->lock();
-        try $this->db->exec('BEGIN IMMEDIATE');
+        int32 $tries = 0;
+        while (true) {
+            guard $this->db->exec('BEGIN IMMEDIATE') else ($e) {
+                if (!$e->busy() || $tries >= Catalog::RETRIES) {
+                    return .error(.sql($e));
+                }
+                $tries++;
+                thread::sleep(Catalog::RETRY_MS);
+                continue;
+            };
+            break;
+        }
         status<CatalogError> $r = $work();
         if ($r->failed()) {
             $this->rollback();

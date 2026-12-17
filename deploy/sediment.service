@@ -4,7 +4,7 @@
 #   install -m 0640 -o root -g sediment deploy/sediment.env.example /etc/sediment/sediment.env
 #   install -m 0644 deploy/sediment.service /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now sediment
-# docs/runbook.md has the rest.
+# docs/guide/installation.md has the rest.
 
 [Unit]
 Description=sediment log server

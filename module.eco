@@ -10,7 +10,7 @@
  *   SEDIMENT_DATA=var echoc run -- token:create --service billing
  *   SEDIMENT_DATA=var echoc run -- serve
  *
- * Running it on a server: docs/runbook.md. Sending logs: docs/ingest.md.
+ * The docs are in docs/guide/ (https://clancats.github.io/sediment): installation.md, sending.md.
  */
 
 #[module: "sediment"]

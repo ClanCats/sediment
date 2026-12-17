@@ -1,0 +1,66 @@
+---
+description: A tour of sediment's built-in web UI. Explore and Live, Services, Admin and Settings.
+---
+
+# The web UI
+
+## Introduction
+
+sediment ships with a web UI inside its binary, so there is nothing extra to install or host. Open your server's address (`https://logs.example.com`, or `http://127.0.0.1:3290` on your machine), sign in with your email and password, and you land in **Explore**.
+
+There are four pages in the sidebar: **Explore**, **Services**, **Admin** (for admins) and **Settings**. Let's walk through them.
+
+## Explore
+
+Explore is where you will spend most of your time. It is a search over your stored events, newest first, with more loading as you scroll.
+
+### Filtering
+
+The filter bar across the top holds every filter the [search API](./querying.md) knows:
+
+- **Services and hosts.** Pick one or more of each. The host list offers the instances each service has sent from.
+- **Time range.** From the last 15 minutes to all time, or a custom range.
+- **Severity.** The lowest level to show.
+- **Text.** Type into the search box and press Enter. The `Aa` toggle makes the match case-sensitive.
+- **Trace and attributes.** Add them as chips with **Attribute or trace**: type `order=58397` for an attribute or `trace:req-3f9a` for a trace.
+
+The filters live in the page's address, so you may bookmark a search or paste it to a colleague, and they will see the same thing (as far as their access allows).
+
+### Opening an event
+
+Click an event and it opens on the right, with its whole message as it was sent, its fields and its attributes. From there, you may go on in a few directions:
+
+- **Its trace**: every event of the same request or job, across services.
+- **The events around it**: what else happened at that moment.
+- **Filter by a value**: hover an attribute or the host and click the filter button next to it.
+- **Copy as JSON**, for a bug report or a chat message.
+
+### Exporting
+
+The download button exports everything that matches the current filters, as NDJSON or as text lines. It uses the same [export](./querying.md#exporting) as the API, so it is not limited to what you have scrolled through.
+
+### Live
+
+Flip the **Live** switch and Explore turns into a live tail with the same filters: events appear the moment sediment accepts them. If your connection drops for a while, the page fills in what it missed from storage when it reconnects, and tells you so. Pause it when you would like to read something without it moving.
+
+## Services
+
+Services lists every service you may see, with how many events it holds, how much they took raw and how much they take on disk, the compression ratio, and when its last event arrived. It is the quickest way to answer "is this app still sending?" and "how much room are we using?".
+
+## Admin
+
+Admins see a fourth page with four tabs:
+
+- **Users.** Add people, choose their role (reader or admin), limit a reader to some services, reset a password, or remove someone. [Users, roles and tokens](./access.md) explains what each choice means.
+- **Ingest tokens.** Make a token for each app or machine that sends logs, and revoke one when it is no longer needed. Naming a service that does not exist yet creates it. Service names may use `a-z`, `0-9`, `.`, `-` and `_`.
+- **Services.** Per service: how long to keep its events, a daily quota, its secret filter level, and its redaction rules. See [Retention, quotas and disk](./storage.md) and [Keeping secrets out](./secrets.md). Changes apply to what arrives from then on.
+- **Server.** The state of the write path, what is stored, what expired in the last 30 days and why, the last compaction, the disk against its marks, and the settings the server runs with. [Watching it](./monitoring.md) explains each one.
+
+## Settings
+
+Settings is about you:
+
+- **Account and theme.** Light, dark, or following your system.
+- **Personal tokens.** Long-lived tokens for scripts and tools that read logs as you. [Personal tokens](./access.md#personal-tokens) has more.
+- **Assistants (MCP).** The address to add to Claude or another MCP client, with a copy button. See [Assistants (MCP)](./mcp.md).
+- **Connected apps.** The assistants you have allowed in. Disconnecting one stops it at once.

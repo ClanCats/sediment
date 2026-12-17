@@ -1,0 +1,53 @@
+/*
+ * sediment's docs, built by ecodoc. From the repo root, `ecodoc dev` serves them on :3246 and
+ * `ecodoc build` writes the site to docs/dist. Guide pages only: there is no API reference.
+ */
+
+#[module: "docs"]
+
+#[docs::title: "sediment"]
+#[docs::description: "A compression-first log server. One binary, logs kept for months on a small disk, and one id found across all of it in a blink."]
+#[docs::repo: "https://github.com/ClanCats/sediment"]
+#[docs::edit: "https://github.com/ClanCats/sediment/edit/master/docs/{path}"]
+#[docs::source: "https://github.com/ClanCats/sediment/blob/master/"]
+#[docs::url: "https://clancats.github.io/sediment"]
+#[docs::nav: [
+    { text: "Guide", link: "/guide/" },
+    { text: "Releases", link: "https://github.com/ClanCats/sediment/releases" }
+]]
+#[docs::sidebar: [{ base: "/guide/", items: [
+    { text: "Start", items: [
+        { text: "Getting started", link: "/guide/" },
+        { text: "Installing on a server", link: "/guide/installation" },
+        { text: "How sediment works", link: "/guide/how-it-works" }
+    ] },
+    { text: "Sending logs", items: [
+        { text: "The ingest protocol", link: "/guide/sending" },
+        { text: "Log files and pipes", link: "/guide/ingest" },
+        { text: "PHP and Monolog", link: "/guide/php" },
+        { text: "Echo and nexus", link: "/guide/echo" },
+        { text: "The TCP line intake", link: "/guide/line-intake" },
+        { text: "Keeping secrets out", link: "/guide/secrets" }
+    ] },
+    { text: "Reading logs", items: [
+        { text: "Searching your logs", link: "/guide/querying" },
+        { text: "The web UI", link: "/guide/web-ui" },
+        { text: "Assistants (MCP)", link: "/guide/mcp" },
+        { text: "Users, roles and tokens", link: "/guide/access" }
+    ] },
+    { text: "Running it", items: [
+        { text: "Retention, quotas and disk", link: "/guide/storage" },
+        { text: "Watching it", link: "/guide/monitoring" },
+        { text: "Backups and restores", link: "/guide/backups" },
+        { text: "Upgrading", link: "/guide/upgrades" },
+        { text: "When something goes wrong", link: "/guide/troubleshooting" }
+    ] },
+    { text: "Reference", items: [
+        { text: "Settings", link: "/guide/configuration" },
+        { text: "Commands", link: "/guide/commands" }
+    ] },
+    { text: "Project", items: [
+        { text: "Working on sediment", link: "/guide/contributing" }
+    ] }
+] }]]
+#[docs::footer: { message: "MIT. Built with ecodoc." }]

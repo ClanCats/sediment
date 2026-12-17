@@ -19,7 +19,7 @@
 #
 # What goes where: /usr/local/bin/sediment (+ sediment-update), /etc/sediment/sediment.env,
 # /var/lib/sediment (the data), /etc/systemd/system/sediment.service, /usr/local/share/sediment
-# (the version and the shipped deploy files). docs/runbook.md has the rest.
+# (the version and the shipped deploy files). docs/guide/installation.md has the rest.
 
 set -eu
 
