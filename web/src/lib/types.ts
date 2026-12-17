@@ -55,6 +55,8 @@ export type Service = {
   blocks: number
   ratio: number | null
   last_event: string | null
+  /** Bytes retention and the disk guard took from this service, ever. */
+  expired_bytes: number
 }
 
 export type User = {
@@ -73,6 +75,9 @@ export type Grant = { id: string; client: string; name: string; resource: string
 /** How one block codec stores: 0 raw frames, 1 frames + zstd, 2 columns + zstd. */
 export type CodecStats = { codec: number; blocks: number; raw_bytes: number; stored_bytes: number; ratio: number | null }
 
+/** What was let go of in the last 30 days for one reason: age, disk or compacted. */
+export type Expired = { reason: string; segments: number; events: number; stored_bytes: number }
+
 export type ServerStats = {
   running: boolean
   fault: boolean
@@ -85,6 +90,7 @@ export type ServerStats = {
   ratio: number | null
   published_seq: number
   codecs: CodecStats[]
+  expired_30d: Expired[]
   segments: number
   damaged_segments: number
   disk_free?: number

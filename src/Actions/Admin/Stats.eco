@@ -2,6 +2,7 @@ namespace Sediment::Actions::Admin;
 
 use std::fs;
 use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
@@ -61,7 +62,19 @@ public class Stats : nexus::Action
             $codecs[] = json::object(['codec' => $cs->int(0) ?? 0, 'blocks' => $cs->int(1) ?? 0, 'raw_bytes' => $craw, 'stored_bytes' => $cstored, 'ratio' => Render::ratio($craw, $cstored)]);
         }
         $o['codecs'] = $codecs;
-        int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments', $none)->or(null);
+        // what was let go of in the last 30 days, by why
+        json::Value $expired = json::arr();
+        array<sqlite::Value> $since = [.int(Clock::now() / 1000000000 - 30 * 86400)];
+        $ex = try $this->catalog->select('SELECT reason, COUNT(*), COALESCE(SUM(events), 0), COALESCE(SUM(stored_bytes), 0) FROM expired WHERE at >= ? GROUP BY reason ORDER BY reason', $since);
+        while (true) {
+            bool $row = try Catalog::next($ex);
+            if (!$row) {
+                break;
+            }
+            $expired[] = json::object(['reason' => $ex->text(0) ?? '', 'segments' => $ex->int(1) ?? 0, 'events' => $ex->int(2) ?? 0, 'stored_bytes' => $ex->int(3) ?? 0]);
+        }
+        $o['expired_30d'] = $expired;
+        int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state IN (\'open\', \'sealed\')', $none)->or(null);
         $o['segments'] = $segments ?? 0;
         int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
         $o['damaged_segments'] = $damaged ?? 0;

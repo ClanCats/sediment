@@ -45,7 +45,9 @@ public class CheckCommand : nexus::Command
         int64 $blocks = 0;
         int64 $events = 0;
         int64 $problems = 0;
+        int64 $retired = 0;
         string $openPath = '';
+        fs::path $file = fs::path($kernel->services->get<Sediment::Config::SedimentConfig>()->data) / Catalog::FILE;
         // one zstd context for every block this run reads
         $zstd = Decompressor();
         File? $open = null;
@@ -71,6 +73,11 @@ public class CheckCommand : nexus::Command
                 $openPath = $path;
             }
             File $f = guard $open else {
+                // a running server may have retired the segment since this check began
+                if (CheckCommand::retired($file, $path)) {
+                    $retired++;
+                    continue;
+                }
                 io::eprintln("block {$id}: {$path} is missing");
                 $problems++;
                 continue;
@@ -103,10 +110,28 @@ public class CheckCommand : nexus::Command
             io::eprintln("{$damaged} segment(s) are marked damaged: restore them from a backup");
             $problems = $problems + $damaged;
         }
+        if ($retired > 0) {
+            io::println("{$retired} block(s) were retired while the check ran and are left out");
+        }
         io::println("{$blocks} blocks, {$events} events checked, {$problems} problem(s)");
         if ($problems > 0) {
             return 1;
         }
         return 0;
+    }
+
+    /**
+     * Whether the catalog at `$file`, read afresh (the check's own reading still sees it as it
+     * was), no longer holds segment `$path`'s blocks: retired since, or gone with its file.
+     */
+    private static function retired(const fs::path& $file, const string& $path) : bool
+    {
+        $now = guard Catalog::open($file) else {
+            return false;
+        };
+        array<sqlite::Value> $args = [.text($path)];
+        int64? $held = $now->scalar('SELECT COUNT(*) FROM segments WHERE path = ? AND state IN (\'open\', \'sealed\')', $args)->or(null);
+        $now->close();
+        return ($held ?? 1) == 0;
     }
 }

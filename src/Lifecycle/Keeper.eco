@@ -1,0 +1,176 @@
+namespace Sediment::Lifecycle;
+
+use std::fs;
+use std::thread;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::Clock;
+use Sediment::Native::File;
+use Sediment::Store::Readers;
+
+/**
+ * Looks after what is already published, on a thread of its own: once a minute it retires the
+ * sealed segments whose service's retention ran out, and once a second it removes the files of
+ * retired segments no running query can still read. It writes on the publishing connection, whose
+ * gate keeps its transactions apart from the coordinator's.
+ *
+ * Each job is a method of its own, given the time it is to act as of, so tests run them directly.
+ */
+#[atomic]
+public class Keeper
+{
+    private Catalog $catalog;
+    private Readers $readers;
+    private int64 $retentionDays;
+    private atomic<bool> $on = atomic<bool>(true);
+    private thread::handle? $worker = null;
+
+    public constructor(Catalog $catalog, Readers $readers, int64 $retentionDays)
+    {
+        $this->catalog = $catalog;
+        $this->readers = $readers;
+        $this->retentionDays = $retentionDays;
+    }
+
+    public function start() : void
+    {
+        Keeper $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            int64 $n = 0;
+            while ($self->alive()) {
+                if ($n % 240 == 0) {
+                    $self->retain(Clock::now());
+                }
+                if ($n % 4 == 0) {
+                    $self->sweep();
+                }
+                thread::sleep(250);
+                $n++;
+            }
+        }) else ($e) {
+            nexus::Logger::process()->error('the keeper did not start: nothing expires', ['error' => $e->message()]);
+            return;
+        };
+        $this->worker = $h;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->worker?->join();
+        $this->worker = null;
+    }
+
+    /**
+     * Retires every sealed segment whose newest event arrived longer ago, as of `$now`, than its
+     * service keeps data (`retention_days`, or `SEDIMENT_RETENTION_DAYS` when that is 0). Answers
+     * how many it retired.
+     */
+    public function retain(int64 $now) : int64
+    {
+        array<sqlite::Value> $args = [.int($now), .int($this->retentionDays)];
+        array<int64> $old = guard $this->catalog->rows<int64>('SELECT s.id FROM segments s LEFT JOIN services v ON v.id = s.service_id WHERE s.state = \'sealed\' AND s.max_ingest < ?1 - (CASE WHEN COALESCE(v.retention_days, 0) > 0 THEN v.retention_days ELSE ?2 END) * 86400000000000 ORDER BY s.id', $args, (const sqlite::Statement& $st) => $st->int(0) ?? 0) else ($e) {
+            nexus::Logger::process()->warn('expired segments could not be listed', ['error' => "{$e}"]);
+            return 0;
+        };
+        int64 $n = 0;
+        foreach ($old as $id) {
+            if ($this->retire($id, .age) != null) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /**
+     * Retires segment `$id` for `$reason` in a transaction of its own; null when it was not sealed
+     * or the catalog refused.
+     */
+    public function retire(int64 $id, Reason $reason) : Retired?
+    {
+        Catalog $catalog = $this->catalog;
+        // the transaction's work answers through a class the closure shares
+        $done = Held();
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $id, $reason, $done]() : status<CatalogError> {
+            Retired? $got = try Retire::segment($catalog, $id, $reason);
+            $done->value = $got;
+            return .ok;
+        });
+        guard $r else ($e) {
+            nexus::Logger::process()->warn('a segment could not be retired', ['segment' => $id, 'error' => "{$e}"]);
+            return null;
+        };
+        Retired $got = guard $done->value else {
+            return null;
+        };
+        if ($reason != Reason::compacted) {
+            nexus::Logger::process()->info('segment expired', ['segment' => $id, 'service' => $got->service, 'reason' => "{$reason}", 'events' => $got->events, 'bytes' => $got->storedBytes]);
+        }
+        return $got;
+    }
+
+    /**
+     * Removes the files of the retired segments that no running query can still read (every
+     * query running began after they were retired), then their rows. Answers how many went.
+     */
+    public function sweep() : int64
+    {
+        int64 $before = $this->readers->oldest() ?? (Clock::now() + 1);
+        array<sqlite::Value> $args = [.int($before)];
+        array<Gone> $gone = guard $this->catalog->rows<Gone>('SELECT id, path FROM segments WHERE state = \'retiring\' AND retired_at < ?', $args, (const sqlite::Statement& $st) => Gone($st->int(0) ?? 0, $st->text(1) ?? '')) else ($e) {
+            nexus::Logger::process()->warn('retired segments could not be listed', ['error' => "{$e}"]);
+            return 0;
+        };
+        int64 $n = 0;
+        foreach ($gone as const &$g) {
+            guard Keeper::remove(fs::path($g->path)) else ($why) {
+                nexus::Logger::process()->warn('a retired segment could not be removed', ['segment' => $g->id, 'error' => $why]);
+                continue;
+            };
+            array<sqlite::Value> $one = [.int($g->id)];
+            guard $this->catalog->write('DELETE FROM segments WHERE id = ?', $one) else ($e) {
+                nexus::Logger::process()->warn('a removed segment kept its row', ['segment' => $g->id, 'error' => "{$e}"]);
+                continue;
+            };
+            $n++;
+        }
+        return $n;
+    }
+
+    /**
+     * Removes the file at `$path` and makes that last in its folder; a file already gone is fine.
+     */
+    public static function remove(const fs::path& $path) : status<string>
+    {
+        if (fs::exists($path)->or(false)) {
+            guard fs::remove($path) else ($e) {
+                return .error("{$e}");
+            };
+        }
+        guard File::syncDir($path->dirname()) else ($e) {
+            return .error("{$e}");
+        };
+        return .ok;
+    }
+}
+
+/**
+ * A retired segment whose file is to go.
+ */
+internal struct Gone
+{
+    public int64 $id;
+    public string $path;
+}
+
+/**
+ * What a retirement inside a transaction found.
+ */
+internal class Held
+{
+    public Retired? $value = null;
+}

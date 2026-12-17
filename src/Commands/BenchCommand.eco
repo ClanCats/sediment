@@ -304,13 +304,19 @@ public class BenchCommand : nexus::Command
             }
             string $path = $st->text(0) ?? '';
             if ($path != $openPath) {
-                File $f = guard File::open(fs::path($path), .read) else ($e) {
-                    return .error("{$path}: {$e}");
-                };
-                $open = $f;
+                $open = null;
                 $openPath = $path;
+                match (File::open(fs::path($path), .read)) {
+                    .ok($f) => {
+                        $open = $f;
+                    },
+                    .error($e) => {},
+                };
             }
-            File $f = guard $open;
+            // a running server retired the segment since this began: its events are no sample
+            File $f = guard $open else {
+                continue;
+            };
             array<Event> $block = guard Blocks::events($f, $st->int(1) ?? 0, $st->int(2) ?? 0, $zd) else ($e) {
                 return .error("{$path}: {$e}");
             };

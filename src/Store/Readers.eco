@@ -1,0 +1,48 @@
+namespace Sediment::Store;
+
+use std::thread;
+use Sediment::Codec::Clock;
+
+/**
+ * The queries reading blocks right now and when each began. A retired segment's file goes only
+ * once every query that began before it was retired has ended: such a query may have picked its
+ * blocks before they left the catalog. One later than that never sees them.
+ */
+#[atomic]
+public class Readers
+{
+    private thread::mutex<map<int64, int64>> $began = thread::mutex<map<int64, int64>>(map<int64, int64>());
+    private atomic<int64> $next = atomic<int64>(1);
+
+    /**
+     * A query begins; the answer is its ticket for `leave`.
+     */
+    public function enter() : int64
+    {
+        int64 $ticket = $this->next->add(1);
+        $g = $this->began->lock();
+        $g->value[$ticket] = Clock::now();
+        return $ticket;
+    }
+
+    public function leave(int64 $ticket) : void
+    {
+        $g = $this->began->lock();
+        $g->value->remove($ticket);
+    }
+
+    /**
+     * When the oldest query still running began, in unix nanoseconds; null when none runs.
+     */
+    public const function oldest() : int64?
+    {
+        $g = $this->began->lock();
+        int64? $first = null;
+        foreach ($g->value as $ticket => $at) {
+            if ($first == null || $at < ($first ?? 0)) {
+                $first = $at;
+            }
+        }
+        return $first;
+    }
+}

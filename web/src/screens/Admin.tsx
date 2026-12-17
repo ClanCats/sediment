@@ -516,6 +516,15 @@ function ServerTab() {
         )}
         {s.damaged_segments > 0 && <p className="mt-1 text-[12.5px] text-negative">{s.damaged_segments} damaged segment(s): run sediment check.</p>}
       </SettingRow>
+      <SettingRow title="Expired" help="Segments let go of in the last 30 days: past their service's retention (age), to keep the disk under its high-water mark (disk), or rewritten by compaction (compacted, nothing lost).">
+        {(s.expired_30d ?? []).length === 0 ? (
+          <p className="text-[12.5px] text-muted-foreground">Nothing in the last 30 days.</p>
+        ) : (
+          <p className="font-mono text-[12.5px]">
+            {s.expired_30d.map((e) => `${e.reason}: ${count(e.segments)} segments, ${count(e.events)} events, ${bytes(e.stored_bytes)}`).join(' · ')}
+          </p>
+        )}
+      </SettingRow>
       <SettingRow title="Disk" help="The file system of the data folder.">
         {s.disk_error ? (
           <p className="text-[12.5px] text-negative">{s.disk_error}</p>

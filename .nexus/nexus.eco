@@ -2435,6 +2435,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Journal::Journal>('Sediment::Journal::Journal');
     $g->name<Sediment::Journal::Record>('Sediment::Journal::Record');
     $g->name<Sediment::Journal::JournalRead>('Sediment::Journal::JournalRead');
+    $g->name<Sediment::Lifecycle::Keeper>('Sediment::Lifecycle::Keeper');
+    $g->name<Sediment::Lifecycle::Gone>('Sediment::Lifecycle::Gone');
+    $g->name<Sediment::Lifecycle::Held>('Sediment::Lifecycle::Held');
+    $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
+    $g->name<Sediment::Lifecycle::Retire>('Sediment::Lifecycle::Retire');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');
     $g->name<Sediment::Middleware::RequireProducer>('Sediment::Middleware::RequireProducer');
     $g->name<Sediment::Middleware::Caller>('Sediment::Middleware::Caller');
@@ -2461,6 +2466,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Pipeline::Cut>('Sediment::Pipeline::Cut');
     $g->name<Sediment::Pipeline::Snapshots>('Sediment::Pipeline::Snapshots');
     $g->name<Sediment::Pipeline::Ticker>('Sediment::Pipeline::Ticker');
+    $g->name<Sediment::Pipeline::Ids>('Sediment::Pipeline::Ids');
     $g->name<Sediment::Pipeline::Rebuilt>('Sediment::Pipeline::Rebuilt');
     $g->name<Sediment::Pipeline::Scanned>('Sediment::Pipeline::Scanned');
     $g->name<Sediment::Pipeline::Rebuild>('Sediment::Pipeline::Rebuild');
@@ -2493,6 +2499,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Store::BlockHeader>('Sediment::Store::BlockHeader');
     $g->name<Sediment::Store::Block>('Sediment::Store::Block');
     $g->name<Sediment::Store::Blocks>('Sediment::Store::Blocks');
+    $g->name<Sediment::Store::Readers>('Sediment::Store::Readers');
     $g->name<Sediment::Store::SegmentHeader>('Sediment::Store::SegmentHeader');
     $g->name<Sediment::Store::SegmentPaths>('Sediment::Store::SegmentPaths');
     $g->name<Sediment::Store::OpenSegment>('Sediment::Store::OpenSegment');

@@ -65,13 +65,17 @@ public struct Rebuild
      */
     public static function kept() : array<string>
     {
-        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'dedup', 'stats_daily'];
+        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'dedup', 'stats_daily', 'expired'];
         return $tables;
     }
 
     public static function run(const fs::path& $data, int64 $threads) : result<Rebuilt, PipelineError>
     {
         $out = Rebuilt();
+        fs::path $live = $data / Catalog::FILE;
+        // segments the old catalog had already let go of must not come back (the catalog it reads
+        // them from is gone when bury returns)
+        Rebuild::bury($live, $out->problems);
         // no segments folder is an archive with nothing in it yet
         array<fs::path> $found = SegmentPaths::all($data)->or([]);
         // the same folder rebuilds the same way whatever order the file system lists it in
@@ -93,7 +97,6 @@ public struct Rebuild
             $frames[] = $s->frames;
         }
 
-        fs::path $live = $data / Catalog::FILE;
         string $name = Catalog::FILE;
         fs::path $next = $data / "{$name}.rebuild";
         Rebuild::forget($next);
@@ -116,6 +119,38 @@ public struct Rebuild
             $out->blocks = $out->blocks + ($s->blocks->count() as int64);
         }
         return .ok($out);
+    }
+
+    /**
+     * Removes the files of the segments the catalog at `$live` retired (expired or compacted away,
+     * their blocks already gone from it) or was still writing by compaction, as recovery would
+     * have: rebuilt from their files they would bring back what was expired, or show events twice.
+     * Nothing happens when that catalog does not read.
+     */
+    private static function bury(const fs::path& $live, array<string>& $problems) : void
+    {
+        if (!fs::exists($live)->or(false)) {
+            return;
+        }
+        $c = guard Catalog::memory() else {
+            return;
+        };
+        array<sqlite::Value> $at = [.text($live->string())];
+        guard $c->write('ATTACH DATABASE ? AS src', $at) else {
+            return;
+        };
+        array<sqlite::Value> $none = [];
+        array<string> $paths = $c->rows<string>('SELECT path FROM src.segments WHERE state IN (\'retiring\', \'compacting\')', $none, (const sqlite::Statement& $st) => $st->text(0) ?? '')->or([]);
+        foreach ($paths as const &$p) {
+            fs::path $f = fs::path($p);
+            if (!fs::exists($f)->or(false)) {
+                continue;
+            }
+            guard fs::remove($f) else ($e) {
+                $problems[] = "{$p}, a segment the catalog had let go of, could not be removed: {$e}";
+                continue;
+            };
+        }
     }
 
     /**

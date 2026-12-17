@@ -1,11 +1,18 @@
 /**
  * The data's life after publishing: segments that grow old are sealed even when their service is
- * quiet.
+ * quiet; segments past their service's retention are retired at once (their blocks gone, the
+ * totals down, the expiry counted) and their files removed once no query that began before can
+ * still read them, or at the next start when the process ended first.
  */
 
+use std::fs;
 use std::thread;
 use ecotest::expect;
 use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
+use Sediment::Lifecycle::Keeper;
+use Sediment::Services::Keys;
+use Sediment::Store::Readers;
 
 internal struct Life
 {
@@ -18,6 +25,79 @@ internal struct Life
         array<sqlite::Value> $args = [.text($state)];
         int64? $n = $catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = ?', $args)->or(null);
         return $n ?? -1;
+    }
+
+    /**
+     * One number the catalog answers.
+     */
+    public static function count(World $w, const string& $sql) : int64
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        int64? $n = $catalog->scalar($sql, $none)->or(null);
+        return $n ?? -1;
+    }
+
+    /**
+     * The `.seg` files in service `$service`'s folder.
+     */
+    public static function files(World $w, int64 $service) : int64
+    {
+        fs::path $dir = $w->data / 'segments' / "{$service}";
+        int64 $n = 0;
+        $d = guard fs::opendir($dir) else {
+            return 0;
+        };
+        foreach ($d as const &$e) {
+            string $name = "{$e->name()}";
+            if ($name->ends('.seg')) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /**
+     * Sends `$n` single-event batches with `$api`, each published before the next, so with one
+     * block a segment every batch is a segment of its own; the last seq.
+     */
+    public static function blocks(World $w, ecotest::http::Api $api, const string& $service, int64 $n) : int64
+    {
+        int64 $seq = 0;
+        int64 $i = 0;
+        while ($i < $n) {
+            $seq = $api->post('/api/ingest', json: "{\"events\":[{\"msg\":\"{$service} {$i}\"}]}")->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+            expect($w->settle($service, $seq))->yes();
+            $i++;
+        }
+        return $seq;
+    }
+
+    /**
+     * A world whose segments hold one block each, with services `billing` and `audit` (kept 400
+     * days); the api that sends as `audit`.
+     */
+    public static function world() : World
+    {
+        map<string, string> $one = ['SEDIMENT_SEGMENT_BYTES' => '1'];
+        return World($one);
+    }
+
+    public static function audit(World $w) : ecotest::http::Api
+    {
+        string $token = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+            die('no audit token');
+        };
+        $w->api->patch('/api/admin/services/audit', json: '{"retention_days":400}')->status(200);
+        return $w->app->api()->bearer($token);
+    }
+
+    public static function keeper(World $w) : Keeper
+    {
+        Keeper $k = guard $w->engine()->keeper() else {
+            die('no keeper');
+        };
+        return $k;
     }
 
     /**
@@ -53,4 +133,87 @@ test a_quiet_services_segment_is_sealed_once_it_is_old_and_the_next_block_starts
     expect(Life::segments($w, 'open') + Life::segments($w, 'sealed'))->is(2 as int64);
     expect($w->events()->asArray()?->count() ?? 0)->is(2 as usize);
     $w->stop();
+}
+
+#[group: "integration"]
+test segments_past_their_services_retention_are_retired_and_their_files_removed
+{
+    $w = Life::world();
+    $audit = Life::audit($w);
+    Life::blocks($w, $w->ingest, 'billing', 3);
+    Life::blocks($w, $audit, 'audit', 2);
+    int64 $billing = $w->service('billing');
+    int64 $audited = $w->service('audit');
+    expect(Life::files($w, $billing))->is(3 as int64);
+
+    // 91 days on: billing's two sealed segments are past the default 90, its open one and
+    // everything of audit (400 days) stay
+    int64 $later = Clock::now() + 91 * 86400000000000;
+    expect(Life::keeper($w)->retain($later))->is(2 as int64);
+    expect(Life::keeper($w)->retain($later))->is(0 as int64);
+    expect($w->events()->asArray()?->count() ?? 0)->is(1 as usize);
+    expect(Life::count($w, "SELECT COUNT(*) FROM blocks WHERE service_id = {$audited}"))->is(2 as int64);
+    expect(Life::count($w, "SELECT COUNT(*) FROM expired WHERE reason = 'age' AND service_id = {$billing}"))->is(2 as int64);
+    expect(Life::count($w, "SELECT SUM(expired_bytes) FROM stats_daily WHERE service_id = {$billing}") > 0)->yes();
+    expect(Life::count($w, "SELECT SUM(expired_bytes) FROM stats_daily WHERE service_id = {$audited}"))->is(0 as int64);
+
+    // the totals still equal what the blocks left add up to
+    array<string> $totals = Publish::totals($w);
+    expect($totals[0])->is($totals[1]);
+    expect(Life::count($w, 'SELECT SUM(blocks) FROM codec_totals'))->is(Life::count($w, 'SELECT COUNT(*) FROM blocks'));
+    expect(Life::count($w, 'SELECT SUM(stored_bytes) FROM codec_totals'))->is(Life::count($w, 'SELECT SUM(length) FROM blocks'));
+
+    Life::keeper($w)->sweep();
+    expect(Life::files($w, $billing))->is(1 as int64);
+    expect(Life::files($w, $audited))->is(2 as int64);
+    expect(Life::segments($w, 'retiring'))->is(0 as int64);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_retired_segments_file_waits_for_queries_that_began_before_it_was_retired
+{
+    $w = Life::world();
+    Life::blocks($w, $w->ingest, 'billing', 2);
+    int64 $billing = $w->service('billing');
+    Readers $readers = $w->app->kernel->services->get<Readers>();
+    int64 $early = $readers->enter();
+    thread::sleep(2);
+    expect(Life::keeper($w)->retain(Clock::now() + 91 * 86400000000000))->is(1 as int64);
+    thread::sleep(2);
+    int64 $late = $readers->enter();
+    Life::keeper($w)->sweep();
+    // the query that began before may still read it; the one after cannot have found it
+    expect(Life::files($w, $billing))->is(2 as int64);
+    expect(Life::segments($w, 'retiring'))->is(1 as int64);
+    $readers->leave($early);
+    Life::keeper($w)->sweep();
+    expect(Life::files($w, $billing))->is(1 as int64);
+    expect(Life::segments($w, 'retiring'))->is(0 as int64);
+    $readers->leave($late);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_retired_segment_left_on_disk_at_a_stop_is_removed_at_the_next_start
+{
+    $w = Life::world();
+    int64 $last = Life::blocks($w, $w->ingest, 'billing', 2);
+    int64 $billing = $w->service('billing');
+    Readers $readers = $w->app->kernel->services->get<Readers>();
+    // a query holds the file until the process ends
+    int64 $held = $readers->enter();
+    expect(Life::keeper($w)->retain(Clock::now() + 91 * 86400000000000))->is(1 as int64);
+    $w->stop();
+    expect(Life::files($w, $billing))->is(2 as int64);
+
+    $again = World(reboot: $w);
+    expect(Life::files($again, $billing))->is(1 as int64);
+    expect(Life::segments($again, 'retiring'))->is(0 as int64);
+    expect($again->events()->asArray()?->count() ?? 0)->is(1 as usize);
+    // the catalog is not taken for behind: nothing was rebuilt, the next batch goes on from here
+    int64 $next = $again->send('{"events":[{"msg":"after"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($next)->is($last + 1);
+    $readers->leave($held);
+    $again->stop();
 }

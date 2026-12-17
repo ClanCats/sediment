@@ -41,6 +41,7 @@ export function Services() {
                 <th className="py-2 pr-4 text-right font-normal">Stored</th>
                 <th className="py-2 pr-4 text-right font-normal">Ratio</th>
                 <th className="py-2 pr-4 text-right font-normal">Blocks</th>
+                <th className="py-2 pr-4 text-right font-normal">Expired</th>
                 <th className="py-2 pr-4 text-right font-normal">Kept</th>
                 <th className="py-2 text-right font-normal">Last event</th>
               </tr>
@@ -54,6 +55,7 @@ export function Services() {
                   <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums">{bytes(s.stored_bytes)}</td>
                   <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums">{ratio(s.ratio)}</td>
                   <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums text-muted-foreground">{count(s.blocks)}</td>
+                  <td className="py-2 pr-4 text-right font-mono text-[12px] tabular-nums text-muted-foreground">{s.expired_bytes ? bytes(s.expired_bytes) : '–'}</td>
                   <td className="py-2 pr-4 text-right font-mono text-[12px] text-muted-foreground">{s.retention_days ? `${s.retention_days}d` : 'default'}</td>
                   <td className="py-2 text-right font-mono text-[12px] text-muted-foreground">{ago(s.last_event)}</td>
                 </tr>

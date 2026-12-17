@@ -82,7 +82,7 @@ public class Catalog
         $c = Catalog($db);
         string? $v = $c->meta('schema');
         if ($v == null) {
-            try $c->setMeta('schema', '4');
+            try $c->setMeta('schema', '5');
             return .ok($c);
         }
         string $version = $v ?? '';
@@ -112,6 +112,12 @@ public class Catalog
                 try $c->run('INSERT INTO meta (key, value) VALUES (\'schema\', \'4\') ON CONFLICT (key) DO UPDATE SET value = excluded.value', $none);
                 return .ok;
             });
+            $version = '4';
+        }
+        // 5: a retired segment says when, so its file goes once no query started before that
+        if ($version == '4') {
+            try $db->exec('ALTER TABLE segments ADD COLUMN retired_at INTEGER');
+            try $c->setMeta('schema', '5');
         }
         return .ok($c);
     }
@@ -151,8 +157,13 @@ public class Catalog
         CREATE TABLE IF NOT EXISTS segments (
             id INTEGER PRIMARY KEY, service_id INTEGER NOT NULL, path TEXT NOT NULL UNIQUE,
             state TEXT NOT NULL, created_at INTEGER NOT NULL, sealed_at INTEGER,
-            bytes INTEGER NOT NULL DEFAULT 0, min_ingest INTEGER, max_ingest INTEGER);
+            bytes INTEGER NOT NULL DEFAULT 0, min_ingest INTEGER, max_ingest INTEGER, retired_at INTEGER);
         CREATE INDEX IF NOT EXISTS segments_service ON segments (service_id, state);
+        CREATE TABLE IF NOT EXISTS expired (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, segment_id INTEGER NOT NULL, service_id INTEGER NOT NULL,
+            reason TEXT NOT NULL, blocks INTEGER NOT NULL, events INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
+            stored_bytes INTEGER NOT NULL, min_ingest INTEGER, max_ingest INTEGER, at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS expired_at ON expired (at);
         CREATE TABLE IF NOT EXISTS blocks (
             id INTEGER PRIMARY KEY, segment_id INTEGER NOT NULL, offset INTEGER NOT NULL, length INTEGER NOT NULL,
             service_id INTEGER NOT NULL, min_t INTEGER NOT NULL, max_t INTEGER NOT NULL,

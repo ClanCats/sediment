@@ -47,6 +47,8 @@ public class ServiceStatsTool : nexus::mcp::Tool
         int64 $events = 0;
         int64 $raw = 0;
         int64 $stored = 0;
+        int64 $rejected = 0;
+        int64 $expired = 0;
         while (true) {
             bool $row = try Catalog::next($st);
             if (!$row) {
@@ -63,6 +65,8 @@ public class ServiceStatsTool : nexus::mcp::Tool
             $events = $events + ($st->int(1) ?? 0);
             $raw = $raw + ($st->int(2) ?? 0);
             $stored = $stored + ($st->int(3) ?? 0);
+            $rejected = $rejected + ($st->int(4) ?? 0);
+            $expired = $expired + ($st->int(6) ?? 0);
             $rows[] = $o;
         }
         json::Value $out = json::object();
@@ -72,6 +76,8 @@ public class ServiceStatsTool : nexus::mcp::Tool
         $out['raw_bytes'] = $raw;
         $out['stored_bytes'] = $stored;
         $out['ratio'] = Render::ratio($raw, $stored);
+        $out['rejected'] = $rejected;
+        $out['expired_bytes'] = $expired;
         return .ok($out);
     }
 }

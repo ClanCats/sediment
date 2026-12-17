@@ -6,7 +6,7 @@ use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Event;
 use Sediment::Native::{Decompressor, File};
-use Sediment::Store::{Blocks, StoreError};
+use Sediment::Store::{Blocks, Readers, StoreError};
 
 /**
  * A block a query may have to open.
@@ -126,14 +126,16 @@ public class Search
     private int64 $maxBytes;
     private time::duration $timeout;
     private int64 $workers;
+    private Readers $readers;
     private thread::mutex<int64> $active = thread::mutex<int64>(0);
     private thread::condition $free = thread::condition();
-    private array<thread::sender<ReadJob>> $readers = [];
+    private array<thread::sender<ReadJob>> $pool = [];
     private thread::mutex<array<thread::handle>> $threads = thread::mutex<array<thread::handle>>(array<thread::handle>());
     private atomic<uint64> $turn = atomic<uint64>(0);
 
-    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers)
+    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers, Readers $readers)
     {
+        $this->readers = $readers;
         $this->catalog = $catalog;
         $this->maxBytes = $maxBytes;
         $this->timeout = $timeout;
@@ -157,7 +159,7 @@ public class Search
                 nexus::Logger::process()->warn('a query reader did not start', ['error' => $e->message()]);
                 break;
             };
-            $this->readers[] = $tx;
+            $this->pool[] = $tx;
             $started[] = $h;
             $i++;
         }
@@ -176,7 +178,7 @@ public class Search
      */
     public function close() : void
     {
-        foreach ($this->readers as &$tx) {
+        foreach ($this->pool as &$tx) {
             $tx->close();
         }
         array<thread::handle> $all = [];
@@ -199,9 +201,9 @@ public class Search
         if ($services->empty()) {
             return .ok(Page());
         }
-        $this->enter();
+        int64 $ticket = $this->enter();
         result<Page, SearchError> $r = $this->scan($q, $services);
-        $this->leave();
+        $this->leave($ticket);
         return $r;
     }
 
@@ -221,9 +223,9 @@ public class Search
         if ($services->empty()) {
             return .ok($errors);
         }
-        $this->enter();
+        int64 $ticket = $this->enter();
         result<array<string>, SearchError> $r = $this->flow($q, $services, $emit);
-        $this->leave();
+        $this->leave($ticket);
         return $r;
     }
 
@@ -439,9 +441,9 @@ public class Search
             }
             File $file = $files->get($c->path);
             bool $sent = false;
-            if (!$this->readers->empty()) {
-                usize $k = ($this->turn->add(1) % ($this->readers->count() as uint64)) as usize;
-                $sent = $this->readers[$k]->send(ReadJob($c, $probe, $file, $reply));
+            if (!$this->pool->empty()) {
+                usize $k = ($this->turn->add(1) % ($this->pool->count() as uint64)) as usize;
+                $sent = $this->pool[$k]->send(ReadJob($c, $probe, $file, $reply));
             }
             if ($sent) {
                 $waiting++;
@@ -582,17 +584,25 @@ public class Search
         }
     }
 
-    private function enter() : void
+    /**
+     * Waits for a free slot, then counts the query among the readers of blocks; the answer is its
+     * ticket for `leave`.
+     */
+    private function enter() : int64
     {
-        $g = $this->active->lock();
-        while ($g->value >= $this->workers) {
-            $this->free->wait($g);
+        {
+            $g = $this->active->lock();
+            while ($g->value >= $this->workers) {
+                $this->free->wait($g);
+            }
+            $g->value = $g->value + 1;
         }
-        $g->value = $g->value + 1;
+        return $this->readers->enter();
     }
 
-    private function leave() : void
+    private function leave(int64 $ticket) : void
     {
+        $this->readers->leave($ticket);
         {
             $g = $this->active->lock();
             $g->value = $g->value - 1;

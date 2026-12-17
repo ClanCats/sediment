@@ -7,9 +7,10 @@ use Sediment::Catalog::Catalog;
 use Sediment::Codec::Event;
 use Sediment::Config::SedimentConfig;
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
+use Sediment::Lifecycle::Keeper;
 use Sediment::Native::{File, Lock};
 use Sediment::Services::Directory;
-use Sediment::Store::{BlockHeader, OpenSegment, SegmentHeader, SegmentPaths};
+use Sediment::Store::{BlockHeader, OpenSegment, Readers, SegmentHeader, SegmentPaths};
 
 /**
  * What recovery found and fixed before anything runs.
@@ -63,6 +64,8 @@ public class Engine
     private thread::mutex<Coordinator?> $coordinator = thread::mutex<Coordinator?>(null);
     private array<thread::handle> $encoders = [];
     private Ticker? $ticker = null;
+    private Keeper? $keeper = null;
+    private Readers $readers;
     private atomic<bool> $running = atomic<bool>(false);
     private array<function<void(const array<Record>&)>> $listeners = [];
     private uint64 $began = 0;
@@ -70,8 +73,9 @@ public class Engine
     private Tally $tally = Tally();
     private Ids $ids = Ids();
 
-    public constructor(const SedimentConfig& $config, Catalog $shared)
+    public constructor(const SedimentConfig& $config, Catalog $shared, Readers $readers)
     {
+        $this->readers = $readers;
         $this->config = $config;
         $this->shared = $shared;
         $this->data = fs::path($config->data);
@@ -111,6 +115,14 @@ public class Engine
     public const function fault() : Fault
     {
         return $this->fault;
+    }
+
+    /**
+     * What looks after published data (retention, removing retired files); null until started.
+     */
+    public const function keeper() : Keeper?
+    {
+        return $this->keeper;
     }
 
     /**
@@ -228,6 +240,9 @@ public class Engine
             $cg->value = $coordinator;
         }
         $this->ticker = $ticker;
+        $keeper = Keeper($publishing, $this->readers, $this->config->retentionDays);
+        $keeper->start();
+        $this->keeper = $keeper;
         Directory($this->shared, $this->data)->rememberAll();
         if ($this->config->snapshotEvery->as_nanos() > 0) {
             $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery);
@@ -295,6 +310,8 @@ public class Engine
     public function stop() : void
     {
         $this->running->store(false);
+        $this->keeper?->stop();
+        $this->keeper = null;
         $this->snapshots?->stop();
         $this->snapshots = null;
         $this->ticker?->stop();
@@ -379,6 +396,7 @@ public class Engine
         $known = map<string, bool>();
         array<Cut> $cuts = [];
         array<int64> $damaged = [];
+        array<Cut> $retired = [];
         $segs = try $catalog->select('SELECT s.id, s.service_id, s.path, s.state, s.created_at, (SELECT MAX(b.offset + b.length) FROM blocks b WHERE b.segment_id = s.id) FROM segments s', $none);
         while (true) {
             bool $row = try Catalog::next($segs);
@@ -392,6 +410,11 @@ public class Engine
             int64 $end = $segs->int(5) ?? (SegmentHeader::SIZE as int64);
             $known[$path] = true;
             if ($state == 'damaged') {
+                continue;
+            }
+            if ($state == 'retiring') {
+                // its blocks left the catalog: the file goes, whatever it holds
+                $retired[] = Cut($id, $service, $path, 0, 0, 0);
                 continue;
             }
             int64? $size = Engine::size(fs::path($path));
@@ -456,6 +479,14 @@ public class Engine
             int64 $created = SegmentHeader::decode($head)?->created ?? $c->created;
             $seg = try OpenSegment::reopen(fs::path($c->path), $c->id, $c->service, $created, $c->end);
             $r->open[$c->service] = $seg;
+        }
+        foreach ($retired as const &$c) {
+            guard Keeper::remove(fs::path($c->path)) else ($why) {
+                $r->problems[] = "retired segment {$c->id} could not be removed: {$why}";
+                continue;
+            };
+            array<sqlite::Value> $one = [.int($c->id)];
+            try $catalog->write('DELETE FROM segments WHERE id = ?', $one);
         }
         foreach ($damaged as $id) {
             array<sqlite::Value> $args = [.int($id)];

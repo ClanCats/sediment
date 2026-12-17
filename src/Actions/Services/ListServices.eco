@@ -61,6 +61,12 @@ public class ListServices : nexus::Action
         foreach ($volumes as const &$v) {
             $byService[$v->service] = $v;
         }
+        // what retention and the disk guard took, one row a service with any
+        array<Volume> $gone = try $catalog->rows<Volume>('SELECT service_id, 0, 0, SUM(expired_bytes), 0 FROM stats_daily GROUP BY service_id HAVING SUM(expired_bytes) > 0', $none, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, 0, 0, $st->int(3) ?? 0, 0, null));
+        $expired = map<int64, int64>();
+        foreach ($gone as const &$v) {
+            $expired[$v->service] = $v->stored;
+        }
         json::Value $out = json::arr();
         foreach ($all as const &$s) {
             if (!$c->sees($s->id)) {
@@ -75,6 +81,11 @@ public class ListServices : nexus::Action
             $o['raw_bytes'] = $v->raw;
             $o['stored_bytes'] = $v->stored;
             $o['blocks'] = $v->blocks;
+            int64 $lost = 0;
+            if ($expired->has($s->id)) {
+                $lost = $expired->get($s->id);
+            }
+            $o['expired_bytes'] = $lost;
             $o['ratio'] = Render::ratio($v->raw, $v->stored);
             $o['last_event'] = Render::moment($v->last);
             $out[] = $o;

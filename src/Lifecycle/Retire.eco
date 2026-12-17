@@ -1,0 +1,94 @@
+namespace Sediment::Lifecycle;
+
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::Clock;
+
+/**
+ * Why a segment was let go of: its service's age ran out, the disk filled, or compaction wrote its
+ * events into a new segment.
+ */
+public enum Reason
+{
+    case age;
+    case disk;
+    case compacted;
+}
+
+/**
+ * What one retired segment held.
+ */
+public struct Retired
+{
+    public int64 $segment;
+    public int64 $service;
+    public int64 $blocks;
+    public int64 $events;
+    public int64 $rawBytes;
+    public int64 $storedBytes;
+}
+
+/**
+ * Takes a sealed segment out of the catalog in one step, inside the caller's transaction: its
+ * blocks go (so no query that starts after the commit finds them), the running totals lose them,
+ * an expiry (but not a compaction) is counted in the day's statistics and in `expired`, and the
+ * segment row stays behind in state `retiring`, with the time, as the tombstone the keeper later
+ * removes the file by.
+ */
+public struct Retire
+{
+    /**
+     * Retires segment `$id` for `$reason`; null when it is not sealed (any more).
+     */
+    public static function segment(Catalog $catalog, int64 $id, Reason $reason) : result<Retired?, CatalogError>
+    {
+        array<sqlite::Value> $one = [.int($id)];
+        $seg = try $catalog->select('SELECT service_id, state, min_ingest, max_ingest FROM segments WHERE id = ?', $one);
+        bool $found = try Catalog::next($seg);
+        if (!$found || ($seg->text(1) ?? '') != 'sealed') {
+            return .ok(null);
+        }
+        int64 $service = $seg->int(0) ?? 0;
+        int64? $minIngest = $seg->int(2);
+        int64? $maxIngest = $seg->int(3);
+        $sums = try $catalog->select('SELECT COUNT(*), COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(length), 0) FROM blocks WHERE segment_id = ?', $one);
+        try Catalog::next($sums);
+        $r = Retired($id, $service, $sums->int(0) ?? 0, $sums->int(1) ?? 0, $sums->int(2) ?? 0, $sums->int(3) ?? 0);
+
+        try $catalog->run('UPDATE codec_totals SET blocks = blocks - (SELECT COUNT(*) FROM blocks b WHERE b.segment_id = ?1 AND b.codec = codec_totals.codec), raw_bytes = raw_bytes - (SELECT COALESCE(SUM(b.raw_bytes), 0) FROM blocks b WHERE b.segment_id = ?1 AND b.codec = codec_totals.codec), stored_bytes = stored_bytes - (SELECT COALESCE(SUM(b.length), 0) FROM blocks b WHERE b.segment_id = ?1 AND b.codec = codec_totals.codec)', $one);
+        array<sqlite::Value> $total = [.int($r->blocks), .int($r->events), .int($r->rawBytes), .int($r->storedBytes), .int($service)];
+        try $catalog->run('UPDATE service_totals SET blocks = blocks - ?, events = events - ?, raw_bytes = raw_bytes - ?, stored_bytes = stored_bytes - ? WHERE service_id = ?', $total);
+        int64 $now = Clock::now();
+        if ($reason != Reason::compacted) {
+            array<sqlite::Value> $day = [.int($service), .text(Clock::day($now)), .int($r->storedBytes)];
+            try $catalog->run('INSERT INTO stats_daily (service_id, day, expired_bytes) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET expired_bytes = expired_bytes + excluded.expired_bytes', $day);
+        }
+        array<sqlite::Value> $row = [
+            .int($id), .int($service), .text("{$reason}"), .int($r->blocks), .int($r->events), .int($r->rawBytes),
+            .int($r->storedBytes), Retire::maybe($minIngest), Retire::maybe($maxIngest), .int($now / 1000000000),
+        ];
+        try $catalog->run('INSERT INTO expired (segment_id, service_id, reason, blocks, events, raw_bytes, stored_bytes, min_ingest, max_ingest, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', $row);
+        try $catalog->run('DELETE FROM blocks WHERE segment_id = ?', $one);
+        array<sqlite::Value> $mark = [.int($now), .int($id)];
+        try $catalog->run('UPDATE segments SET state = \'retiring\', retired_at = ? WHERE id = ?', $mark);
+        return .ok($r);
+    }
+
+    private static function maybe(int64? $v) : sqlite::Value
+    {
+        int64 $n = guard $v else {
+            return .none;
+        };
+        return .int($n);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Lifecycle::Reason& $r) : string
+{
+    return match ($r) {
+        .age => 'age',
+        .disk => 'disk',
+        .compacted => 'compacted',
+    };
+}

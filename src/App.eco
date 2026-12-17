@@ -10,6 +10,7 @@ use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::Services::{Directory, Keys, Users};
+use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
 
 /**
@@ -56,7 +57,10 @@ public class App : nexus::Extension
         $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
         $s->bind<Directory>(put: $directory);
         $s->bind<Keys>(put: Keys($directory, $tokens));
-        $engine = Engine($config, $catalog);
+        // the queries reading blocks, which retired segments' files wait for
+        $readers = Readers();
+        $s->bind<Readers>(put: $readers);
+        $engine = Engine($config, $catalog, $readers);
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
         $tail = TailFeed($directory, $config->tailBytes);
