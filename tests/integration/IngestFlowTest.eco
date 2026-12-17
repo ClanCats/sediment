@@ -67,6 +67,81 @@ test a_retried_batch_is_acknowledged_and_not_stored_twice
 }
 
 #[group: "integration"]
+test batches_sent_at_once_are_stored_once_whether_seen_in_their_group_or_before_it
+{
+    $w = World();
+    Sediment::Journal::Journal $j = guard $w->engine()->journal();
+    int64 $service = $w->service('billing');
+    // batch 1 goes first, alone, so a later group finds it in the catalog; then batches 1 to 6
+    // twice each at once, so groups also hold both copies of a batch
+    Sediment::Journal::Ack $early = Dedup::submit($j, $service, 1);
+    array<std::thread::task<Sediment::Journal::Ack>> $tasks = [];
+    int64 $round = 0;
+    while ($round < 2) {
+        int64 $b = 1;
+        while ($b <= 6) {
+            int64 $batch = $b;
+            $t = guard std::thread::spawn(function[$j, $service, $batch]() : Sediment::Journal::Ack {
+                return Dedup::submit($j, $service, $batch);
+            }) else {
+                die('no thread');
+            };
+            $tasks[] = mv $t;
+            $b++;
+        }
+        $round++;
+    }
+    array<Sediment::Journal::Ack> $acks = [];
+    foreach ($tasks as &$t) {
+        $acks[] = $t->wait();
+    }
+    // `$acks[k]` and `$acks[k + 6]` are the two copies of batch k + 1
+    int64 $fresh = 0;
+    usize $k = 0;
+    while ($k < 6) {
+        const Sediment::Journal::Ack& $a = &$acks[$k];
+        const Sediment::Journal::Ack& $b2 = &$acks[$k + 6];
+        expect($a->first)->is($b2->first);
+        expect($a->last)->is($b2->last);
+        if ($k == 0) {
+            expect($a->first)->is($early->first);
+            expect($a->duplicate && $b2->duplicate)->yes();
+        } else {
+            // exactly one copy stored it
+            expect($a->duplicate != $b2->duplicate)->yes();
+            $fresh++;
+        }
+        $k++;
+    }
+    expect($fresh)->is(5 as int64);
+    expect($w->settle('billing', $acks[5]->last as int64))->yes();
+    // six batches of two events, each stored once
+    expect($w->events()->asArray()?->count() ?? 0)->is(12 as usize);
+    $w->stop();
+}
+
+internal struct Dedup
+{
+    /**
+     * Batch `$batch` of producer 9001, two events, straight to the journal.
+     */
+    public static function submit(Sediment::Journal::Journal $j, int64 $service, int64 $batch) : Sediment::Journal::Ack
+    {
+        array<Sediment::Codec::Event> $events = [];
+        foreach (['a', 'b'] as const &$m) {
+            $e = Sediment::Codec::Event();
+            $e->message = "batch {$batch} {$m}";
+            $events[] = $e;
+        }
+        $r = Sediment::Journal::Record($service, 9001, $batch, 0, $events);
+        Sediment::Journal::Ack $ack = guard $j->submit(mv $r) else {
+            die("the journal refused batch {$batch}");
+        };
+        return $ack;
+    }
+}
+
+#[group: "integration"]
 test an_event_over_the_limit_is_refused_and_nothing_is_stored
 {
     map<string, string> $small = ['SEDIMENT_MAX_EVENT' => '200'];

@@ -4,7 +4,7 @@ use std::fs;
 use std::thread;
 use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
-use Sediment::Codec::Clock;
+use Sediment::Codec::{Clock, Out};
 use Sediment::Native::{File, FileError};
 
 /**
@@ -137,6 +137,8 @@ public class Journal
     private File? $file = null;
     private int64 $size = 0;
     private function<void(array<Record>)> $forward;
+    // where a record's body is built before it joins the group's bytes; kept between groups
+    private Out $scratch = Out();
 
     public constructor(const fs::path& $dir, Files $files, Catalog $catalog, Fault $fault, int64 $cap, time::duration $window, int64 $groupBytes, int64 $fileBytes)
     {
@@ -290,23 +292,19 @@ public class Journal
     private function write(array<Submission>& $group) : void
     {
         int64 $now = Clock::now();
+        // batches sent before, looked up once for the whole group; `$seen` adds the group's own
+        $seen = $this->sent($group);
         string $out = '';
+        $out->reserve(Journal::estimate($group));
         array<usize> $fresh = [];
-        $seen = map<string, Ack>();
         uint64 $start = $this->next;
         usize $i = 0;
         while ($i < $group->count()) {
             Record& $r = &$group[$i]->record;
             if ($r->numbered()) {
                 string $key = $r->key();
-                Ack? $before = null;
                 if ($seen->has($key)) {
-                    $before = $seen->get($key);
-                } else {
-                    $before = $this->sent($r->producer, $r->batch);
-                }
-                if ($before != null) {
-                    Ack $dup = guard $before;
+                    Ack $dup = $seen->get($key);
                     $dup->duplicate = true;
                     $this->settle();
                     $group[$i]->pending->resolve(.ok($dup));
@@ -326,7 +324,7 @@ public class Journal
             if ($r->numbered()) {
                 $seen[$r->key()] = Ack($first: $r->firstSeq(), $last: $r->lastSeq());
             }
-            $out->append($r->encode());
+            $r->encodeInto($out, $this->scratch);
             $fresh[] = $i;
             $i++;
         }
@@ -374,21 +372,76 @@ public class Journal
     }
 
     /**
-     * The seqs batch `$batch` of producer `$producer` got, when it was sent before.
+     * The seqs every batch of `$group` that was sent before got, by `producer:batch`: one query
+     * for the whole group (in chunks, under SQLite's limit on parameters), not one a record. A
+     * lookup that fails counts as not sent, as a lost dedup row would.
      */
-    private function sent(int64 $producer, int64 $batch) : Ack?
+    private function sent(const array<Submission>& $group) : map<string, Ack>
     {
-        array<sqlite::Value> $args = [.int($producer), .int($batch)];
-        $st = guard $this->catalog->select('SELECT first_seq, last_seq FROM dedup WHERE producer_id = ? AND batch = ?', $args) else {
-            return null;
-        };
-        bool $row = guard Catalog::next($st) else {
-            return null;
-        };
-        if (!$row) {
-            return null;
+        $out = map<string, Ack>();
+        array<sqlite::Value> $args = [];
+        string $values = '';
+        usize $pairs = 0;
+        usize $i = 0;
+        while ($i <= $group->count()) {
+            bool $last = $i == $group->count();
+            if (!$last) {
+                const Record& $r = &$group[$i]->record;
+                if ($r->numbered()) {
+                    if ($pairs > 0) {
+                        $values->append(', ');
+                    }
+                    $values->append('(?, ?)');
+                    $args[] = .int($r->producer);
+                    $args[] = .int($r->batch);
+                    $pairs++;
+                }
+            }
+            if ($pairs > 0 && ($last || $pairs == Journal::LOOKUP)) {
+                status<CatalogError> $looked = $this->known($out, $values, $args);
+                if ($looked->failed()) {
+                    nexus::Logger::process()->warn('sent batches could not be looked up', ['error' => "{$looked->failure()}"]);
+                }
+                $args = [];
+                $values = '';
+                $pairs = 0;
+            }
+            $i++;
         }
-        return Ack($first: ($st->int(0) ?? 0) as uint64, $last: ($st->int(1) ?? 0) as uint64);
+        return $out;
+    }
+
+    /**
+     * How many batches one dedup lookup asks about at most.
+     */
+    public const usize LOOKUP = 400;
+
+    private function known(map<string, Ack>& $out, const string& $values, const array<sqlite::Value>& $args) : status<CatalogError>
+    {
+        $st = try $this->catalog->select("SELECT producer_id, batch, first_seq, last_seq FROM dedup WHERE (producer_id, batch) IN (VALUES {$values})", $args);
+        while (true) {
+            bool $row = try Catalog::next($st);
+            if (!$row) {
+                break;
+            }
+            $out["{$st->int(0) ?? 0}:{$st->int(1) ?? 0}"] = Ack($first: ($st->int(2) ?? 0) as uint64, $last: ($st->int(3) ?? 0) as uint64);
+        }
+        return .ok;
+    }
+
+    /**
+     * About how many bytes the group's records take in the journal, so its buffer grows once.
+     */
+    private static function estimate(const array<Submission>& $group) : usize
+    {
+        usize $n = 0;
+        foreach ($group as const &$s) {
+            $n = $n + 52;
+            foreach ($s->record->events as const &$e) {
+                $n = $n + $e->weight();
+            }
+        }
+        return $n;
     }
 
     private function remember(const array<Submission>& $group, const array<usize>& $fresh, int64 $now) : void
