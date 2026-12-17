@@ -1,0 +1,123 @@
+/**
+ * Limits and housekeeping: journal files roll at their size and go once published, the disk
+ * guard cannot expire a segment still being written, and the line intake closes connections past
+ * its limit and shows its counters in stats and metrics.
+ */
+
+use std::fs;
+use std::thread;
+use std::time;
+use ecotest::expect;
+use Sediment::Ingest::IngestService;
+use Sediment::Intake::{IntakeStats, LineIntake};
+use Sediment::Metrics::Metrics;
+use Sediment::Services::Keys;
+
+internal struct Limits
+{
+    /**
+     * How many journal files `$w` has now.
+     */
+    public static function journals(World $w) : int64
+    {
+        int64 $n = 0;
+        $d = guard fs::opendir($w->data / 'journal') else {
+            return 0;
+        };
+        foreach ($d as const &$e) {
+            string $name = "{$e->name()}";
+            if ($name->ends('.wal')) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /**
+     * The index of `$w`'s newest journal file (`journal/<16 digits>.wal`).
+     */
+    public static function newest(World $w) : int64
+    {
+        int64 $top = 0;
+        $d = guard fs::opendir($w->data / 'journal') else {
+            return 0;
+        };
+        foreach ($d as const &$e) {
+            string $name = "{$e->name()}";
+            if ($name->ends('.wal')) {
+                int64 $n = str::int(string($name->sub(0, $name->size() - 4))) ?? 0;
+                if ($n > $top) {
+                    $top = $n;
+                }
+            }
+        }
+        return $top;
+    }
+}
+
+#[group: "integration"]
+test journal_files_roll_at_their_size_and_go_once_published
+{
+    map<string, string> $small = ['SEDIMENT_JOURNAL_FILE_BYTES' => '2048'];
+    $old = World($small);
+    string $pad = str::repeat('p', 300);
+    int64 $last = 0;
+    int32 $i = 0;
+    while ($i < 30) {
+        $last = $old->send("{\"events\":[{\"msg\":\"roll {$i} {$pad}\"}]}")->get('last_seq')?->asInt() ?? 0;
+        expect($old->settle('billing', $last))->yes();
+        $i++;
+    }
+    // 30 batches of 300 bytes are four or more files of 2 KiB; the published ones are gone
+    expect(Limits::newest($old) >= 4)->yes();
+    expect(Limits::journals($old) <= 2)->yes();
+    $old->shut();
+    $w = World(reboot: $old, $small);
+    expect($w->events()->count())->is(30);
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_disk_guard_cannot_expire_a_segment_still_being_written
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"only in the open segment"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    expect(Life::segments($w, 'open') >= 1)->yes();
+    expect(Life::segments($w, 'sealed'))->is(0 as int64);
+    // §9: over the high-water mark with nothing sealed, nothing is retired
+    expect(Life::keeper($w)->guard(Sediment::Lifecycle::Usage(99, 100)))->is(0 as int64);
+    expect($w->events()->count())->is(1);
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_line_intake_closes_connections_past_its_limit_and_shows_its_counters
+{
+    $w = World();
+    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<Keys>(), $w->app->kernel->log, 1000, 1);
+    guard $i->start('127.0.0.1:0') else ($e) {
+        die("the intake did not start: {$e}");
+    };
+    // what App.start does with SEDIMENT_INTAKE
+    $w->app->kernel->services->get<Metrics>()->watch($i);
+    tcp::Stream $first = dial($i);
+    put($first, "{$w->ingestToken} {\"msg\":\"through the intake\"}\n");
+    tcp::Stream $second = dial($i);
+    int32 $tries = 0;
+    while ($i->stats()->refused < 1 && $tries < 500) {
+        thread::sleep(10);
+        $tries++;
+    }
+    expect($i->stats()->refused)->is(1 as int64);
+    expect(stored($w, 'billing', 1)->count())->is(1);
+    $w->api->get('/api/admin/stats')->status(200)->json('$.intake.refused', 1)->json('$.intake.stored', 1);
+    $w->api->get('/metrics')->status(200)
+        ->has('sediment_intake_refused_total 1')
+        ->has('sediment_intake_lines_total{result="stored"} 1')
+        ->has('sediment_intake_connections 1');
+    $second->close();
+    $first->close();
+    $i->stop();
+    $w->stop();
+}

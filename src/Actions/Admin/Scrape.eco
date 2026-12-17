@@ -150,6 +150,8 @@ public class Scrape : nexus::Action
                 $out->line('sediment_intake_lines_total', 'result="bad_token"', $i->badToken);
                 $out->line('sediment_intake_lines_total', 'result="too_long"', $i->tooLong);
                 $out->line('sediment_intake_lines_total', 'result="failed"', $i->failed);
+                $out->head('sediment_intake_refused_total', 'Line intake connections closed at once: SEDIMENT_INTAKE_CONNS were open.', 'counter');
+                $out->line('sediment_intake_refused_total', '', $i->refused);
             }
         }
         nexus::Response $r = nexus::Response(text: $out->text);
