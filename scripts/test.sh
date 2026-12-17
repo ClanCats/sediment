@@ -21,8 +21,12 @@ echo "== client/ingest"
 echo "== client/nexus"
 (cd client/nexus && echoc test)
 if command -v php >/dev/null && [ -f client/php/vendor/autoload.php ]; then
-    echo "== client/php"
+    echo "== client/php (Monolog 3)"
     php client/php/tests/run.php
+    if [ -d client/php/.monolog2 ]; then
+        echo "== client/php (Monolog 2)"
+        scripts/monolog2-check.sh
+    fi
 else
     echo "== client/php skipped (needs php and composer install in client/php)"
 fi

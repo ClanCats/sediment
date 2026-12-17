@@ -2,7 +2,7 @@
 #
 # Monolog against a real server, end to end. Needs php with curl and zlib, and client/php's
 # dependencies (`composer install` there). A sediment on a temp folder with the line intake on, then
-#   1. 10000 records through Monolog's stock LogEntriesHandler, the server restarted cleanly
+#   1. 10000 records through Monolog's stock LogEntriesHandler with SedimentFormatter, the server restarted cleanly
 #      halfway while the PHP process keeps its persistent socket: all stored, levels kept;
 #   2. 10000 records through SedimentHandler: all stored once, `password` masked;
 #   3. 300 records while the server is down: spooled, then sent once when it is back.
@@ -58,9 +58,9 @@ stop
 serve
 touch "$T/go"
 wait $PHP || fail "the PHP sender failed"
-# LogEntriesHandler sends context as it is: the password is only masked by SedimentHandler
-[ "$(count tcp "10000 10000 2500 False")" = "10000 10000 2500 False" ] || fail "line intake: $(count tcp x)"
-echo "ok   10000 over the line intake, a clean restart halfway, all stored"
+# SedimentFormatter filters on this path too: the password is masked before it leaves PHP
+[ "$(count tcp "10000 10000 2500 True")" = "10000 10000 2500 True" ] || fail "line intake: $(count tcp x)"
+echo "ok   10000 over the line intake, a clean restart halfway, all stored, masked"
 
 out=$($P http "$URL" "$TOKEN" http 10000)
 echo "$out" | grep -q '"dropped":0' || fail "SedimentHandler dropped: $out"
@@ -74,7 +74,7 @@ serve
 sleep 0.6   # past the handler's down time
 $P http "$URL" "$TOKEN" spooled 0 "$T/spool" >/dev/null
 [ "$(count spooled "300 300 75 True")" = "300 300 75 True" ] || fail "spool: $(count spooled x)"
-ls "$T/spool"/*.ndjson.gz >/dev/null 2>&1 && fail "the spool was not emptied"
+ls "$T/spool"/*.json.gz >/dev/null 2>&1 && fail "the spool was not emptied"
 echo "ok   300 spooled while down, sent once when back"
 stop
 grep -q "line intake stopped" "$T/server.log" || fail "the intake did not report its stop"
