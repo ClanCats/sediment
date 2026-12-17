@@ -1,0 +1,114 @@
+namespace Sediment::Ingester;
+
+use std::thread;
+use std::time;
+use Sediment::Client::{Client, Options as ClientOptions, Overflow};
+use Sediment::Filter::Level;
+
+/**
+ * Lines read from stdin by the reader thread, waiting for the main loop.
+ */
+internal struct Inbox
+{
+    public array<string> $lines = [];
+    public bool $closed = false;
+}
+
+/**
+ * `pipe`: a program's output on stdin (`app 2>&1 | sediment-ingest pipe`), optionally copied to
+ * stdout with `--tee`. Events go through the Echo client, so a slow or absent server never holds
+ * the program up: batches wait in memory (or in `--spool`) and the oldest are dropped when it is
+ * full. A record still joining is ended after half a second without input.
+ */
+public struct Pipe
+{
+    public static function run(Ship $ship, function<bool()> $stop) : int32
+    {
+        Options $o = $ship->options;
+        Client? $client = null;
+        if (!$o->dryRun) {
+            $co = ClientOptions($o->url, $o->token);
+            if (!$o->spool->empty()) {
+                $co->spool = std::fs::path($o->spool);
+            }
+            // filtered already, and the resource is the ingester's
+            $co->filter = Level::off;
+            $co->resource = json::parse($ship->resource(''))->or(json::object());
+            $co->overflow = Overflow::dropOldest;
+            $client = Client($co);
+        }
+        $inbox = rc<thread::mutex<Inbox>>(thread::mutex<Inbox>(Inbox()));
+        bool $tee = $o->tee;
+        thread::handle $reader = guard thread::spawn(function[$inbox, $tee]() : void {
+            std::io::reader $in = std::io::reader(std::io::stdin);
+            std::io::writer $out = std::io::writer(std::io::stdout);
+            while (true) {
+                string? $line = $in->readline()->or(null);
+                if ($line == null) {
+                    break;
+                }
+                string $l = guard $line;
+                if ($tee) {
+                    $out->write($l);
+                    $out->write("\n");
+                    $out->flush();
+                }
+                $held = $inbox->value->lock();
+                $held->value->lines->push(mv $l);
+            }
+            $held = $inbox->value->lock();
+            $held->value->closed = true;
+        }) else ($e) {
+            std::io::eprintln("sediment-ingest: no reader thread: {$e->message()}");
+            return 1;
+        };
+        $r = Reader($o->format, $o->join);
+        time::instant $last = time::instant::now();
+        int64 $count = 0;
+        bool $done = false;
+        while (!$done) {
+            array<string> $lines = [];
+            {
+                $held = $inbox->value->lock();
+                $lines->take_from($held->value->lines);
+                $done = $held->value->closed && $lines->empty();
+            }
+            foreach ($lines as const &$l) {
+                $count++;
+                $r->line($l, $count);
+            }
+            if (!$lines->empty()) {
+                $last = time::instant::now();
+            } else if ($done || time::instant::now() - $last > time::duration::millis(500)) {
+                $r->flush();
+            }
+            foreach ($r->take() as const &$rec) {
+                if ($client == null) {
+                    echo $ship->encode($rec);
+                } else {
+                    Client $c = guard $client;
+                    $c->pushLine($ship->encode($rec));
+                }
+            }
+            if ($stop()) {
+                break;
+            }
+            if ($lines->empty() && !$done) {
+                time::sleep(.millis(50));
+            }
+        }
+        if ($client != null) {
+            Client $c = guard $client;
+            $c->close(.secs(10));
+            $s = $c->stats();
+            if ($s->dropped > 0 || $s->queued > 0) {
+                std::io::eprintln("sediment-ingest: {$s->dropped} events dropped, {$s->queued} batches left unsent ({$s->lastError})");
+            }
+        }
+        // the reader may still sit in a read when a signal stopped us
+        if ($done) {
+            $reader->join();
+        }
+        return 0;
+    }
+}

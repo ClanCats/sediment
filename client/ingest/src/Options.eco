@@ -1,0 +1,183 @@
+namespace Sediment::Ingester;
+
+use Sediment::Filter::{Level, Regex};
+
+/**
+ * What the ingester was asked to do.
+ */
+public struct Options
+{
+    public string $mode = '';
+    public array<string> $paths = [];
+    public string $url = '';
+    public string $token = '';
+    public Format $format = Format::auto;
+    public bool $join = true;
+    public Level $filter = Level::quick;
+    public json::Value $resource = json::object();
+    public string $instance = '';
+    public string $state = '';
+    public bool $fromEnd = false;
+    public usize $batchBytes = 1048576;
+    public bool $tee = false;
+    public string $spool = '';
+    public bool $dryRun = false;
+
+    /**
+     * Attributes taken from the message text: a key and a pattern whose first group is the value.
+     */
+    public array<Extract> $extract = [];
+
+    public const string USAGE = 'sediment-ingest: ship log files and program output to sediment
+
+usage:
+  sediment-ingest send   [options] <file>...    upload files as they are now, then exit
+  sediment-ingest follow [options] <glob>...    follow files as loggers write them, across rotation
+  sediment-ingest pipe   [options]              read a program\'s output on stdin
+
+options:
+  --url URL           the sediment server (or SEDIMENT_URL)
+  --token TOKEN       an ingest token (or SEDIMENT_TOKEN, which keeps it out of the process list)
+  --format F          auto (default), sediment, json, monolog or text
+  --join MODE         auto (default): continuation lines join their event; none: one event a line
+  --filter LEVEL      off, quick (default) or heavy: how hard secrets are kept out before sending
+  --resource K=V      added to every event (repeat it); env=prod, version=1.4.2
+  --extract K=REGEX   an attribute from the message: the first group of the first match of the
+                      POSIX extended REGEX (repeat it); campaign=campaigns/([0-9]+)
+  --instance NAME     the instance events name (default: the host name)
+  --state FILE        follow: where offsets are kept (default ~/.local/state/sediment-ingest/...)
+  --from start|end    follow: where a file seen for the first time is read from (default start)
+  --batch-bytes N     events per request, in bytes (default 1048576)
+  --tee               pipe: copy the input to stdout as well
+  --spool DIR         pipe: keep unsent batches in this folder across restarts
+  --dry-run           print the events as sediment JSON instead of sending them
+';
+
+    /**
+     * `$args` (without the program) read into options; the reason when they do not read.
+     */
+    public static function parse(const array<string>& $args) : result<Options, string>
+    {
+        $o = Options();
+        $o->url = string(std::env::var('SEDIMENT_URL', ''));
+        $o->token = string(std::env::var('SEDIMENT_TOKEN', ''));
+        if ($args->empty()) {
+            return .error('give a mode: send, follow or pipe');
+        }
+        $o->mode = $args[0];
+        if ($o->mode != 'send' && $o->mode != 'follow' && $o->mode != 'pipe') {
+            return .error("unknown mode '{$o->mode}': send, follow or pipe");
+        }
+        usize $i = 1;
+        while ($i < $args->count()) {
+            string $a = $args[$i];
+            if (!$a->starts('--')) {
+                $o->paths[] = $a;
+                $i++;
+                continue;
+            }
+            if ($a == '--tee') {
+                $o->tee = true;
+                $i++;
+                continue;
+            }
+            if ($a == '--dry-run') {
+                $o->dryRun = true;
+                $i++;
+                continue;
+            }
+            if ($i + 1 >= $args->count()) {
+                return .error("{$a} needs a value");
+            }
+            string $v = $args[$i + 1];
+            $i = $i + 2;
+            if ($a == '--url') {
+                $o->url = $v;
+            } else if ($a == '--token') {
+                $o->token = $v;
+            } else if ($a == '--format') {
+                Format $f = guard Format::parse($v) else {
+                    return .error("--format is auto, sediment, json, monolog or text, not '{$v}'");
+                };
+                $o->format = $f;
+            } else if ($a == '--join') {
+                if ($v != 'auto' && $v != 'none') {
+                    return .error("--join is auto or none, not '{$v}'");
+                }
+                $o->join = $v == 'auto';
+            } else if ($a == '--filter') {
+                Level $l = guard Level::parse($v) else {
+                    return .error("--filter is off, quick or heavy, not '{$v}'");
+                };
+                $o->filter = $l;
+            } else if ($a == '--resource') {
+                usize? $eq = Shape::first($v, '=');
+                if ($eq == null) {
+                    return .error("--resource takes key=value, not '{$v}'");
+                }
+                usize $e = guard $eq;
+                string $key = string($v->sub(0, $e));
+                string $value = string($v->sub($e + 1, $v->size() - $e - 1));
+                int64? $n = str::int($value);
+                if ($n != null) {
+                    int64 $num = guard $n;
+                    $o->resource[$key] = $num;
+                } else {
+                    $o->resource[$key] = $value;
+                }
+            } else if ($a == '--extract') {
+                usize? $eq = Shape::first($v, '=');
+                if ($eq == null) {
+                    return .error("--extract takes key=regex, not '{$v}'");
+                }
+                usize $e = guard $eq;
+                string $key = string($v->sub(0, $e));
+                string $source = string($v->sub($e + 1, $v->size() - $e - 1));
+                Regex $re = guard Regex::compile($source) else ($why) {
+                    return .error("--extract {$key}: {$why}");
+                };
+                $o->extract[] = Extract($key, $re);
+            } else if ($a == '--instance') {
+                $o->instance = $v;
+            } else if ($a == '--state') {
+                $o->state = $v;
+            } else if ($a == '--from') {
+                if ($v != 'start' && $v != 'end') {
+                    return .error("--from is start or end, not '{$v}'");
+                }
+                $o->fromEnd = $v == 'end';
+            } else if ($a == '--batch-bytes') {
+                int64 $n = guard str::int($v) else {
+                    return .error("--batch-bytes is a number, not '{$v}'");
+                };
+                if ($n < 1024 || $n > 8000000) {
+                    return .error('--batch-bytes is 1024 to 8000000');
+                }
+                $o->batchBytes = $n as usize;
+            } else if ($a == '--spool') {
+                $o->spool = $v;
+            } else {
+                return .error("unknown option {$a}");
+            }
+        }
+        if (!$o->dryRun && ($o->url->empty() || $o->token->empty())) {
+            return .error('give the server and an ingest token: --url and --token, or SEDIMENT_URL and SEDIMENT_TOKEN');
+        }
+        if ($o->mode != 'pipe' && $o->paths->empty()) {
+            return .error("{$o->mode} needs at least one file");
+        }
+        if ($o->instance->empty()) {
+            $o->instance = Sediment::Client::Host::name();
+        }
+        return .ok($o);
+    }
+}
+
+/**
+ * One `--extract`: attribute `key` from the first group of `re`'s first match in the message.
+ */
+public struct Extract
+{
+    public string $key;
+    public Regex $re;
+}

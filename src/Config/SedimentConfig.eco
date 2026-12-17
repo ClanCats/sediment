@@ -136,7 +136,7 @@ public struct SedimentConfig
 
     /**
      * Where the line intake listens for producers that keep a TCP connection open and write
-     * `<ingest token> <event>` lines (Monolog's `LogEntriesHandler`), such as `127.0.0.1:3291`.
+     * `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`.
      * Empty leaves it off. Plain TCP: put TLS in front of it.
      */
     #[nexus::env]

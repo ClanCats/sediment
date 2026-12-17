@@ -1,0 +1,40 @@
+// sediment-ingest: ships log files and program output to a sediment server. `send` uploads files,
+// `follow` tails them across rotation, `pipe` reads stdin. Run without arguments for the options.
+
+use std::env;
+use std::fs;
+use Sediment::Ingester::{Files, Options, Pipe, Ship};
+
+array<string> $args = [];
+int32 $i = 1;
+while ($i < env::argc()) {
+    $args[] = string(env::arg($i));
+    $i++;
+}
+if ($args->empty() || $args[0] == '--help' || $args[0] == '-h' || $args[0] == 'help') {
+    echo Options::USAGE;
+    env::exit(0);
+}
+Options $o = guard Options::parse($args) else ($why) {
+    std::io::eprintln("sediment-ingest: {$why}");
+    std::io::eprintln('run sediment-ingest --help for the options');
+    env::exit(2);
+};
+if (env::signal::trap()->failed()) {
+    std::io::eprintln('sediment-ingest: signals cannot be trapped; a stop may resend the last batch');
+}
+function<bool()> $stop = () => env::signal::caught();
+$ship = Ship($o);
+int32 $code = 0;
+if ($o->mode == 'send') {
+    $code = Files::send($ship, $o->paths, $stop);
+    if (!$o->dryRun) {
+        std::io::eprintln("sediment-ingest: {$ship->events} events in {$ship->batches} batches, {$ship->refused} refused");
+    }
+} else if ($o->mode == 'follow') {
+    fs::path $state = Ship::statePath($o);
+    $code = Files::follow($ship, $o->paths, $state, $stop);
+} else {
+    $code = Pipe::run($ship, $stop);
+}
+env::exit($code);

@@ -1,0 +1,93 @@
+namespace Sediment::Ingester;
+
+use std::fs;
+
+internal extern {
+    function sedi_stat(ptr<const uint8> $path, ptr<uint64> $dev, ptr<uint64> $ino, ptr<int64> $size, ptr<int64> $mtime) : int32;
+    function sedi_fstat(int32 $fd, ptr<uint64> $dev, ptr<uint64> $ino, ptr<int64> $size, ptr<int64> $mtime) : int32;
+    function sedi_pread(int32 $fd, ptr<uint8> $buf, uint64 $n, int64 $offset) : int64;
+    function sedi_gzip_bound(uint64 $n) : uint64;
+    function sedi_gzip(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap, int32 $level) : int64;
+}
+
+/**
+ * Which file a path or descriptor is (device and inode, which outlive a rename), how big, and
+ * when it last changed.
+ */
+public struct FileId
+{
+    public uint64 $dev = 0;
+    public uint64 $ino = 0;
+    public int64 $size = 0;
+    public int64 $mtime = 0;
+
+    /**
+     * The key a file is kept under in the state: its device and inode.
+     */
+    public const function key() : string
+    {
+        return "{$this->dev}:{$this->ino}";
+    }
+
+    /**
+     * The file at `$path` now; null when it cannot be read.
+     */
+    public static function of(const string& $path) : FileId?
+    {
+        string $p = $path->clone();
+        $id = FileId();
+        if (sedi_stat($p->cstr(), &$id->dev, &$id->ino, &$id->size, &$id->mtime) != 0) {
+            return null;
+        }
+        return $id;
+    }
+
+    /**
+     * The file open as `$f`; null when it cannot be asked.
+     */
+    public static function open(const std::io::file& $f) : FileId?
+    {
+        $id = FileId();
+        if (sedi_fstat($f->fd(), &$id->dev, &$id->ino, &$id->size, &$id->mtime) != 0) {
+            return null;
+        }
+        return $id;
+    }
+}
+
+/**
+ * Reads and packs the bytes the ingester sends.
+ */
+public struct Bytes
+{
+    /**
+     * Up to `$n` bytes of `$f` from `$offset`; fewer at its end, null when the read fails.
+     */
+    public static function at(const std::io::file& $f, int64 $offset, usize $n) : string?
+    {
+        string $out = '';
+        $out->reserve($n);
+        int64 $got = sedi_pread($f->fd(), $out->spare(), $n as uint64, $offset);
+        if ($got < 0) {
+            return null;
+        }
+        $out->commit($got as usize);
+        return $out;
+    }
+
+    /**
+     * `$raw` as one gzip stream; null when zlib refuses.
+     */
+    public static function gzip(const string& $raw, int32 $level) : string?
+    {
+        uint64 $cap = sedi_gzip_bound($raw->size() as uint64);
+        string $out = '';
+        $out->reserve($cap as usize);
+        int64 $n = sedi_gzip($raw->data(), $raw->size() as uint64, $out->spare(), $cap, $level);
+        if ($n < 0) {
+            return null;
+        }
+        $out->commit($n as usize);
+        return $out;
+    }
+}

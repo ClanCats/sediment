@@ -1,0 +1,146 @@
+/**
+ * The ingester without a server: how lines of each format become sediment events, how records
+ * join, how files match a pattern, and that a batch's number depends only on its range.
+ */
+
+use ecotest::expect;
+use Sediment::Filter::Regex;
+use Sediment::Ingester::{Extract, Files, Format, Reader, Record, Shape, Ship};
+
+internal function attr(const json::Value& $e, const string& $key) : string
+{
+    json::Value? $v = ($e->get('attrs') ?? json::object())->get($key);
+    json::Value $got = guard $v else {
+        return '';
+    };
+    return Shape::str($got);
+}
+
+test a_monolog_line_splits_into_message_context_and_extra
+{
+    string $line = '[2026-12-17T00:00:23.435589+01:00] Hydrogen App.ERROR: Pipeline failed: {"error":{"code":100}} @Task {"exception":"[object] (Boron\\\\Pipeline\\\\PipelineException(code: 0): Pipeline failed at /var/www/vendor/boron/PipelineManager.php:354)\\n[previous exception] [object] (App\\\\AdFormException(code: 7): empty at /var/www/src/AdForm.php:143)","campaignId":58397} {"uid":"a1b2c3"}';
+    json::Value $e = Shape::event($line, Format::monolog);
+    expect($e->get('t')?->asStr() ?? '')->is('2026-12-17T00:00:23.435589+01:00');
+    expect($e->get('level')?->asStr() ?? '')->is('error');
+    expect($e->get('msg')?->asStr() ?? '')->is('Pipeline failed: {"error":{"code":100}} @Task');
+    expect($e->get('trace')?->asStr() ?? '')->is('a1b2c3');
+    expect(attr($e, 'channel'))->is('Hydrogen App');
+    expect(attr($e, 'campaignId'))->is('58397');
+    expect(attr($e, 'exception.class'))->is('Boron\\Pipeline\\PipelineException');
+    expect(attr($e, 'exception.file'))->is('/var/www/vendor/boron/PipelineManager.php');
+    expect(attr($e, 'exception.line'))->is('354');
+    expect(attr($e, 'exception.code'))->is('0');
+}
+
+test empty_context_and_extra_add_nothing_and_an_uncaught_message_names_its_exception
+{
+    json::Value $e = Shape::event('[2026-12-17T00:00:23+00:00] app.CRITICAL: Uncaught Exception TypeError: "bad" at /var/www/src/A.php line 12 [] []', Format::auto);
+    expect($e->get('msg')?->asStr() ?? '')->is('Uncaught Exception TypeError: "bad" at /var/www/src/A.php line 12');
+    expect(attr($e, 'exception.class'))->is('TypeError');
+    expect(attr($e, 'exception.file'))->is('/var/www/src/A.php');
+    expect(attr($e, 'exception.line'))->is('12');
+    expect(attr($e, 'context'))->is('');
+}
+
+test json_logs_of_any_logger_map_to_the_canonical_fields
+{
+    json::Value $pino = Shape::event('{"level":50,"time":1797415200123,"msg":"boom","reqId":"r-1","hostname":"web-1","user":42}', Format::auto);
+    expect($pino->get('level')?->asStr() ?? '')->is('error');
+    expect($pino->get('t')?->asInt() ?? 0)->is(1797415200123 as int64);
+    expect($pino->get('trace')?->asStr() ?? '')->is('r-1');
+    expect($pino->get('instance')?->asStr() ?? '')->is('web-1');
+    expect(attr($pino, 'user'))->is('42');
+    json::Value $mono = Shape::event('{"message":"x","context":{"user":7},"level":400,"level_name":"ERROR","channel":"shop","datetime":"2026-12-16T10:00:00.123456+00:00","extra":{"uid":"u-1"}}', Format::json);
+    expect($mono->get('level')?->asStr() ?? '')->is('ERROR');
+    expect($mono->get('trace')?->asStr() ?? '')->is('u-1');
+    expect($mono->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456+00:00');
+    expect(attr($mono, 'channel'))->is('shop');
+    expect(attr($mono, 'user'))->is('7');
+    json::Value $odd = Shape::event('{"msg":"x","time":"yesterday"}', Format::json);
+    expect($odd->get('t') == null)->yes();
+    expect(attr($odd, 'time'))->is('yesterday');
+}
+
+test sediment_lines_pass_as_they_are_and_text_finds_its_time_and_level
+{
+    json::Value $s = Shape::event('{"msg":"m","level":"warn","attrs":{"a":1}}', Format::sediment);
+    expect(json::dump($s))->is('{"msg":"m","level":"warn","attrs":{"a":1}}');
+    json::Value $t = Shape::event('2026-12-17 10:00:00,123 ERROR [worker] job failed', Format::auto);
+    expect($t->get('msg')?->asStr() ?? '')->is('2026-12-17 10:00:00,123 ERROR [worker] job failed');
+    expect($t->get('level')?->asStr() ?? '')->is('error');
+    expect($t->get('t') == null)->yes();
+    json::Value $u = Shape::event('2026-12-17T10:00:00Z started [info] fine', Format::text);
+    expect($u->get('t')?->asStr() ?? '')->is('2026-12-17T10:00:00Z');
+    expect($u->get('level')?->asStr() ?? '')->is('info');
+    expect(Shape::event('just words, an error in lowercase', Format::text)->get('level') == null)->yes();
+}
+
+test times_the_server_reads_and_numeric_levels
+{
+    expect(Shape::rfc3339('2026-12-17T00:00:23.435589+01:00'))->yes();
+    expect(Shape::rfc3339('2026-12-17 00:00:23'))->yes();
+    expect(Shape::rfc3339('2026-12-17T00:00:23+0100'))->yes();
+    expect(Shape::rfc3339('2026-12-17T00:00:23Z'))->yes();
+    expect(Shape::rfc3339('2026-12-17 00:00:23,123'))->no();
+    expect(Shape::rfc3339('17/12/2026'))->no();
+    expect(Shape::numeric(3))->is('error');
+    expect(Shape::numeric(40))->is('warn');
+    expect(Shape::numeric(250))->is('notice');
+    expect(Shape::numeric(600))->is('emergency');
+}
+
+test continuation_lines_join_their_record
+{
+    $r = Reader(Format::auto, true);
+    $r->line('[2026-12-17T00:00:00+00:00] app.ERROR: boom', 10);
+    $r->line('[stacktrace]', 20);
+    $r->line('#0 /var/www/a.php(3): f()', 30);
+    $r->line('[2026-12-17T00:00:01+00:00] app.INFO: next', 40);
+    $r->line('plain', 50);
+    $r->line('  indented belongs to plain', 60);
+    $r->line('{"msg":"json"}', 70);
+    $r->flush();
+    array<Record> $got = $r->take();
+    expect($got->count())->is(3 as usize);
+    expect($got[0]->text)->is("[2026-12-17T00:00:00+00:00] app.ERROR: boom\n[stacktrace]\n#0 /var/www/a.php(3): f()");
+    expect($got[0]->end)->is(30 as int64);
+    expect($got[1]->text)->is("[2026-12-17T00:00:01+00:00] app.INFO: next\nplain\n  indented belongs to plain");
+    expect($got[2]->text)->is('{"msg":"json"}');
+    $none = Reader(Format::text, false);
+    $none->line('a', 1);
+    $none->line('  b', 2);
+    $none->flush();
+    expect($none->take()->count())->is(2 as usize);
+}
+
+test patterns_match_file_names
+{
+    expect(Files::matches('error-*.log', 'error-2026-12-17.log'))->yes();
+    expect(Files::matches('error-*.log', 'error-2026-12-17.log.gz'))->no();
+    expect(Files::matches('app-?.log', 'app-1.log'))->yes();
+    expect(Files::matches('*', 'x'))->yes();
+    expect(Files::matches('a*b*c', 'axxbyyc'))->yes();
+    expect(Files::matches('a*b*c', 'axxbyy'))->no();
+}
+
+test a_batch_number_depends_only_on_its_range
+{
+    int64 $a = Ship::number('1:42', 0, 0, 1000);
+    expect(Ship::number('1:42', 0, 0, 1000))->is($a);
+    expect(Ship::number('1:42', 0, 0, 1001) != $a)->yes();
+    expect(Ship::number('1:42', 1, 0, 1000) != $a)->yes();
+    expect(Ship::number('1:43', 0, 0, 1000) != $a)->yes();
+    expect($a > 0)->yes();
+}
+
+test extract_rules_lift_attributes_out_of_the_message
+{
+    json::Value $e = Shape::event('[2026-12-17T00:00:23+00:00] app.ERROR: failed @Task: Object (     [id:protected] => 1587314     [channel:protected] => campaign:58397 ) [] []', Format::monolog);
+    Regex $campaign = guard Regex::compile('\\[channel:protected\\] => campaign:([0-9]+)');
+    Regex $task = guard Regex::compile('\\[id:protected\\] => ([0-9]+)');
+    array<Extract> $rules = [Extract('campaign', $campaign), Extract('task', $task)];
+    Ship::extract($e, $rules);
+    json::Value $attrs = $e->get('attrs') ?? json::object();
+    expect($attrs->get('campaign')?->asInt() ?? 0)->is(58397 as int64);
+    expect($attrs->get('task')?->asInt() ?? 0)->is(1587314 as int64);
+}

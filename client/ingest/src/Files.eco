@@ -1,0 +1,452 @@
+namespace Sediment::Ingester;
+
+use std::fs;
+use std::time;
+
+/**
+ * Where reading one file stands: what the server has (`offset`), and the range sent but not yet
+ * acknowledged (`inflight`, its end; 0 for none). `gen` counts truncations, so the same bytes
+ * after a truncation are new batches.
+ */
+public struct Spot
+{
+    public string $path;
+    public int64 $offset = 0;
+    public int64 $gen = 0;
+    public int64 $inflight = 0;
+
+    /**
+     * When the file last grew, for telling a quiet file from one being written.
+     */
+    public time::instant $grew = .now();
+
+    /**
+     * Its size at the last look.
+     */
+    public int64 $seen = -1;
+}
+
+/**
+ * The state file of `follow`: one `Spot` per file, by device and inode, written whole and
+ * renamed into place after every batch.
+ */
+public class State
+{
+    public fs::path? $path;
+    public map<string, Spot> $files = map<string, Spot>();
+
+    public constructor(const fs::path? $path)
+    {
+        $this->path = $path;
+    }
+
+    public static function load(const fs::path& $path) : State
+    {
+        $s = State(fs::path($path->string()));
+        string $text = fs::readfile($path)->or('');
+        if ($text->empty()) {
+            return $s;
+        }
+        json::Value $doc = json::parse($text)->or(json::object());
+        json::Value $files = $doc->get('files') ?? json::object();
+        if (!$files->isObject()) {
+            return $s;
+        }
+        foreach ($files->members() as $key => const &$f) {
+            $spot = Spot($f->get('path')?->asStr() ?? '');
+            $spot->offset = $f->get('offset')?->asInt() ?? 0;
+            $spot->gen = $f->get('gen')?->asInt() ?? 0;
+            $spot->inflight = $f->get('inflight')?->asInt() ?? 0;
+            $s->files[$key] = $spot;
+        }
+        return $s;
+    }
+
+    public function save() : void
+    {
+        if ($this->path == null) {
+            return;
+        }
+        fs::path $p = guard $this->path;
+        json::Value $files = json::object();
+        foreach ($this->files->keys() as $key) {
+            const Spot& $s = $this->files->at($key);
+            $files[$key] = json::object(['path' => $s->path, 'offset' => $s->offset, 'gen' => $s->gen, 'inflight' => $s->inflight]);
+        }
+        string $text = json::dump(json::object(['files' => $files]));
+        fs::mkdir($p->dirname(), recursive: true);
+        if (fs::replace($p, $text)->failed()) {
+            std::io::eprintln("sediment-ingest: the state {$p} could not be written");
+        }
+    }
+}
+
+/**
+ * The records of a part of a file, and how far they reach.
+ */
+internal struct Chunk
+{
+    public array<Record> $records = [];
+
+    /**
+     * True when the read stopped at the end of what the file holds now.
+     */
+    public bool $atEnd = false;
+}
+
+/**
+ * `send` and `follow`: reading files into batches. A batch is a range of a file's bytes cut at an
+ * event's end, at most `--batch-bytes` of events, numbered from its range (`Ship::number`).
+ */
+public struct Files
+{
+    /**
+     * The records in `$f` from `$from` up to `$to` (the file's size now). With `$final`, the last
+     * record is ended even though more could still join it, and a last line without a newline
+     * counts.
+     */
+    internal static function read(const std::io::file& $f, int64 $from, int64 $to, usize $want, const Options& $o, bool $final) : Chunk
+    {
+        $out = Chunk();
+        usize $n = $want;
+        while (true) {
+            int64 $left = $to - $from;
+            if ($left <= 0) {
+                $out->atEnd = true;
+                return $out;
+            }
+            usize $size = $n;
+            if (($left as usize) < $size) {
+                $size = $left as usize;
+            }
+            string $bytes = Bytes::at($f, $from, $size) ?? '';
+            bool $end = ($from + ($bytes->size() as int64)) >= $to;
+            $r = Reader($o->format, $o->join);
+            usize $at = 0;
+            usize $i = 0;
+            while ($i < $bytes->size()) {
+                if ($bytes->byte($i) == 10) {
+                    $r->line(string($bytes->sub($at, $i - $at)), $from + ($i as int64) + 1);
+                    $at = $i + 1;
+                }
+                $i++;
+            }
+            if ($final && $end) {
+                if ($at < $bytes->size()) {
+                    $r->line(string($bytes->sub($at, $bytes->size() - $at)), $from + ($bytes->size() as int64));
+                }
+                $r->flush();
+            }
+            $out->records = $r->take();
+            $out->atEnd = $end;
+            if (!$out->records->empty() || $end) {
+                return $out;
+            }
+            // one event bigger than what was read: read more, and past 16 MiB cut it there
+            if ($n >= 16777216) {
+                $r->line(string($bytes->sub(0, $bytes->size())), $from + ($bytes->size() as int64));
+                $r->flush();
+                $out->records = $r->take();
+                return $out;
+            }
+            $n = $n * 2;
+        }
+        return $out;
+    }
+
+    /**
+     * The first records of `$records` that make one batch: at most `--batch-bytes` of text, and
+     * always at least one.
+     */
+    internal static function batch(const array<Record>& $records, usize $limit) : usize
+    {
+        usize $bytes = 0;
+        usize $n = 0;
+        while ($n < $records->count()) {
+            usize $next = $records[$n]->text->size() + 1;
+            if ($n > 0 && $bytes + $next > $limit) {
+                break;
+            }
+            $bytes = $bytes + $next;
+            $n++;
+        }
+        return $n;
+    }
+
+    /**
+     * Sends the records of `$f` in `[$spot->offset, $to)` as batches, recording each range in
+     * flight in `$state` before it goes and as done once stored. `$final` ends the last record at
+     * `$to`. Answers false when the ingester is stopping.
+     */
+    internal static function pump(Ship $ship, const std::io::file& $f, const string& $key, Spot& $spot, int64 $to, bool $final, State $state, function<bool()> $stop) : bool
+    {
+        string $resource = $ship->resource($spot->path);
+        // a range in flight when the last run stopped goes again exactly as it was
+        if ($spot->inflight > $spot->offset) {
+            Chunk $c = Files::read($f, $spot->offset, $spot->inflight, ($spot->inflight - $spot->offset) as usize, $ship->options, true);
+            array<string> $events = [];
+            foreach ($c->records as const &$r) {
+                $events[] = $ship->encode($r);
+            }
+            Sent $s = $ship->send($events, Ship::number($key, $spot->gen, $spot->offset, $spot->inflight), $resource, $stop);
+            if (Files::stopped($s)) {
+                return false;
+            }
+            $spot->offset = $spot->inflight;
+            $spot->inflight = 0;
+            $state->save();
+        }
+        while ($spot->offset < $to) {
+            if ($stop()) {
+                return false;
+            }
+            Chunk $c = Files::read($f, $spot->offset, $to, $ship->options->batchBytes + 65536, $ship->options, $final);
+            if ($c->records->empty()) {
+                return true;
+            }
+            usize $take = Files::batch($c->records, $ship->options->batchBytes);
+            array<string> $events = arr::room<string>($take);
+            usize $i = 0;
+            while ($i < $take) {
+                $events[] = $ship->encode($c->records[$i]);
+                $i++;
+            }
+            int64 $end = $c->records[$take - 1]->end;
+            $spot->inflight = $end;
+            $state->save();
+            Sent $s = $ship->send($events, Ship::number($key, $spot->gen, $spot->offset, $end), $resource, $stop);
+            if (Files::stopped($s)) {
+                return false;
+            }
+            $spot->offset = $end;
+            $spot->inflight = 0;
+            $state->save();
+        }
+        return true;
+    }
+
+    private static function stopped(const Sent& $s) : bool
+    {
+        return match ($s) {
+            .stopped => true,
+            else => false,
+        };
+    }
+
+    /**
+     * `send`: every file from its start to its end now, then done. Without a state file a second
+     * run sends the same batches again, which the server recognises (for 24 hours) and drops.
+     */
+    public static function send(Ship $ship, const array<string>& $paths, function<bool()> $stop) : int32
+    {
+        State $state = State(null);
+        int32 $failed = 0;
+        foreach ($paths as const &$p) {
+            std::io::file $f = guard fs::open(fs::path($p), .read) else ($e) {
+                std::io::eprintln("sediment-ingest: {$p}: {$e}");
+                $failed++;
+                continue;
+            };
+            FileId $id = guard FileId::open($f) else {
+                std::io::eprintln("sediment-ingest: {$p} cannot be asked for its size");
+                $failed++;
+                continue;
+            };
+            $spot = Spot($p);
+            if (!Files::pump($ship, $f, $id->key(), $spot, $id->size, true, $state, $stop)) {
+                return 130;
+            }
+        }
+        if ($failed > 0) {
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * `follow`: the files matching `$patterns`, now and later, each from where the state says (a
+     * file seen for the first time from its start, or with `--from end` from its end), across
+     * rotation (a new file under the pattern), renames (the open file is read to its end) and
+     * truncation (read again from the start). Runs until SIGINT or SIGTERM.
+     */
+    public static function follow(Ship $ship, const array<string>& $patterns, const fs::path& $statePath, function<bool()> $stop) : int32
+    {
+        State $state = State::load($statePath);
+        bool $fresh = $state->files->empty();
+        map<string, std::io::file> $open = map<string, std::io::file>();
+        bool $first = true;
+        while (!$stop()) {
+            bool $busy = false;
+            array<Found> $found = Files::expand($patterns);
+            map<string, bool> $seen = map<string, bool>();
+            foreach ($found as const &$fd) {
+                string $key = $fd->id->key();
+                $seen[$key] = true;
+                if (!$open->has($key)) {
+                    std::io::file $f = guard fs::open(fs::path($fd->path), .read) else ($e) {
+                        continue;
+                    };
+                    $open[$key] = $f;
+                }
+                if (!$state->files->has($key)) {
+                    $spot = Spot($fd->path);
+                    if ($first && $fresh && $ship->options->fromEnd) {
+                        $spot->offset = $fd->id->size;
+                    }
+                    $state->files[$key] = $spot;
+                    $state->save();
+                }
+                Spot& $spot = $state->files->at($key);
+                $spot->path = $fd->path;
+                if ($fd->id->size < $spot->offset) {
+                    // truncated (copytruncate): the bytes now there are new
+                    $spot->offset = 0;
+                    $spot->inflight = 0;
+                    $spot->gen = $spot->gen + 1;
+                    $state->save();
+                }
+                if ($fd->id->size > $spot->offset || $spot->inflight > $spot->offset) {
+                    $busy = true;
+                }
+                if ($fd->id->size != $spot->seen) {
+                    $spot->seen = $fd->id->size;
+                    $spot->grew = time::instant::now();
+                }
+                bool $quiet = time::instant::now() - $spot->grew > time::duration::secs(1);
+                if (!Files::pump($ship, $open->at($key), $key, $spot, $fd->id->size, $quiet, $state, $stop)) {
+                    break;
+                }
+            }
+            // gone from the patterns (renamed away or deleted): read what is left, then let go
+            foreach ($open->keys() as $key) {
+                if ($seen->has($key)) {
+                    continue;
+                }
+                std::io::file $f = $open->at($key);
+                FileId? $now = FileId::open($f);
+                if ($now != null && $state->files->has($key)) {
+                    FileId $id = guard $now;
+                    Spot& $spot = $state->files->at($key);
+                    if (!Files::pump($ship, $f, $key, $spot, $id->size, true, $state, $stop)) {
+                        break;
+                    }
+                }
+                $open->remove($key);
+                $state->files->remove($key);
+                $state->save();
+            }
+            // a spot whose file is gone and was never opened in this run
+            foreach ($state->files->keys() as $key) {
+                if (!$seen->has($key) && !$open->has($key)) {
+                    $state->files->remove($key);
+                    $state->save();
+                }
+            }
+            $first = false;
+            if (!$busy) {
+                time::sleep(.millis(250));
+            }
+        }
+        $state->save();
+        return 0;
+    }
+
+    /**
+     * The files matching `$patterns`, oldest first. A pattern is a path whose file name may hold
+     * `*` and `?`; the folder part is taken as it is.
+     */
+    public static function expand(const array<string>& $patterns) : array<Found>
+    {
+        array<Found> $out = [];
+        map<string, bool> $have = map<string, bool>();
+        foreach ($patterns as const &$pattern) {
+            usize? $slash = Shape::last($pattern, '/');
+            string $dir = '.';
+            string $name = $pattern;
+            if ($slash != null) {
+                usize $s = guard $slash;
+                $dir = string($pattern->sub(0, $s));
+                if ($dir->empty()) {
+                    $dir = '/';
+                }
+                $name = string($pattern->sub($s + 1, $pattern->size() - $s - 1));
+            }
+            if (!$name->contains('*') && !$name->contains('?')) {
+                FileId? $id = FileId::of($pattern);
+                if ($id != null && !$have->has($pattern)) {
+                    FileId $known = guard $id;
+                    $out[] = Found($pattern, $known);
+                    $have[$pattern] = true;
+                }
+                continue;
+            }
+            fs::dir $d = guard fs::opendir(fs::path($dir)) else {
+                continue;
+            };
+            foreach ($d as const &$entry) {
+                string $n = "{$entry->name()}";
+                if (!Files::matches($name, $n)) {
+                    continue;
+                }
+                string $full = "{$dir}/{$n}";
+                if ($dir == '/') {
+                    $full = "/{$n}";
+                }
+                FileId? $id = FileId::of($full);
+                if ($id == null || $have->has($full)) {
+                    continue;
+                }
+                FileId $known = guard $id;
+                $out[] = Found($full, $known);
+                $have[$full] = true;
+            }
+        }
+        $out->sort(by: function(const Found& $a, const Found& $b) : ordering {
+            if ($a->id->mtime != $b->id->mtime) {
+                return $a->id->mtime <=> $b->id->mtime;
+            }
+            return $a->path <=> $b->path;
+        });
+        return $out;
+    }
+
+    /**
+     * Whether file name `$name` matches `$glob` (`*` any run, `?` one byte).
+     */
+    public static function matches(const string& $glob, const string& $name) : bool
+    {
+        usize $g = 0;
+        usize $n = 0;
+        usize $star = 18446744073709551615;
+        usize $back = 0;
+        while ($n < $name->size()) {
+            if ($g < $glob->size() && ($glob->byte($g) == 63 || $glob->byte($g) == $name->byte($n))) {
+                $g++;
+                $n++;
+            } else if ($g < $glob->size() && $glob->byte($g) == 42) {
+                $star = $g;
+                $back = $n;
+                $g++;
+            } else if ($star != 18446744073709551615) {
+                $g = $star + 1;
+                $back++;
+                $n = $back;
+            } else {
+                return false;
+            }
+        }
+        while ($g < $glob->size() && $glob->byte($g) == 42) {
+            $g++;
+        }
+        return $g == $glob->size();
+    }
+}
+
+/**
+ * A file a pattern matched, and what it was when listed.
+ */
+public struct Found
+{
+    public string $path;
+    public FileId $id;
+}

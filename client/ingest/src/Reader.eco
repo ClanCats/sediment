@@ -1,0 +1,103 @@
+namespace Sediment::Ingester;
+
+/**
+ * One event's text as it was read, and where in its source it ends (past its last newline).
+ */
+public struct Record
+{
+    public string $text;
+    public int64 $end;
+}
+
+/**
+ * Joins lines into records: an event's first line and the lines that continue it (a Monolog
+ * stack trace, an indented trace, a pretty-printed dump). A record ends when the next one starts
+ * or when the reader is flushed (the end of a file, or a quiet moment while following one).
+ *
+ * After a Monolog `LineFormatter` line, every line that is not one continues it. After any other
+ * line, a line starting with a space or a tab does. JSON lines and `--join none` never join.
+ */
+public struct Reader
+{
+    public Format $format;
+    public bool $join;
+    private string $pending = '';
+    private bool $has = false;
+    private bool $monologPending = false;
+    private int64 $pendingEnd = 0;
+    private array<Record> $ready = [];
+
+    public constructor(Format $format, bool $join)
+    {
+        $this->format = $format;
+        $this->join = $join && $format != Format::sediment && $format != Format::json;
+    }
+
+    /**
+     * Takes one line (its newline removed) that ends at `$end` in the source.
+     */
+    public function line(const string& $raw, int64 $end) : void
+    {
+        string $line = $raw;
+        if (!$line->empty() && $line->byte($line->size() - 1) == 13) {
+            $line = string($line->sub(0, $line->size() - 1));
+        }
+        if ($this->has && $this->join && $this->continues($line)) {
+            $this->pending->append("\n");
+            $this->pending->append($line);
+            $this->pendingEnd = $end;
+            return;
+        }
+        $this->flush();
+        if ($line->empty()) {
+            return;
+        }
+        $this->pending = $line;
+        $this->has = true;
+        $this->pendingEnd = $end;
+        $this->monologPending = Shape::monologHead($line);
+    }
+
+    /**
+     * Ends the record being joined, if any.
+     */
+    public function flush() : void
+    {
+        if (!$this->has) {
+            return;
+        }
+        $this->ready[] = Record(mv $this->pending, $this->pendingEnd);
+        $this->pending = '';
+        $this->has = false;
+    }
+
+    /**
+     * The records finished so far, handed over.
+     */
+    public function take() : array<Record>
+    {
+        array<Record> $out = [];
+        $out->take_from($this->ready);
+        return $out;
+    }
+
+    /**
+     * Whether a record is being joined and could still grow.
+     */
+    public const function waiting() : bool
+    {
+        return $this->has;
+    }
+
+    private const function continues(const string& $line) : bool
+    {
+        if ($this->monologPending) {
+            return !Shape::monologHead($line) && !($line->size() > 0 && $line->byte(0) == 123);
+        }
+        if ($line->empty()) {
+            return false;
+        }
+        uint8 $c = $line->byte(0);
+        return $c == 32 || $c == 9;
+    }
+}

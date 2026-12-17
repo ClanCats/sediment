@@ -1,0 +1,209 @@
+namespace Sediment::Ingester;
+
+use Sediment::Filter::{Filter, Level};
+
+/**
+ * What every mode shares: how records become filtered sediment events, and where batches go (the
+ * server, or stdout with `--dry-run`).
+ */
+public class Ship
+{
+    public Options $options;
+    public Filter $filter;
+
+    /**
+     * The producer the server's dedup knows this ingester by: `ingest-<instance>`.
+     */
+    public string $producer;
+
+    private Sender? $sender;
+
+    /**
+     * Events and batches so far, for the summary.
+     */
+    public int64 $events = 0;
+    public int64 $batches = 0;
+    public int64 $refused = 0;
+
+    public constructor(const Options& $o)
+    {
+        $this->options = $o;
+        $this->filter = Filter($o->filter);
+        $this->producer = "ingest-{$o->instance}";
+        if ($o->dryRun) {
+            $this->sender = null;
+        } else {
+            $this->sender = Sender($o->url, $o->token);
+        }
+    }
+
+    /**
+     * The resource of batches read from `$file` (empty for stdin): the instance, the file and
+     * everything given with `--resource`.
+     */
+    public const function resource(const string& $file) : string
+    {
+        json::Value $r = json::object();
+        $r['instance'] = $this->options->instance;
+        if (!$file->empty()) {
+            $r['log.file'] = $file;
+        }
+        foreach ($this->options->resource->members() as $k => const &$v) {
+            $r[$k] = $v;
+        }
+        return json::dump($r);
+    }
+
+    /**
+     * `$r` as one sediment event, filtered, its message cut when it alone would pass the server's
+     * limit for one event.
+     */
+    public function encode(const Record& $r) : string
+    {
+        json::Value $e = Shape::event($r->text, $this->options->format);
+        if (!$this->options->extract->empty()) {
+            Ship::extract($e, $this->options->extract);
+        }
+        if ($this->filter->level != Level::off) {
+            json::Value? $msg = $e->get('msg');
+            if ($msg != null) {
+                json::Value $m = guard $msg;
+                if ($m->isStr()) {
+                    $t = $this->filter->text($m->asStr() ?? '');
+                    if ($t->count > 0) {
+                        $e['msg'] = $t->text;
+                    }
+                }
+            }
+            json::Value? $attrs = $e->get('attrs');
+            if ($attrs != null) {
+                json::Value $given = guard $attrs;
+                json::Value $kept = json::object();
+                int64 $n = 0;
+                foreach ($given->members() as $k => const &$v) {
+                    $kept[$k] = $this->filter->value($k, $v, $n);
+                }
+                $e['attrs'] = $kept;
+            }
+        }
+        string $line = json::dump($e);
+        if ($line->size() > Ship::MAX_EVENT) {
+            string $msg = $e->get('msg')?->asStr() ?? '';
+            usize $keep = 0;
+            if ($msg->size() + Ship::MAX_EVENT > $line->size()) {
+                $keep = $msg->size() + Ship::MAX_EVENT - $line->size();
+            }
+            $keep = str::boundary($msg, $keep);
+            string $short = string($msg->sub(0, $keep));
+            $short->append(" …[cut by sediment-ingest: the event was {$line->size()} bytes]");
+            $e['msg'] = $short;
+            $line = json::dump($e);
+        }
+        $this->events++;
+        return $line;
+    }
+
+    /**
+     * Adds the `--extract` attributes the message holds, numbers as numbers; an attribute the
+     * event has already is left as it is.
+     */
+    public static function extract(json::Value& $e, const array<Extract>& $rules) : void
+    {
+        string $msg = $e->get('msg')?->asStr() ?? '';
+        if ($msg->empty()) {
+            return;
+        }
+        json::Value $attrs = $e->get('attrs') ?? json::object();
+        bool $added = false;
+        foreach ($rules as const &$x) {
+            if ($attrs->get($x->key) != null) {
+                continue;
+            }
+            string? $found = $x->re->group($msg, 1);
+            if ($found == null) {
+                continue;
+            }
+            string $v = guard $found;
+            int64? $n = str::int($v);
+            if ($n != null && $v->size() < 19) {
+                int64 $num = guard $n;
+                $attrs[$x->key] = $num;
+            } else {
+                $attrs[$x->key] = $v;
+            }
+            $added = true;
+        }
+        if ($added) {
+            $e['attrs'] = $attrs;
+        }
+    }
+
+    /**
+     * The most bytes one event may be once written: under the server's 1 MiB per event.
+     */
+    public const usize MAX_EVENT = 1000000;
+
+    /**
+     * Sends one batch and waits for it; with `--dry-run` prints its events instead.
+     */
+    public function send(const array<string>& $events, int64 $batch, const string& $resource, function<bool()> $stop) : Sent
+    {
+        if ($events->empty()) {
+            return .stored;
+        }
+        $this->batches++;
+        if ($this->sender == null) {
+            foreach ($events as const &$e) {
+                echo $e;
+            }
+            return .stored;
+        }
+        Sender $s = guard $this->sender;
+        string $body = Sender::body($this->producer, $batch, $resource, $events);
+        Sent $r = $s->deliver($body, $stop);
+        match ($r) {
+            .refused($why) => {
+                $this->refused = $this->refused + ($events->count() as int64);
+                std::io::eprintln("sediment-ingest: the server refused a batch of {$events->count()} events ({$why}); it is skipped");
+            },
+            else => {},
+        };
+        return $r;
+    }
+
+    /**
+     * Where `follow` keeps its offsets: `--state`, else a file under
+     * `~/.local/state/sediment-ingest/` named after the patterns followed.
+     */
+    public static function statePath(const Options& $o) : std::fs::path
+    {
+        if (!$o->state->empty()) {
+            return std::fs::path($o->state);
+        }
+        int64 $n = Ship::number(str::join($o->paths, ' '), 0, 0, 0);
+        string $id = "{$n}";
+        string $home = string(std::env::var('HOME', '/tmp'));
+        return std::fs::path("{$home}/.local/state/sediment-ingest/follow-{$id}.json");
+    }
+
+    /**
+     * A batch's number from where its bytes are: the same range of the same file always gets the
+     * same number, so sending it again is a duplicate the server drops. Never zero.
+     */
+    public static function number(const string& $key, int64 $gen, int64 $start, int64 $end) : int64
+    {
+        string $s = "{$key}:{$gen}:{$start}:{$end}";
+        uint64 $h = 14695981039346656037;
+        usize $i = 0;
+        while ($i < $s->size()) {
+            $h = $h ^ ($s->byte($i) as uint64);
+            $h = $h * 1099511628211;
+            $i++;
+        }
+        int64 $n = ($h >> 1) as int64;
+        if ($n == 0) {
+            $n = 1;
+        }
+        return $n;
+    }
+}

@@ -84,6 +84,25 @@ public class Regex
     }
 
     /**
+     * Group `$group` of the first match in `$text` (0: the whole match); null when nothing
+     * matches or the group took no part.
+     */
+    public const function group(const string& $text, uint32 $group) : string?
+    {
+        uint64 $s = 0;
+        uint64 $e = 0;
+        uint64 $gs = 0;
+        uint64 $ge = 0;
+        if (sedf_regex_find($this->re, $text->data(), $text->size() as uint64, 0, $group, &$s, &$e, &$gs, &$ge) == 0) {
+            return null;
+        }
+        if ($gs == 18446744073709551615) {
+            return null;
+        }
+        return string($text->sub($gs as usize, ($ge - $gs) as usize));
+    }
+
+    /**
      * `$text` with every match replaced by `$with`, and how many there were. An empty match moves
      * on by one byte, so a pattern that matches nothing never loops.
      */

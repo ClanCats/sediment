@@ -2711,7 +2711,7 @@ public function envs() : array<nexus::EnvVar>
     int64 $d21 = 67108864;
     $all[] = nexus::EnvVar($name: 'SEDIMENT_TAIL_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d21), $required: false, $secret: false, $doc: 'How many raw bytes of recent events the live tail keeps for clients that resume.', $owner: 'Sediment::Config::SedimentConfig');
     string $d22 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE', $type: 'string', $fallback: nexus::EnvVar::text($d22), $required: false, $secret: false, $doc: 'Where the line intake listens for producers that keep a TCP connection open and write `<ingest token> <event>` lines (Monolog\'s `LogEntriesHandler`), such as `127.0.0.1:3291`. Empty leaves it off. Plain TCP: put TLS in front of it.', $owner: 'Sediment::Config::SedimentConfig');
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE', $type: 'string', $fallback: nexus::EnvVar::text($d22), $required: false, $secret: false, $doc: 'Where the line intake listens for producers that keep a TCP connection open and write `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`. Empty leaves it off. Plain TCP: put TLS in front of it.', $owner: 'Sediment::Config::SedimentConfig');
     int64 $d23 = 1024;
     $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE_CONNS', $type: 'int64', $fallback: nexus::EnvVar::text($d23), $required: false, $secret: false, $doc: 'The most connections the line intake keeps open at once; more are closed as they come.', $owner: 'Sediment::Config::SedimentConfig');
     string $d24 = '';

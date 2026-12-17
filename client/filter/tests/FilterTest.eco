@@ -108,12 +108,19 @@ test a_mask_is_never_masked_twice
     assert($r->count == 0);
 }
 
+internal function expect_group(const Regex& $re) : void
+{
+    assert(($re->group('x id=77 y', 1) ?? '') == '77');
+    assert($re->group('nothing', 1) == null);
+}
+
 test regex_groups_mask_only_their_part
 {
     $re = guard Regex::compile('id=([0-9]+)');
     $r = $re->mask('a id=12 b id=345', 1, '#');
     assert($r->text == 'a id=# b id=#');
     assert($r->count == 2);
+    expect_group($re);
     $ci = guard Regex::compile('secret', icase: true);
     assert($ci->test('my SECRET'));
 }

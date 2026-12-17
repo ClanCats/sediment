@@ -34,7 +34,7 @@
 #[sources: "src/*.eco"]
 
 // the nexus extension beside it; `epm install` here installs what both need
-#[workspace: ["nexus", "filter"]]
+#[workspace: ["nexus", "filter", "ingest"]]
 
 #[target: test] {
     #[sources: "tests/*.eco"]

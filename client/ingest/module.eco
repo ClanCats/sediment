@@ -1,0 +1,37 @@
+/*
+ * sediment-ingest: ships log files and program output to sediment.
+ *
+ *   sediment-ingest send /var/log/app/error-2026-12-16.log
+ *   sediment-ingest follow '/var/www/var/logs/error-*.log' --format monolog --filter heavy
+ *   app 2>&1 | sediment-ingest pipe --tee
+ *
+ * Lines become sediment events in the ingester (formats auto, sediment, json, monolog, text;
+ * continuation lines joined), are filtered for secrets, and go out as gzipped batches. A batch is
+ * a byte range of its file, numbered from that range, and the range in flight is written to the
+ * state before it is sent, so a restart resends exactly that batch and the server drops the copy.
+ */
+
+#[module: "sediment-ingest"]
+#[version: "0.1.0"]
+#[epm::echoc: ">=0.18.0"]
+#[epm::license: "MIT"]
+#[epm::description: "Ship log files and program output to sediment"]
+
+#[requires: "echolang/libcurl" { version: "^1.0.0" }]
+#[requires: "echolang/libjson" { version: "^0.3.0" }]
+
+#[depends: ".."]
+#[depends: "../filter"]
+
+// file identity, reads at an offset, gzip
+#[cc: sources "c/*.c"]
+#[link: lib "z"]
+
+#[sources: "src/*.eco"]
+
+#[target: exe { name: "sediment-ingest", entry: "src/main.eco" }]
+
+#[target: test] {
+    #[sources: "tests/*.eco"]
+    #[requires: "echolang/ecotest" { version: "^0.3.4" }]
+}

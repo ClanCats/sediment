@@ -1,0 +1,662 @@
+namespace Sediment::Ingester;
+
+/**
+ * What the lines being read are.
+ */
+public enum Format
+{
+    /**
+     * Each line on its own: a JSON object is read as `json`, a Monolog `LineFormatter` line as
+     * `monolog`, anything else as `text`.
+     */
+    case auto;
+
+    /**
+     * Sediment's own events, one JSON object per line, passed on as they are.
+     */
+    case sediment;
+
+    /**
+     * JSON logs of any logger: the usual names for the time, level, message, trace and host are
+     * read (pino, bunyan, zap, logrus, winston, Monolog's `JsonFormatter`, nexus), numeric levels
+     * too; every other field becomes an attribute.
+     */
+    case json;
+
+    /**
+     * Monolog: `LineFormatter` lines with their context and extra split out into attributes, and
+     * `JsonFormatter` lines.
+     */
+    case monolog;
+
+    /**
+     * Plain text: each line (with its continuation lines) is a message; a leading time and a level
+     * word are picked up.
+     */
+    case text;
+
+    public static function parse(const string& $name) : Format?
+    {
+        string $n = str::lower($name);
+        if ($n == 'auto') { return Format::auto; }
+        if ($n == 'sediment') { return Format::sediment; }
+        if ($n == 'json') { return Format::json; }
+        if ($n == 'monolog') { return Format::monolog; }
+        if ($n == 'text') { return Format::text; }
+        return null;
+    }
+}
+
+/**
+ * Turns what a logger wrote into sediment events (JSON objects with `t`, `level`, `msg`, `trace`,
+ * `instance`, `stream` and `attrs`). Nothing is lost: a line that does not read as its format is
+ * kept whole as the message, and a time that does not read stays an attribute.
+ */
+public struct Shape
+{
+    /**
+     * The event record `$text` (one line, or a first line with its continuation lines) makes.
+     */
+    public static function event(const string& $text, Format $format) : json::Value
+    {
+        bool $object = !$text->empty() && $text->byte(0) == 123;
+        if ($format == Format::sediment) {
+            if ($object) {
+                match (json::parse($text)) {
+                    .ok($doc) => {
+                        if ($doc->isObject()) {
+                            return $doc;
+                        }
+                    },
+                    .error($e) => {},
+                };
+            }
+            return Shape::text($text);
+        }
+        if ($format == Format::text) {
+            return Shape::text($text);
+        }
+        if ($object) {
+            match (json::parse($text)) {
+                .ok($doc) => {
+                    if ($doc->isObject()) {
+                        return Shape::generic($doc);
+                    }
+                },
+                .error($e) => {},
+            };
+            return Shape::text($text);
+        }
+        if (Shape::monologHead($text)) {
+            json::Value? $m = Shape::monolog($text);
+            if ($m != null) {
+                json::Value $line = guard $m;
+                return $line;
+            }
+        }
+        return Shape::text($text);
+    }
+
+    /**
+     * Whether `$line` starts like a Monolog `LineFormatter` line: `[` and a digit.
+     */
+    public static function monologHead(const string& $line) : bool
+    {
+        return $line->size() > 2 && $line->byte(0) == 91 && $line->byte(1) >= 48 && $line->byte(1) <= 57;
+    }
+
+    /**
+     * A JSON log record of any logger as a sediment event.
+     */
+    public static function generic(const json::Value& $doc) : json::Value
+    {
+        json::Value $out = json::object();
+        json::Value $attrs = json::object();
+        string $trace = '';
+        foreach ($doc->members() as $k => const &$v) {
+            if ($k == 't' || $k == 'time' || $k == 'timestamp' || $k == 'ts' || $k == '@timestamp' || $k == 'datetime' || $k == 'date') {
+                if (!Shape::time($out, $v)) {
+                    $attrs[$k] = $v;
+                }
+            } else if ($k == 'level' || $k == 'lvl' || $k == 'severity' || $k == 'level_name' || $k == 'levelname' || $k == 'loglevel' || $k == 'log.level') {
+                // a name wins over a number (Monolog sends both)
+                if ($v->isStr()) {
+                    $out['level'] = $v;
+                } else if ($v->isInt() && $out->get('level') == null) {
+                    $out['level'] = Shape::numeric($v->asInt() ?? 0);
+                }
+            } else if ($k == 'msg' || $k == 'message' || $k == '@message') {
+                $out['msg'] = Shape::str($v);
+            } else if (Shape::traceKey($k)) {
+                if ($trace->empty()) {
+                    $trace = Shape::str($v);
+                } else {
+                    $attrs[$k] = $v;
+                }
+            } else if ($k == 'host' || $k == 'hostname' || $k == 'instance') {
+                $out['instance'] = Shape::str($v);
+            } else if ($k == 'stream') {
+                $out['stream'] = Shape::str($v);
+            } else if (($k == 'attrs' || $k == 'context' || $k == 'extra' || $k == 'fields') && $v->isObject()) {
+                foreach ($v->members() as $ak => const &$av) {
+                    if ($trace->empty() && (Shape::traceKey($ak) || ($k == 'extra' && $ak == 'uid'))) {
+                        $trace = Shape::str($av);
+                        continue;
+                    }
+                    $attrs[$ak] = $av;
+                }
+            } else if (($k == 'context' || $k == 'extra') && $v->isArray() && ($v->asArray()?->empty() ?? false)) {
+                // Monolog writes an empty context or extra as []
+            } else {
+                $attrs[$k] = $v;
+            }
+        }
+        if (!$trace->empty()) {
+            $out['trace'] = $trace;
+        }
+        Shape::exception($attrs, Shape::str($out->get('msg') ?? json::Value::str('')));
+        if (!$attrs->keys()->empty()) {
+            $out['attrs'] = $attrs;
+        }
+        return $out;
+    }
+
+    /**
+     * A Monolog `LineFormatter` line: `[time] channel.LEVEL: message {context} {extra}`, with the
+     * context and extra (JSON objects, or `[]` when empty) read into attributes. Null when it is
+     * not one.
+     */
+    public static function monolog(const string& $line) : json::Value?
+    {
+        usize $close = 1;
+        while ($close < $line->size() && $line->byte($close) != 93) {
+            $close++;
+        }
+        if ($close + 2 >= $line->size() || $line->byte($close + 1) != 32) {
+            return null;
+        }
+        string $when = string($line->sub(1, $close - 1));
+        usize $head = $close + 2;
+        usize $colon = $head;
+        while ($colon + 1 < $line->size() && !($line->byte($colon) == 58 && $line->byte($colon + 1) == 32)) {
+            $colon++;
+        }
+        if ($colon + 1 >= $line->size()) {
+            return null;
+        }
+        usize $dot = $colon;
+        while ($dot > $head && $line->byte($dot) != 46) {
+            $dot--;
+        }
+        if ($dot == $head || $dot + 1 >= $colon) {
+            return null;
+        }
+        string $level = string($line->sub($dot + 1, $colon - $dot - 1));
+        usize $l = 0;
+        while ($l < $level->size()) {
+            uint8 $c = $level->byte($l);
+            if ($c < 65 || $c > 90) {
+                return null;
+            }
+            $l++;
+        }
+        string $rest = string($line->sub($colon + 2, $line->size() - $colon - 2));
+        json::Value $out = json::object();
+        json::Value $t = json::Value::str($when);
+        json::Value $attrs = json::object();
+        if (!Shape::time($out, $t)) {
+            $attrs['time'] = $t;
+        }
+        $out['level'] = str::lower($level);
+        $attrs['channel'] = string($line->sub($head, $dot - $head));
+        // the line ends with the context and the extra: take them from the right
+        array<json::Value> $backwards = [];
+        string $msg = $rest;
+        while ($backwards->count() < 2) {
+            Cut? $cut = Shape::lastJson($msg);
+            if ($cut == null) {
+                break;
+            }
+            Cut $c = guard $cut;
+            $backwards[] = $c->value;
+            $msg = $c->before;
+        }
+        array<json::Value> $tail = [];
+        usize $b = $backwards->count();
+        while ($b > 0) {
+            $b--;
+            $tail[] = $backwards[$b];
+        }
+        $out['msg'] = $msg;
+        string $trace = '';
+        usize $i = 0;
+        while ($i < $tail->count()) {
+            const json::Value& $part = &$tail[$i];
+            bool $extra = $tail->count() == 2 && $i == 1;
+            if ($part->isObject()) {
+                foreach ($part->members() as $k => const &$v) {
+                    if ($trace->empty() && (Shape::traceKey($k) || ($extra && $k == 'uid'))) {
+                        $trace = Shape::str($v);
+                        continue;
+                    }
+                    $attrs[$k] = $v;
+                }
+            } else if (!($part->asArray()?->empty() ?? true)) {
+                string $name = 'context';
+                if ($extra) {
+                    $name = 'extra';
+                }
+                $attrs[$name] = $part;
+            }
+            $i++;
+        }
+        if (!$trace->empty()) {
+            $out['trace'] = $trace;
+        }
+        Shape::exception($attrs, $msg);
+        $out['attrs'] = $attrs;
+        return $out;
+    }
+
+    /**
+     * Plain text as an event: the whole text is the message; a leading time and the first level
+     * word near the start are read too.
+     */
+    public static function text(const string& $text) : json::Value
+    {
+        json::Value $out = json::object();
+        $out['msg'] = $text;
+        if ($text->size() >= 19 && Shape::digit($text, 0) && $text->byte(4) == 45) {
+            usize $end = 19;
+            while ($end < $text->size() && $text->byte($end) != 32 && $text->byte($end) != 93) {
+                $end++;
+            }
+            json::Value $t = json::Value::str(string($text->sub(0, $end)));
+            Shape::time($out, $t);
+        }
+        string? $level = Shape::levelWord($text);
+        if ($level != null) {
+            string $found = guard $level;
+            $out['level'] = $found;
+        }
+        return $out;
+    }
+
+    /**
+     * Sets `$out['t']` from a time value when sediment can read it (RFC 3339, the space form, a
+     * missing zone taken as UTC, or a unix number); false when it cannot.
+     */
+    public static function time(json::Value& $out, const json::Value& $v) : bool
+    {
+        if ($v->isInt() || $v->isFloat()) {
+            $out['t'] = $v;
+            return true;
+        }
+        if (!$v->isStr()) {
+            return false;
+        }
+        string $s = $v->asStr() ?? '';
+        if (!Shape::rfc3339($s)) {
+            return false;
+        }
+        $out['t'] = $s;
+        return true;
+    }
+
+    /**
+     * Whether `$s` is a time the server reads: `YYYY-MM-DD[T ]HH:MM:SS[.fraction][Z|±HH[:]MM]`.
+     */
+    public static function rfc3339(const string& $s) : bool
+    {
+        if ($s->size() < 19) {
+            return false;
+        }
+        foreach ([0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18] as $i) {
+            if (!Shape::digit($s, $i as usize)) {
+                return false;
+            }
+        }
+        uint8 $sep = $s->byte(10);
+        if ($s->byte(4) != 45 || $s->byte(7) != 45 || $s->byte(13) != 58 || $s->byte(16) != 58 || ($sep != 84 && $sep != 116 && $sep != 32)) {
+            return false;
+        }
+        usize $at = 19;
+        if ($at < $s->size() && $s->byte($at) == 46) {
+            $at++;
+            usize $start = $at;
+            while ($at < $s->size() && Shape::digit($s, $at)) {
+                $at++;
+            }
+            if ($at == $start) {
+                return false;
+            }
+        }
+        if ($at == $s->size()) {
+            return true;
+        }
+        uint8 $z = $s->byte($at);
+        if (($z == 90 || $z == 122) && $at + 1 == $s->size()) {
+            return true;
+        }
+        if ($z != 43 && $z != 45) {
+            return false;
+        }
+        string $zone = string($s->sub($at + 1, $s->size() - $at - 1));
+        if ($zone->size() == 5) {
+            return Shape::digit($zone, 0) && Shape::digit($zone, 1) && $zone->byte(2) == 58 && Shape::digit($zone, 3) && Shape::digit($zone, 4);
+        }
+        if ($zone->size() == 4) {
+            return Shape::digit($zone, 0) && Shape::digit($zone, 1) && Shape::digit($zone, 2) && Shape::digit($zone, 3);
+        }
+        return false;
+    }
+
+    /**
+     * A numeric level as a name: syslog (0 to 7), pino and bunyan (10 to 60) and Monolog (100 to
+     * 600).
+     */
+    public static function numeric(int64 $n) : string
+    {
+        if ($n >= 0 && $n <= 7) {
+            array<string> $syslog = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
+            return $syslog[$n as usize];
+        }
+        if ($n >= 100) {
+            if ($n < 200) { return 'debug'; }
+            if ($n < 250) { return 'info'; }
+            if ($n < 300) { return 'notice'; }
+            if ($n < 400) { return 'warning'; }
+            if ($n < 500) { return 'error'; }
+            if ($n < 550) { return 'critical'; }
+            if ($n < 600) { return 'alert'; }
+            return 'emergency';
+        }
+        if ($n <= 10) { return 'trace'; }
+        if ($n <= 20) { return 'debug'; }
+        if ($n <= 30) { return 'info'; }
+        if ($n <= 40) { return 'warn'; }
+        if ($n <= 50) { return 'error'; }
+        return 'fatal';
+    }
+
+    /**
+     * Adds `exception.class`, `exception.code`, `exception.file` and `exception.line` from what
+     * Monolog wrote about an exception: an `exception` attribute (its `LineFormatter` string or its
+     * `JsonFormatter` object), else an `Uncaught Exception X: "..." at file line N` message. The
+     * original stays as it was.
+     */
+    public static function exception(json::Value& $attrs, const string& $msg) : void
+    {
+        if ($attrs->get('exception.class') != null) {
+            return;
+        }
+        json::Value? $given = $attrs->get('exception');
+        if ($given != null) {
+            json::Value $e = guard $given;
+            if ($e->isStr()) {
+                Shape::fromString($attrs, $e->asStr() ?? '');
+                return;
+            }
+            if ($e->isObject()) {
+                string $cls = $e->get('class')?->asStr() ?? '';
+                if (!$cls->empty()) {
+                    $attrs['exception.class'] = $cls;
+                }
+                json::Value? $code = $e->get('code');
+                if ($code != null) {
+                    json::Value $cv = guard $code;
+                    $attrs['exception.code'] = $cv;
+                }
+                Shape::fileLine($attrs, $e->get('file')?->asStr() ?? '');
+                return;
+            }
+        }
+        string $lead = 'Uncaught Exception ';
+        if (!$msg->starts($lead)) {
+            return;
+        }
+        usize $at = $lead->size();
+        usize $end = $at;
+        while ($end + 1 < $msg->size() && !($msg->byte($end) == 58 && $msg->byte($end + 1) == 32)) {
+            $end++;
+        }
+        if ($end + 1 >= $msg->size()) {
+            return;
+        }
+        $attrs['exception.class'] = string($msg->sub($at, $end - $at));
+        // `... at /path/file.php line 354` ends the message
+        usize? $where = Shape::last($msg, ' at ');
+        if ($where == null) {
+            return;
+        }
+        usize $w = guard $where;
+        string $place = string($msg->sub($w + 4, $msg->size() - $w - 4));
+        usize? $lineAt = Shape::last($place, ' line ');
+        if ($lineAt == null) {
+            return;
+        }
+        usize $la = guard $lineAt;
+        $attrs['exception.file'] = string($place->sub(0, $la));
+        int64? $n = str::int(string($place->sub($la + 6, $place->size() - $la - 6)));
+        if ($n != null) {
+            int64 $line = guard $n;
+            $attrs['exception.line'] = $line;
+        }
+    }
+
+    /**
+     * `[object] (Class(code: N): message at /path/file.php:123)` and what may follow it.
+     */
+    private static function fromString(json::Value& $attrs, const string& $s) : void
+    {
+        string $lead = '[object] (';
+        if (!$s->starts($lead)) {
+            return;
+        }
+        string $first = $s;
+        usize? $cutAt = Shape::first($s, "\n[previous exception]");
+        if ($cutAt == null) {
+            $cutAt = Shape::first($s, "\n[stacktrace]");
+        }
+        if ($cutAt != null) {
+            usize $c = guard $cutAt;
+            $first = string($s->sub(0, $c));
+        }
+        usize? $codeAt = Shape::first($first, '(code: ');
+        if ($codeAt == null) {
+            return;
+        }
+        usize $ca = guard $codeAt;
+        $attrs['exception.class'] = string($first->sub($lead->size(), $ca - $lead->size()));
+        usize $digits = $ca + 7;
+        usize $end = $digits;
+        while ($end < $first->size() && $first->byte($end) != 41) {
+            $end++;
+        }
+        int64? $code = str::int(string($first->sub($digits, $end - $digits)));
+        if ($code != null) {
+            int64 $cv = guard $code;
+            $attrs['exception.code'] = $cv;
+        }
+        usize? $where = Shape::last($first, ' at ');
+        if ($where == null) {
+            return;
+        }
+        usize $w = guard $where;
+        string $place = string($first->sub($w + 4, $first->size() - $w - 4));
+        if ($place->ends(')')) {
+            $place = string($place->sub(0, $place->size() - 1));
+        }
+        Shape::fileLine($attrs, $place);
+    }
+
+    /**
+     * `/path/file.php:123` as `exception.file` and `exception.line`.
+     */
+    private static function fileLine(json::Value& $attrs, const string& $place) : void
+    {
+        if ($place->empty()) {
+            return;
+        }
+        usize? $colon = Shape::last($place, ':');
+        if ($colon != null) {
+            usize $c = guard $colon;
+            int64? $n = str::int(string($place->sub($c + 1, $place->size() - $c - 1)));
+            if ($n != null) {
+                $attrs['exception.file'] = string($place->sub(0, $c));
+                int64 $line = guard $n;
+                $attrs['exception.line'] = $line;
+                return;
+            }
+        }
+        $attrs['exception.file'] = $place;
+    }
+
+    /**
+     * The JSON value (an object, or `[]`) that ends `$s` after a space, and what comes before it;
+     * null when `$s` does not end in one. The leftmost start that parses to the end wins, so JSON
+     * inside the message is never mistaken for the context.
+     */
+    public static function lastJson(const string& $s) : Cut?
+    {
+        if ($s->ends(' []')) {
+            return Cut(string($s->sub(0, $s->size() - 3)), json::arr());
+        }
+        if ($s == '[]') {
+            return Cut('', json::arr());
+        }
+        if (!$s->ends('}')) {
+            return null;
+        }
+        usize $from = 0;
+        while (true) {
+            usize? $at = Shape::first($s, ' {', $from);
+            if ($at == null) {
+                break;
+            }
+            usize $a = guard $at;
+            string $candidate = string($s->sub($a + 1, $s->size() - $a - 1));
+            match (json::parse($candidate)) {
+                .ok($doc) => {
+                    if ($doc->isObject()) {
+                        return Cut(string($s->sub(0, $a)), $doc);
+                    }
+                },
+                .error($e) => {},
+            };
+            $from = $a + 1;
+        }
+        if ($s->starts('{')) {
+            match (json::parse($s)) {
+                .ok($doc) => {
+                    return Cut('', $doc);
+                },
+                .error($e) => {},
+            };
+        }
+        return null;
+    }
+
+    /**
+     * The first level word (`ERROR`, `warn`, `[info]`, ...) in the first 80 bytes of `$text`,
+     * standing alone between non-letters; null when there is none.
+     */
+    public static function levelWord(const string& $text) : string?
+    {
+        usize $n = $text->size();
+        if ($n > 80) {
+            $n = 80;
+        }
+        usize $i = 0;
+        while ($i < $n) {
+            if (!Shape::letter($text->byte($i)) || ($i > 0 && Shape::letter($text->byte($i - 1)))) {
+                $i++;
+                continue;
+            }
+            usize $end = $i;
+            while ($end < $text->size() && Shape::letter($text->byte($end))) {
+                $end++;
+            }
+            string $word = str::lower(string($text->sub($i, $end - $i)));
+            bool $upper = $text->byte($i) >= 65 && $text->byte($i) <= 90 && $text->byte($end - 1) >= 65 && $text->byte($end - 1) <= 90;
+            bool $bracketed = $i > 0 && $text->byte($i - 1) == 91 && $end < $text->size() && $text->byte($end) == 93;
+            if ($upper || $bracketed) {
+                foreach (['trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'err', 'fatal', 'critical', 'crit', 'alert', 'emergency', 'panic'] as const &$w) {
+                    if ($word == $w) {
+                        return $word;
+                    }
+                }
+            }
+            $i = $end;
+        }
+        return null;
+    }
+
+    public static function traceKey(const string& $k) : bool
+    {
+        return $k == 'trace' || $k == 'trace_id' || $k == 'traceId' || $k == 'request_id' || $k == 'requestId' || $k == 'req' || $k == 'req_id' || $k == 'reqId' || $k == 'correlation_id' || $k == 'correlationId';
+    }
+
+    /**
+     * A string as it is, anything else as its JSON.
+     */
+    public static function str(const json::Value& $v) : string
+    {
+        if ($v->isStr()) {
+            return $v->asStr() ?? '';
+        }
+        if ($v->isNull()) {
+            return '';
+        }
+        return json::dump($v);
+    }
+
+    public static function first(const string& $s, const string& $needle, usize $from = 0) : usize?
+    {
+        if ($needle->empty() || $s->size() < $needle->size()) {
+            return null;
+        }
+        usize $i = $from;
+        while ($i + $needle->size() <= $s->size()) {
+            if ($s->byte($i) == $needle->byte(0) && string($s->sub($i, $needle->size())) == $needle) {
+                return $i;
+            }
+            $i++;
+        }
+        return null;
+    }
+
+    public static function last(const string& $s, const string& $needle) : usize?
+    {
+        if ($needle->empty() || $s->size() < $needle->size()) {
+            return null;
+        }
+        usize $i = $s->size() - $needle->size() + 1;
+        while ($i > 0) {
+            $i--;
+            if ($s->byte($i) == $needle->byte(0) && string($s->sub($i, $needle->size())) == $needle) {
+                return $i;
+            }
+        }
+        return null;
+    }
+
+    private static function digit(const string& $s, usize $i) : bool
+    {
+        return $i < $s->size() && $s->byte($i) >= 48 && $s->byte($i) <= 57;
+    }
+
+    private static function letter(uint8 $c) : bool
+    {
+        return ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122);
+    }
+}
+
+/**
+ * A JSON value cut off the end of a text, and the text before it.
+ */
+public struct Cut
+{
+    public string $before;
+    public json::Value $value;
+}

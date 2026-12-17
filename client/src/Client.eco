@@ -285,7 +285,15 @@ public class Client
         if ($e->t == 0) {
             $now = time::timestamp::now()->unix_nanos();
         }
-        string $line = $e->json($this->filter, $now);
+        $this->pushLine($e->json($this->filter, $now));
+    }
+
+    /**
+     * Queues an event already written as sediment's protocol has it (one JSON object, filtered by
+     * the caller), as the ingester does with lines it read.
+     */
+    public function pushLine(mv string $line) : void
+    {
         if ($this->options->overflow == Overflow::block) {
             while ($this->full()) {
                 thread::sleep(10);
