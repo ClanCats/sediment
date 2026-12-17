@@ -2408,8 +2408,6 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Native::Lock>('Sediment::Native::Lock');
     $g->name<Sediment::Native::Space>('Sediment::Native::Space');
     $g->name<Sediment::Native::Gzip>('Sediment::Native::Gzip');
-    $g->name<Sediment::Native::Regex>('Sediment::Native::Regex');
-    $g->name<Sediment::Native::Replaced>('Sediment::Native::Replaced');
     $g->name<Sediment::Native::Zstd>('Sediment::Native::Zstd');
     $g->name<Sediment::Pipeline::Job>('Sediment::Pipeline::Job');
     $g->name<Sediment::Pipeline::Buffer>('Sediment::Pipeline::Buffer');

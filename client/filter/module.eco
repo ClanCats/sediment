@@ -1,0 +1,25 @@
+/*
+ * sediment-filter: keeps secrets out of log events, at three levels (off, quick, heavy). The same
+ * rules run in the sediment server, its Echo client and its ingester.
+ *
+ *   $f = Sediment::Filter::Filter(.heavy);
+ *   $f->secret('db_password');                       // true
+ *   $f->text('GET /x?access_token=abc123')->text;    // GET /x?access_token=[redacted]
+ */
+
+#[module: "sediment-filter"]
+#[version: "0.1.0"]
+#[epm::echoc: ">=0.18.0"]
+#[epm::license: "MIT"]
+#[epm::description: "Secret filtering for sediment log events"]
+
+#[requires: "echolang/libjson" { version: "^0.3.0" }]
+
+#[cc: sources "c/*.c"]
+
+#[sources: "src/*.eco"]
+
+#[target: test] {
+    #[sources: "tests/*.eco"]
+    #[requires: "echolang/ecotest" { version: "^0.3.4" }]
+}

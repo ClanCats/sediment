@@ -1,0 +1,126 @@
+use Sediment::Filter::{Filter, Level, Regex};
+
+internal function heavy(const string& $s) : string
+{
+    return Filter(.heavy)->text($s)->text;
+}
+
+test levels_parse_by_name
+{
+    assert((Level::parse('HEAVY') ?? Level::off) == Level::heavy);
+    assert((Level::parse(' quick ') ?? Level::off) == Level::quick);
+    assert((Level::parse('off') ?? Level::heavy) == Level::off);
+    assert(Level::parse('loud') == null);
+}
+
+test secret_keys_are_found_in_any_spelling
+{
+    $f = Filter(.quick);
+    assert($f->secret('password'));
+    assert($f->secret('DB_PASSWORD'));
+    assert($f->secret('accessToken'));
+    assert($f->secret('X-Api-Key'));
+    assert($f->secret('client_secret'));
+    assert($f->secret('Authorization'));
+    assert($f->secret('set-cookie'));
+    assert(!$f->secret('campaign'));
+    assert(!$f->secret('user'));
+    assert(!Filter(.off)->secret('password'));
+    assert(Filter(.quick, ['pin'])->secret('PIN'));
+}
+
+test quick_masks_nested_values_and_counts_them
+{
+    $f = Filter(.quick);
+    int64 $n = 0;
+    $doc = guard json::parse('{"user":42,"headers":{"Authorization":"Bearer abcdefghijkl"},"items":[{"password":"hunter2"}]}');
+    json::Value $out = $f->value('ctx', $doc, $n);
+    assert($n == 2);
+    string $s = json::dump($out);
+    assert(!$s->contains('hunter2'));
+    assert(!$s->contains('abcdefghijkl'));
+    assert($s->contains('"user":42'));
+}
+
+test quick_leaves_free_text_alone
+{
+    $r = Filter(.quick)->text('GET /x?access_token=abcdef123456');
+    assert($r->count == 0);
+}
+
+test quick_masks_secret_keys_inside_json_text
+{
+    $r = Filter(.quick)->json('{"login":"anna","password":"hunter2"}');
+    assert($r->count == 1);
+    assert(!$r->text->contains('hunter2'));
+    $same = Filter(.quick)->json('{"campaign":58397}');
+    assert($same->count == 0);
+    assert($same->text == '{"campaign":58397}');
+}
+
+test heavy_masks_tokens_in_urls_and_keeps_the_key
+{
+    string $s = heavy('Recieved bad status code: 500  URL: http://activity-service-prod-01/v1/keyspace/apilog?access_token=_1wm-vtpnvcaVEFXDVGw4yY26CF&x=1  Request-Body: {');
+    assert($s->contains('access_token=[redacted]&x=1'));
+    assert(!$s->contains('_1wm-vtpnvca'));
+    assert(heavy('POST /login password=hunter2&user=anna') == 'POST /login password=[redacted]&user=anna');
+}
+
+test heavy_masks_json_pairs_plain_and_escaped
+{
+    string $plain = heavy('payload {"user":"anna","api_key":"k-123456789"} sent');
+    assert($plain->contains('"api_key":"[redacted]"'));
+    string $escaped = heavy('{"exception":"[object] (E: body {\\"password\\":\\"hunter2\\"} at x.php:3)"}');
+    assert(!$escaped->contains('hunter2'));
+    assert($escaped->contains('password'));
+}
+
+test heavy_masks_print_r_dumps_and_key_value_text
+{
+    string $dump = heavy("Object (     [id:protected] => 1587314     [apiToken:protected] => s3cr3tvalue99     [took:protected] => 2658 )");
+    assert(!$dump->contains('s3cr3tvalue99'));
+    assert($dump->contains('[id:protected] => 1587314'));
+    assert(heavy('connecting with password: hunter2, retry') == 'connecting with password: [redacted], retry');
+}
+
+test heavy_masks_bearer_url_credentials_jwts_and_known_tokens
+{
+    assert(heavy('Authorization: Bearer abcdefghijklmnop') == 'Authorization: Bearer [redacted]');
+    assert(heavy('dsn mysql://pjas:hunter2@db-01/pjas') == 'dsn mysql://pjas:[redacted]@db-01/pjas');
+    assert(heavy('jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz end') == 'jwt [redacted] end');
+    assert(heavy('key AKIAABCDEFGHIJKLMNOP here') == 'key [redacted] here');
+    assert(heavy('hook https://hooks.slack.com/services/T7N9/B01B/zlkm') == 'hook https://hooks.slack.com/services/[redacted]');
+    assert(heavy('token sed_abcdefghijklmnopqrstuv') == 'token [redacted]');
+}
+
+test heavy_leaves_ordinary_text_alone
+{
+    string $s = 'Pipeline execution failed: Got an empty response while: fetching adform orders from campaign. ID: 4379936';
+    $r = Filter(.heavy)->text($s);
+    assert($r->count == 0);
+    assert($r->text == $s);
+    assert(Filter(.heavy)->text('status code=500 key=campaign')->count == 0);
+}
+
+test a_mask_is_never_masked_twice
+{
+    $r = Filter(.heavy)->text('token=[redacted] and password: [redacted]');
+    assert($r->count == 0);
+}
+
+test regex_groups_mask_only_their_part
+{
+    $re = guard Regex::compile('id=([0-9]+)');
+    $r = $re->mask('a id=12 b id=345', 1, '#');
+    assert($r->text == 'a id=# b id=#');
+    assert($r->count == 2);
+    $ci = guard Regex::compile('secret', icase: true);
+    assert($ci->test('my SECRET'));
+}
+
+test camel_case_keys_split_into_words
+{
+    assert(Filter::norm('accessToken') == 'access_token');
+    assert(Filter::norm('X-Api-Key') == 'x_api_key');
+    assert(Filter::norm('user2Id') == 'user2_id');
+}

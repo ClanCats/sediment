@@ -1,0 +1,383 @@
+namespace Sediment::Filter;
+
+/**
+ * How hard a filter tries to keep secrets out of what is stored. The numbers are stored, so they
+ * never change.
+ */
+public enum Level : uint8
+{
+    /**
+     * Nothing is masked.
+     */
+    case off = 0;
+
+    /**
+     * The values of secret-looking keys are masked, in nested objects and arrays too. Cheap: it
+     * reads keys, never the text.
+     */
+    case quick = 1;
+
+    /**
+     * Quick, and the message and every text value are searched for secrets written into the text:
+     * `token=...` in URLs and forms, `Bearer ...`, secret pairs in JSON (escaped JSON too) and in
+     * `print_r` dumps, `user:pass@` in URLs, JWTs, private key blocks and well-known token shapes.
+     */
+    case heavy = 2;
+
+    /**
+     * The level named `$name` (`off`, `quick`, `heavy`, case ignored); null for any other word.
+     */
+    public static function parse(const string& $name) : Level?
+    {
+        string $n = str::lower(string(str::trim($name)));
+        if ($n == 'off' || $n == 'none') { return Level::off; }
+        if ($n == 'quick') { return Level::quick; }
+        if ($n == 'heavy') { return Level::heavy; }
+        return null;
+    }
+
+    public const function name() : string
+    {
+        return match ($this) {
+            .off => 'off',
+            .quick => 'quick',
+            .heavy => 'heavy',
+        };
+    }
+}
+
+/**
+ * A value with its secrets masked, and how many were.
+ */
+public struct Scrubbed
+{
+    public string $text;
+    public int64 $count;
+}
+
+/**
+ * One heavy pattern: the group that holds the secret, and words of which one must be in the
+ * lowercased text before the pattern is worth running.
+ */
+internal struct Pattern
+{
+    public Regex $re;
+    public uint32 $group;
+    public array<string> $triggers;
+
+    /**
+     * How far after a trigger word a match may end.
+     */
+    public usize $reach;
+}
+
+/**
+ * Keeps secrets out of log events at a `Level`. The same rules run in the server, the Echo client
+ * and the ingester, so an event is masked the same wherever it is filtered.
+ *
+ * A key is secret when, with camelCase split and `-` read as `_`, lowercased, it contains
+ * `password` or `secret`, is one of the secret words or ends in `_` and one of them
+ * (`db_password`, `x_api_key`, `accessToken`), or is one of the extra keys given.
+ */
+#[atomic]
+public class Filter
+{
+    /**
+     * What a secret is replaced with.
+     */
+    public const string MASK = '[redacted]';
+
+    /**
+     * How far before a trigger word a heavy pattern's match may start (the rest of a key's name).
+     */
+    public const usize BEFORE = 256;
+
+    /**
+     * How far after a trigger word a key and value pattern's match may end: a secret behind its
+     * key longer than this is masked up to here.
+     */
+    public const usize NEAR = 1024;
+
+    /**
+     * How far after a trigger word a JWT or private key may end.
+     */
+    public const usize FAR = 16384;
+
+    public const Level $level;
+
+    private array<string> $words = ['passwd', 'pwd', 'token', 'authorization', 'auth', 'cookie', 'api_key', 'apikey', 'private_key', 'session', 'credentials', 'credential', 'signature'];
+    private array<string> $tails = [];
+    private array<string> $extra = [];
+    private array<Pattern> $patterns;
+
+    /**
+     * A filter at `$level`, which also masks the keys in `$extra`. A heavy filter compiles its
+     * patterns here, once.
+     */
+    public constructor(Level $level, const array<string>& $extra = [])
+    {
+        $this->level = $level;
+        foreach ($this->words as const &$w) {
+            $this->tails[] = "_{$w}";
+        }
+        foreach ($extra as const &$k) {
+            $this->extra[] = Filter::norm($k);
+        }
+        if ($level == Level::heavy) {
+            $this->patterns = Filter::heavyPatterns();
+        } else {
+            $this->patterns = [];
+        }
+    }
+
+    /**
+     * Whether the value of `$key` is masked (never at level off).
+     */
+    public const function secret(const string& $key) : bool
+    {
+        if ($this->level == Level::off) {
+            return false;
+        }
+        string $k = Filter::norm($key);
+        if ($k->contains('password') || $k->contains('secret')) {
+            return true;
+        }
+        foreach ($this->extra as const &$x) {
+            if ($k == $x) {
+                return true;
+            }
+        }
+        foreach ($this->words as const &$w) {
+            if ($k == $w) {
+                return true;
+            }
+        }
+        foreach ($this->tails as const &$t) {
+            if ($k->ends($t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Free text with the secrets written into it masked; only a heavy filter looks.
+     */
+    public const function text(const string& $s) : Scrubbed
+    {
+        if ($this->patterns->empty() || $s->size() < 8) {
+            return Scrubbed($s, 0);
+        }
+        string $cur = $s;
+        int64 $count = 0;
+        foreach ($this->patterns as const &$p) {
+            array<Window> $windows = Filter::windows($cur, $p->triggers, $p->reach);
+            if ($windows->empty()) {
+                continue;
+            }
+            $r = $p->re->mask($cur, $p->group, Filter::MASK, $windows);
+            if ($r->count > 0) {
+                $cur = $r->text;
+                $count = $count + $r->count;
+            }
+        }
+        return Scrubbed($cur, $count);
+    }
+
+    /**
+     * Where a pattern is worth running in `$text`: from a little before each place one of its
+     * trigger words is to a few KiB after it, overlapping ranges joined, in order. A long message
+     * with one `token=` in it is searched around that place only.
+     */
+    private static function windows(const string& $text, const array<string>& $triggers, usize $reach) : array<Window>
+    {
+        array<Window> $hits = [];
+        foreach ($triggers as const &$t) {
+            usize $from = 0;
+            while (true) {
+                usize $at = guard Regex::find($text, $t, $from) else {
+                    break;
+                };
+                usize $start = 0;
+                if ($at > Filter::BEFORE) {
+                    $start = $at - Filter::BEFORE;
+                }
+                $hits[] = Window($start, $at + $reach);
+                $from = $at + $t->size();
+            }
+        }
+        if ($hits->count() < 2) {
+            return $hits;
+        }
+        $hits->sort(by: function(const Window& $a, const Window& $b) : ordering {
+            return $a->start <=> $b->start;
+        });
+        array<Window> $out = [];
+        foreach ($hits as const &$w) {
+            if (!$out->empty() && $w->start <= $out[$out->count() - 1]->end) {
+                Window& $last = &$out[$out->count() - 1];
+                if ($w->end > $last->end) {
+                    $last->end = $w->end;
+                }
+                continue;
+            }
+            $out[] = $w;
+        }
+        return $out;
+    }
+
+    /**
+     * The value of attribute `$key`: the mask when the key is secret, objects and arrays looked
+     * into, strings searched by a heavy filter. `$count` grows by every secret masked.
+     */
+    public const function value(const string& $key, const json::Value& $v, int64& $count) : json::Value
+    {
+        if ($this->level == Level::off) {
+            return $v;
+        }
+        if ($this->secret($key)) {
+            $count++;
+            return .str(Filter::MASK);
+        }
+        return $this->scan($v, $count);
+    }
+
+    /**
+     * A JSON document as text, with every secret key's value masked and, heavy, the secrets in its
+     * text. A quick filter parses it only when a secret word is in it, so most pass untouched. Text
+     * that is not JSON is treated as free text.
+     */
+    public const function json(const string& $raw) : Scrubbed
+    {
+        if ($this->level == Level::off) {
+            return Scrubbed($raw, 0);
+        }
+        string $cur = $raw;
+        int64 $count = 0;
+        if ($this->mentions($raw)) {
+            match (json::parse($raw)) {
+                .ok($doc) => {
+                    json::Value $masked = $this->scan($doc, $count);
+                    if ($count > 0) {
+                        $cur = json::dump($masked);
+                    }
+                },
+                .error($e) => {},
+            };
+        }
+        $t = $this->text($cur);
+        return Scrubbed($t->text, $count + $t->count);
+    }
+
+    /**
+     * Whether `$raw` holds a word a secret key would hold: worth parsing for a quick filter.
+     */
+    private const function mentions(const string& $raw) : bool
+    {
+        string $low = str::lower($raw);
+        if ($low->contains('password') || $low->contains('secret') || $low->contains('passwd') || $low->contains('pwd')) {
+            return true;
+        }
+        if ($low->contains('token') || $low->contains('auth') || $low->contains('cookie') || $low->contains('key') || $low->contains('session') || $low->contains('credential') || $low->contains('signature')) {
+            return true;
+        }
+        foreach ($this->extra as const &$x) {
+            if ($low->contains($x)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private const function scan(const json::Value& $v, int64& $count) : json::Value
+    {
+        if ($v->isObject()) {
+            json::Value $out = json::object();
+            foreach ($v->members() as $k => const &$item) {
+                $out[$k] = $this->value($k, $item, $count);
+            }
+            return $out;
+        }
+        if ($v->isArray()) {
+            array<json::Value> $out = [];
+            foreach ($v->elements() as const &$item) {
+                $out[] = $this->scan($item, $count);
+            }
+            return .array($out);
+        }
+        if ($v->isStr() && !$this->patterns->empty()) {
+            $t = $this->text($v->asStr() ?? '');
+            if ($t->count > 0) {
+                $count = $count + $t->count;
+                return .str($t->text);
+            }
+        }
+        return $v;
+    }
+
+    /**
+     * `$key` with camelCase split, `-` read as `_`, lowercased: the form every key is matched in.
+     */
+    public static function norm(const string& $key) : string
+    {
+        string $out = '';
+        $out->reserve($key->size() + 4);
+        usize $i = 0;
+        while ($i < $key->size()) {
+            uint8 $c = $key->byte($i);
+            if ($c >= 65 && $c <= 90) {
+                // an upper case letter after a lower case one or a digit starts a word
+                if ($i > 0) {
+                    uint8 $p = $key->byte($i - 1);
+                    if (($p >= 97 && $p <= 122) || ($p >= 48 && $p <= 57)) {
+                        $out->append('_');
+                    }
+                }
+                $out->push(($c + 32) as uint8);
+            } else if ($c == 45) {
+                $out->append('_');
+            } else {
+                $out->push($c);
+            }
+            $i++;
+        }
+        return $out;
+    }
+
+    /**
+     * The heavy patterns, compiled. They are fixed, so one that does not compile is a bug here.
+     */
+    private static function heavyPatterns() : array<Pattern>
+    {
+        // the name part of a secret key in free text: `access_token`, `X-Api-Key`, `db_password`
+        string $name = '[[:alnum:]_.-]*(token|secret|password|passwd|pwd|api_?key|apikey|credential|signature)s?';
+        array<Pattern> $out = [];
+        // key=value in URLs, query strings and forms
+        $out[] = Filter::pattern("(^|[^[:alnum:]_])({$name}|auth|sig)=([^&[:space:]\"'<>,;)\\\\]+)", 4, ['token', 'secret', 'pass', 'pwd', 'key', 'credential', 'signature', 'auth', 'sig']);
+        // key: value, key = value and print_r's [key] => value in free text
+        $out[] = Filter::pattern("(^|[^[:alnum:]_\"])({$name})(:protected|:private)?[]]?[[:space:]]*(=>|:|=)[[:space:]]*([^[:space:],;&\"'<>)(\\\\]+)", 6, ['token', 'secret', 'pass', 'pwd', 'key', 'credential', 'signature']);
+        // "key": "value" in JSON, and \"key\":\"value\" in JSON written into a string
+        $out[] = Filter::pattern("[\\\\]*\"([[:alnum:]_.-]*(token|secret|password|passwd|pwd|api_?key|apikey|authorization|cookie|credential|signature)s?)[\\\\]*\"[[:space:]]*:[[:space:]]*[\\\\]*\"([^\"\\\\]*)[\\\\]*\"", 3, ['token', 'secret', 'pass', 'pwd', 'key', 'authorization', 'cookie', 'credential', 'signature']);
+        // credentials in an Authorization header or written after one
+        $out[] = Filter::pattern('(bearer|basic|digest|token)[[:space:]]+([A-Za-z0-9._~+/=-]{8,})', 2, ['bearer', 'basic', 'digest', 'token']);
+        // the password of user:password@host in a URL
+        $out[] = Filter::pattern('[a-z][a-z0-9+.-]*://[^/[:space:]:@"]+:([^/[:space:]@"]+)@', 1, ['://']);
+        // JSON web tokens
+        $out[] = Filter::pattern('eyJ[A-Za-z0-9_-]{6,}[.][A-Za-z0-9_-]{6,}[.][A-Za-z0-9_-]{6,}', 0, ['eyj'], Filter::FAR);
+        // private keys
+        $out[] = Filter::pattern('-----BEGIN[A-Z ]*PRIVATE KEY-----[^-]*-----END[A-Z ]*PRIVATE KEY-----', 0, ['private key'], Filter::FAR);
+        // well-known token shapes: AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic, sediment
+        $out[] = Filter::pattern('(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{20,}|sed_[A-Za-z0-9_-]{16,})', 0, ['akia', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'xox', 'k_live_', 'k_test_', 'aiza', 'sk-', 'sed_']);
+        // Slack webhook paths
+        $out[] = Filter::pattern('hooks[.]slack[.]com/services/([A-Za-z0-9/]+)', 1, ['hooks.slack.com']);
+        return $out;
+    }
+
+    private static function pattern(const string& $source, uint32 $group, const array<string>& $triggers, usize $reach = Filter::NEAR) : Pattern
+    {
+        Regex $re = guard Regex::compile($source, icase: true) else ($e) {
+            die("sediment filter: a heavy pattern does not compile ({$e}): {$source}");
+        };
+        return Pattern($re, $group, $triggers, $reach);
+    }
+}

@@ -2,7 +2,7 @@ namespace Sediment::Ingest;
 
 use std::thread;
 use Sediment::Codec::{Attr, Event, Value};
-use Sediment::Native::{Regex, RegexError};
+use Sediment::Filter::{Regex, RegexError};
 
 /**
  * Why a service's redaction rules do not compile; the admin's to fix.

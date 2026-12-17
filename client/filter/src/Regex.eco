@@ -1,0 +1,200 @@
+namespace Sediment::Filter;
+
+internal extern struct RegexT;
+
+internal extern {
+    function sedf_regex_compile(ptr<const uint8> $re, int32 $icase, ptr<uint8> $err, uint64 $errlen) : ptr<RegexT>;
+    function sedf_regex_find(ptr<RegexT> $r, ptr<const uint8> $text, uint64 $n, uint64 $from, uint32 $group, ptr<uint64> $start, ptr<uint64> $end, ptr<uint64> $gstart, ptr<uint64> $gend) : int32;
+    function sedf_regex_free(ptr<RegexT> $r) : void;
+    function sedf_find_ci(ptr<const uint8> $text, uint64 $n, uint64 $from, ptr<const uint8> $needle, uint64 $m) : int64;
+    function strlen as sedf_strlen(ptr<const uint8> $s) : usize;
+}
+
+/**
+ * Why a pattern is not a POSIX extended regular expression.
+ */
+public enum RegexError
+{
+    /**
+     * The C library refused it; `$reason` is its own text.
+     */
+    case invalid(string $reason);
+}
+
+/**
+ * A text with its replacements made, and how many there were.
+ */
+public struct Replaced
+{
+    public string $text;
+    public int64 $count;
+}
+
+/**
+ * A POSIX extended regular expression (`grep -E`), for redaction rules and the heavy filter.
+ * The C library may serialize matches of one pattern across threads; it never breaks them.
+ */
+#[atomic]
+public class Regex
+{
+    private ptr<RegexT> $re;
+
+    private constructor(ptr<RegexT> $re)
+    {
+        $this->re = $re;
+    }
+
+    destructor()
+    {
+        if ($this->re != null) {
+            sedf_regex_free($this->re);
+        }
+    }
+
+    /**
+     * `$source` compiled, case ignored with `$icase`; the reason it is no pattern when it is not.
+     */
+    public static function compile(const string& $source, icase: bool $icase = false) : result<Regex, RegexError>
+    {
+        string $src = $source->clone();
+        string $err = '';
+        $err->reserve(256);
+        int32 $fold = 0;
+        if ($icase) {
+            $fold = 1;
+        }
+        ptr<RegexT> $r = sedf_regex_compile($src->cstr(), $fold, $err->spare(), 256);
+        if ($r == null) {
+            $err->commit(sedf_strlen($err->spare()));
+            return .error(.invalid($err));
+        }
+        return .ok(Regex($r));
+    }
+
+    /**
+     * Whether `$text` holds a match.
+     */
+    public const function test(const string& $text) : bool
+    {
+        uint64 $s = 0;
+        uint64 $e = 0;
+        uint64 $gs = 0;
+        uint64 $ge = 0;
+        return sedf_regex_find($this->re, $text->data(), $text->size() as uint64, 0, 0, &$s, &$e, &$gs, &$ge) != 0;
+    }
+
+    /**
+     * `$text` with every match replaced by `$with`, and how many there were. An empty match moves
+     * on by one byte, so a pattern that matches nothing never loops.
+     */
+    public const function replace(const string& $text, const string& $with) : Replaced
+    {
+        return $this->mask($text, 0, $with);
+    }
+
+    /**
+     * `$text` with group `$group` of every match replaced by `$with` (group 0: the whole match),
+     * so `token=([^&]+)` keeps `token=` and hides what follows. A group that took no part in a
+     * match, or that already reads `$with`, is left as it is and not counted.
+     */
+    public const function mask(const string& $text, uint32 $group, const string& $with) : Replaced
+    {
+        array<Window> $all = [Window(0, $text->size())];
+        return $this->mask($text, $group, $with, $all);
+    }
+
+    /**
+     * `mask`, searching only inside `$windows` (sorted, not overlapping): a match starts and ends
+     * inside one of them.
+     */
+    public const function mask(const string& $text, uint32 $group, const string& $with, const array<Window>& $windows) : Replaced
+    {
+        string $out = '';
+        int64 $count = 0;
+        usize $copied = 0;
+        foreach ($windows as const &$w) {
+            usize $from = $w->start;
+            if ($from < $copied) {
+                $from = $copied;
+            }
+            usize $end = $w->end;
+            if ($end > $text->size()) {
+                $end = $text->size();
+            }
+            $copied = $this->maskIn($text, $group, $with, $from, $end, $copied, $out, $count);
+        }
+        if ($count == 0) {
+            return Replaced($text, 0);
+        }
+        $out->append(string($text->sub($copied, $text->size() - $copied)));
+        return Replaced($out, $count);
+    }
+
+    /**
+     * The matches in `$text[$from, $end)` masked into `$out`, which holds `$text` up to `$copied`;
+     * answers how far `$out` holds `$text` now.
+     */
+    private const function maskIn(const string& $text, uint32 $group, const string& $with, usize $start, usize $end, usize $copiedIn, string& $out, int64& $count) : usize
+    {
+        usize $from = $start;
+        usize $copied = $copiedIn;
+        while ($from <= $end) {
+            uint64 $s = 0;
+            uint64 $e = 0;
+            uint64 $gs = 0;
+            uint64 $ge = 0;
+            if (sedf_regex_find($this->re, $text->data(), $end as uint64, $from as uint64, $group, &$s, &$e, &$gs, &$ge) == 0) {
+                break;
+            }
+            if ($e == $s) {
+                $from = ($e as usize) + 1;
+                continue;
+            }
+            $from = $e as usize;
+            if ($gs == 18446744073709551615 || $ge == $gs || ($gs as usize) < $copied) {
+                continue;
+            }
+            usize $a = $gs as usize;
+            usize $b = $ge as usize;
+            if ($b - $a == $with->size() && string($text->sub($a, $b - $a)) == $with) {
+                continue;
+            }
+            $out->append(string($text->sub($copied, $a - $copied)));
+            $out->append($with);
+            $copied = $b;
+            $count++;
+        }
+        return $copied;
+    }
+
+    /**
+     * Where `$needle` (lowercase ASCII) next starts in `$text` at or after `$from`, ASCII case
+     * ignored; null when it does not.
+     */
+    public static function find(const string& $text, const string& $needle, usize $from) : usize?
+    {
+        int64 $at = sedf_find_ci($text->data(), $text->size() as uint64, $from as uint64, $needle->data(), $needle->size() as uint64);
+        if ($at < 0) {
+            return null;
+        }
+        return $at as usize;
+    }
+}
+
+/**
+ * A byte range of a text, `start` included, `end` excluded.
+ */
+public struct Window
+{
+    public usize $start;
+    public usize $end;
+}
+
+namespace str;
+
+public function from(const Sediment::Filter::RegexError& $e) : string
+{
+    return match ($e) {
+        .invalid($reason) => $reason,
+    };
+}

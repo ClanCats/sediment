@@ -1,0 +1,28 @@
+// SAMPLE=<log file> echoc test --define bench: runs the heavy filter over every line of a real log
+// and writes the masked copy beside it, as <file>.heavy
+
+use std::time;
+use Sediment::Filter::Filter;
+
+#[if: bench]
+test heavy_over_a_sample
+{
+    string $path = string(std::env::var('SAMPLE', ''));
+    string $all = std::fs::readfile(std::fs::path($path))->or('');
+    $f = Filter(.heavy);
+    $t0 = time::instant::now();
+    int64 $count = 0;
+    int64 $lines = 0;
+    string $out = '';
+    foreach (str::lines($all) as const &$l) {
+        $r = $f->text(string($l));
+        $count = $count + $r->count;
+        $lines++;
+        $out->append($r->text);
+        $out->append("\n");
+    }
+    $ms = (time::instant::now() - $t0)->as_millis();
+    echo "lines={$lines} masked={$count} ms={$ms} bytes={$all->size()}";
+    guard std::fs::writefile(std::fs::path("{$path}.heavy"), $out);
+}
+#[end]
