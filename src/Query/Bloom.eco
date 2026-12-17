@@ -4,18 +4,39 @@ use Sediment::Codec::{Attr, Event, In, Out, Value};
 
 /**
  * A block's Bloom filter: which traces and which attribute `key=value` pairs its events hold, so a
- * query for a trace, a user, an order or a campaign skips every block that cannot have it. A "no"
- * is certain; a "maybe" is wrong about one time in a hundred while the filter is not full.
+ * query for a trace, a user, an order or a campaign skips every block that cannot have it, and
+ * (version 2) which words its text holds, so a substring search skips the blocks that lack one of
+ * the needle's inner words. A "no" is certain; a "maybe" is wrong about one time in a hundred
+ * while the filter is not full.
  *
  * Kept are the trace of every event and every attribute whose value renders (as `Render::value`,
  * which is what attribute filters compare) to at most `VALUE` bytes and is not an object or array.
  * A filter for a longer value, or one that starts like JSON, never asks the filter.
  *
- *   version u8 (1) | k u8 | bits u32 | the bits, (bits / 8) bytes
+ * Words are the runs of 3 to `WORD` ASCII letters and digits of the message and every text or
+ * JSON attribute value, lowercased (ASCII, and for text that is not ASCII also as `str::lower`
+ * has it, so both an exact and a case-blind search find theirs). They go in only while they add
+ * at most the budget the encoder gives (3% of the block's payload): a block whose text has more
+ * distinct words than that keeps a version 1 filter, which answers maybe for every word. A search
+ * asks only the words with a separator on both sides inside the needle; its first and last may be
+ * cut, and a needle of one word asks nothing (`bench --needles` measured why: words cost 1.6 to 3%
+ * of the stored bytes on PJAS logs, trigrams 11 to 23%).
+ *
+ *   version u8 (1, or 2 with words) | k u8 | bits u32 | the bits, (bits / 8) bytes
  */
 public struct Bloom
 {
     public const uint8 VERSION = 1;
+
+    /**
+     * The version of a filter that holds words too.
+     */
+    public const uint8 WORDS = 2;
+
+    /**
+     * The longest word kept, in bytes; a needle's longer words are not asked.
+     */
+    public const usize WORD = 64;
 
     /**
      * The longest attribute value kept, in bytes.
@@ -34,45 +55,53 @@ public struct Bloom
     public const uint64 MAX_BITS = 262144;
 
     /**
-     * The filter of `$events`; empty when there is nothing to keep.
+     * The filter of `$events`, with their words when they add at most `$budget` bytes (all of
+     * them when `$budget` is negative); empty when there is nothing to keep.
      */
-    public static function build(const array<Event>& $events) : string
+    public static function build(const array<Event>& $events, int64 $budget = -1) : string
     {
         array<uint64> $hashes = [];
+        array<uint64> $words = [];
         foreach ($events as const &$e) {
             if (!$e->trace->empty()) {
                 $hashes[] = Bloom::hash(Bloom::traceKey($e->trace));
             }
+            Bloom::words($words, $e->message);
             foreach ($e->attrs as const &$a) {
                 string? $k = Bloom::attrKey($a);
                 if ($k != null) {
                     string $key = guard $k;
                     $hashes[] = Bloom::hash($key);
                 }
+                match ($a->value) {
+                    .text($t) => {
+                        Bloom::words($words, $t);
+                    },
+                    .json($raw) => {
+                        Bloom::words($words, $raw);
+                    },
+                    else => {},
+                };
+            }
+        }
+        uint8 $version = Bloom::VERSION;
+        Bloom::unique($hashes);
+        if (!$words->empty()) {
+            Bloom::unique($words);
+            array<uint64> $all = Bloom::merge($hashes, $words);
+            uint64 $base = Bloom::size($hashes->count() as uint64);
+            uint64 $with = Bloom::size($all->count() as uint64);
+            if ($budget < 0 || (($with - $base) / 8) as int64 <= $budget) {
+                $hashes = $all;
+                $version = Bloom::WORDS;
             }
         }
         if ($hashes->empty()) {
             return '';
         }
-        $hashes->sort();
-        uint64 $distinct = 0;
         uint64 $prev = 0;
         usize $i = 0;
-        while ($i < $hashes->count()) {
-            if ($i == 0 || $hashes[$i] != $prev) {
-                $distinct++;
-                $prev = $hashes[$i];
-            }
-            $i++;
-        }
-        uint64 $bits = $distinct * Bloom::PER;
-        if ($bits < 64) {
-            $bits = 64;
-        }
-        if ($bits > Bloom::MAX_BITS) {
-            $bits = Bloom::MAX_BITS;
-        }
-        $bits = (($bits + 7) / 8) * 8;
+        uint64 $bits = Bloom::size($hashes->count() as uint64);
         usize $size = ($bits / 8) as usize;
         array<uint8> $set = arr::room<uint8>($size);
         while ($set->count() < $size) {
@@ -89,7 +118,7 @@ public struct Bloom
             $i++;
         }
         $o = Out();
-        $o->u8(Bloom::VERSION);
+        $o->u8($version);
         $o->u8($k);
         $o->u32($bits as uint32);
         $o->bytes->reserve(6 + $size);
@@ -112,10 +141,14 @@ public struct Bloom
         uint8 $version = $in->u8();
         uint8 $k = $in->u8();
         uint64 $bits = $in->u32() as uint64;
-        if ($version != Bloom::VERSION || $k == 0 || $bits == 0 || ($bloom->size() - 6) as uint64 * 8 < $bits) {
+        if (($version != Bloom::VERSION && $version != Bloom::WORDS) || $k == 0 || $bits == 0 || ($bloom->size() - 6) as uint64 * 8 < $bits) {
             return true;
         }
         foreach ($keys as const &$key) {
+            // a filter without words cannot say a word is missing
+            if ($version != Bloom::WORDS && Bloom::isWord($key)) {
+                continue;
+            }
             uint64 $h1 = Bloom::hash($key);
             uint64 $h2 = Bloom::mix($h1) | 1;
             uint8 $j = 0;
@@ -132,14 +165,17 @@ public struct Bloom
     }
 
     /**
-     * The entries a query asks the filters about: its trace and the attribute filters a filter can
-     * answer.
+     * The entries a query asks the filters about: its trace, the attribute filters a filter can
+     * answer, and the inner words of its search text.
      */
     public static function keys(const Query& $q) : array<string>
     {
         array<string> $out = [];
         if (!$q->trace->empty()) {
             $out[] = Bloom::traceKey($q->trace);
+        }
+        foreach (Bloom::inner($q->needle()) as const &$w) {
+            $out[] = Bloom::wordKey($w);
         }
         foreach ($q->attrs as const &$f) {
             if ($f->value->size() > Bloom::VALUE) {
@@ -151,6 +187,171 @@ public struct Bloom
             $out[] = Bloom::pairKey($f->key, $f->value);
         }
         return $out;
+    }
+
+    public static function wordKey(const string& $word) : string
+    {
+        return "w\n{$word}";
+    }
+
+    private static function isWord(const string& $key) : bool
+    {
+        return $key->size() > 2 && $key->byte(0) == 119 && $key->byte(1) == 10;
+    }
+
+    /**
+     * The words of needle `$needle` (lowered, as `Query::needle` gives it) a text holding it holds
+     * whole: those with a separator before and after them inside it, ASCII lowercased, 3 to `WORD`
+     * bytes.
+     */
+    public static function inner(const string& $needle) : array<string>
+    {
+        array<string> $out = [];
+        usize $i = 0;
+        while ($i < $needle->size()) {
+            while ($i < $needle->size() && !Bloom::alnum($needle->byte($i))) {
+                $i++;
+            }
+            usize $start = $i;
+            while ($i < $needle->size() && Bloom::alnum($needle->byte($i))) {
+                $i++;
+            }
+            usize $n = $i - $start;
+            if ($start > 0 && $i < $needle->size() && $n >= 3 && $n <= Bloom::WORD) {
+                $out[] = Bloom::lowerAscii(string($needle->sub($start, $n)));
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Adds the hash of every word of `$text` to `$out`: ASCII lowercased, and for text that is not
+     * all ASCII also as `str::lower` lowers it.
+     */
+    private static function words(array<uint64>& $out, const string& $text) : void
+    {
+        Bloom::runs($out, $text, true);
+        if ($text->size() != $text->count()) {
+            Bloom::runs($out, str::lower($text), false);
+        }
+    }
+
+    private static function runs(array<uint64>& $out, const string& $text, bool $lower) : void
+    {
+        usize $i = 0;
+        while ($i < $text->size()) {
+            while ($i < $text->size() && !Bloom::alnum($text->byte($i))) {
+                $i++;
+            }
+            usize $start = $i;
+            while ($i < $text->size() && Bloom::alnum($text->byte($i))) {
+                $i++;
+            }
+            usize $n = $i - $start;
+            if ($n >= 3 && $n <= Bloom::WORD) {
+                // the hash of `wordKey` of the lowercased word, without making either string
+                uint64 $h = Bloom::WORD_SEED;
+                usize $k = $start;
+                while ($k < $i) {
+                    uint8 $c = $text->byte($k);
+                    if ($lower && $c >= 65 && $c <= 90) {
+                        $c = $c + 32;
+                    }
+                    $h = ($h ^ ($c as uint64)) * 1099511628211;
+                    $k++;
+                }
+                $out[] = $h;
+            }
+        }
+    }
+
+    /**
+     * FNV-1a over `"w\n"`, where every word key's hash starts.
+     */
+    public const uint64 WORD_SEED = 633736545126148180;
+
+    private static function alnum(uint8 $c) : bool
+    {
+        return ($c >= 48 && $c <= 57) || ($c >= 97 && $c <= 122) || ($c >= 65 && $c <= 90);
+    }
+
+    private static function lowerAscii(const string& $s) : string
+    {
+        string $out = '';
+        $out->reserve($s->size());
+        usize $i = 0;
+        while ($i < $s->size()) {
+            uint8 $c = $s->byte($i);
+            if ($c >= 65 && $c <= 90) {
+                $c = $c + 32;
+            }
+            $out->push($c);
+            $i++;
+        }
+        return $out;
+    }
+
+    /**
+     * Sorts `$hashes` and drops the repeats.
+     */
+    private static function unique(array<uint64>& $hashes) : void
+    {
+        $hashes->sort();
+        usize $kept = 0;
+        usize $i = 0;
+        while ($i < $hashes->count()) {
+            if ($i == 0 || $hashes[$i] != $hashes[$kept - 1]) {
+                $hashes[$kept] = $hashes[$i];
+                $kept++;
+            }
+            $i++;
+        }
+        while ($hashes->count() > $kept) {
+            $hashes->pop();
+        }
+    }
+
+    /**
+     * The sorted, repeat-free union of sorted, repeat-free `$a` and `$b`.
+     */
+    private static function merge(const array<uint64>& $a, const array<uint64>& $b) : array<uint64>
+    {
+        array<uint64> $out = arr::room<uint64>($a->count() + $b->count());
+        usize $i = 0;
+        usize $j = 0;
+        while ($i < $a->count() || $j < $b->count()) {
+            if ($j >= $b->count() || ($i < $a->count() && $a[$i] < $b[$j])) {
+                $out[] = $a[$i];
+                $i++;
+            } else if ($i >= $a->count() || $b[$j] < $a[$i]) {
+                $out[] = $b[$j];
+                $j++;
+            } else {
+                $out[] = $a[$i];
+                $i++;
+                $j++;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The bits a filter of `$distinct` entries gets: `PER` each, at least 64, at most `MAX_BITS`,
+     * whole bytes.
+     */
+    private static function size(uint64 $distinct) : uint64
+    {
+        if ($distinct == 0) {
+            return 0;
+        }
+        uint64 $bits = $distinct * Bloom::PER;
+        if ($bits < 64) {
+            $bits = 64;
+        }
+        if ($bits > Bloom::MAX_BITS) {
+            $bits = Bloom::MAX_BITS;
+        }
+        return (($bits + 7) / 8) * 8;
     }
 
     public static function traceKey(const string& $trace) : string

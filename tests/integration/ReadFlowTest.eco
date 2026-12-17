@@ -211,3 +211,48 @@ test mcp_tools_cut_long_messages_unless_asked_for_all
     expect($f->get('message_bytes') == null)->yes();
     $w->stop();
 }
+
+/**
+ * A message that does not compress much: `$words`, then 300 two-letter pieces (too short to be
+ * words a filter keeps), so the block's word filter fits its 3% budget.
+ */
+internal function noisy(const string& $words, int64 $seed) : string
+{
+    string $m = $words;
+    uint64 $x = $seed as uint64;
+    int64 $i = 0;
+    while ($i < 300) {
+        $x = $x * 6364136223846793005 + 1442695040888963407;
+        uint64 $a = 97 + (($x >> 33) % 26);
+        uint64 $b = 48 + (($x >> 40) % 10);
+        $m->push($a as uint8);
+        $m->push($b as uint8);
+        $m->append(' ');
+        $i++;
+    }
+    return $m;
+}
+
+#[group: "integration"]
+test a_text_search_skips_blocks_without_the_inner_words_of_its_needle
+{
+    $w = World();
+    string $one = noisy('Twilio verification send failed ', 1);
+    string $two = noisy('booking confirmation email lost ', 2);
+    int64 $a = $w->send("{\"events\":[{\"msg\":\"{$one}\"}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $a))->yes();
+    int64 $b = $w->send("{\"events\":[{\"msg\":\"{$two}\"}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $b))->yes();
+    ordered_map<string, string> $q = ['service' => 'billing', 'q' => 'TWILIO VERIFICATION SEND'];
+    json::Value $page = $w->api->get('/api/events', query: $q)->status(200)->document();
+    expect($page->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    json::Value $stats = $page->get('stats') ?? json::object();
+    expect($stats->get('candidates')?->asInt() ?? 0)->is(2 as int64);
+    expect($stats->get('skipped')?->asInt() ?? 0)->is(1 as int64);
+    // one word: no inner word, both blocks are read
+    ordered_map<string, string> $one_word = ['service' => 'billing', 'q' => 'twilio'];
+    json::Value $both = $w->api->get('/api/events', query: $one_word)->status(200)->document();
+    expect($both->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect(($both->get('stats') ?? json::object())->get('skipped')?->asInt() ?? 0)->is(0 as int64);
+    $w->stop();
+}

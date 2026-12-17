@@ -92,7 +92,8 @@ public struct Encoder
         }
         $b = Block($h, $payload);
         $b->frames = $raw->size() as int64;
-        $b->bloom = Bloom::build($job->events);
+        // the text's words go in while they cost at most 3% of the payload
+        $b->bloom = Bloom::build($job->events, ($payload->size() * 3 / 100) as int64);
         $b->seal();
         return Encoded($job->service, $job->ordinal, $b);
     }

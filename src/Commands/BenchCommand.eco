@@ -55,6 +55,7 @@ public class BenchCommand : nexus::Command
         $out[] = nexus::CommandOption(value: 'blocks', '<sizes>', 'block sizes, like 256k,1m', '256k,1m,4m,8m');
         $out[] = nexus::CommandOption(value: 'levels', '<levels>', 'zstd levels', '1,3,6,9,19');
         $out[] = nexus::CommandOption(flag: 'json', 'answer JSON, not a table');
+        $out[] = nexus::CommandOption(value: 'needles', '<a|b>', 'also measure word and trigram text filters for these searches, | between them', '');
         return $out;
     }
 
@@ -119,11 +120,10 @@ public class BenchCommand : nexus::Command
         array<int64> $blooms = [];
         foreach ($sizes as $size) {
             array<array<Event>> $blocks = BenchCommand::cut($events, $size);
+            // the filters as the encoder builds them: words while they cost 3% of what `auto`
+            // stores at the last level
             int64 $bloom = 0;
-            foreach ($blocks as const &$b) {
-                $bloom = $bloom + (Bloom::build($b)->size() as int64);
-            }
-            $blooms[] = $bloom;
+            int64 $bloomNs = 0;
             foreach ($levels as $level) {
                 $one = Cell('1', $size, $level);
                 $grouped = Cell('2', $size, $level);
@@ -152,6 +152,11 @@ public class BenchCommand : nexus::Command
                         $best = $raw->size() as int64;
                     }
                     $auto->stored = $auto->stored + $best + (BlockHeader::SIZE as int64);
+                    if ($level == $levels[$levels->count() - 1]) {
+                        time::instant $tb = time::instant::now();
+                        $bloom = $bloom + (Bloom::build($b, $best * 3 / 100)->size() as int64);
+                        $bloomNs = $bloomNs + ((time::instant::now() - $tb)->as_nanos() as int64);
+                    }
                 }
                 $auto->encodeNs = $one->encodeNs + $grouped->encodeNs;
                 $cells[] = $one;
@@ -159,6 +164,10 @@ public class BenchCommand : nexus::Command
                 $cells[] = $arrival;
                 $cells[] = $auto;
             }
+            $blooms[] = $bloom;
+            string $rate = BenchCommand::rate($frames, $bloomNs);
+            string $sz = BenchCommand::bytes($size);
+            io::eprintln("Bloom filters at {$sz} blocks built at {$rate} MB/s of frames");
         }
         bool $exact = true;
         foreach ($cells as const &$c) {
@@ -168,6 +177,20 @@ public class BenchCommand : nexus::Command
             io::println(json::dump(BenchCommand::document($events->count() as int64, $frames, $sizes, $blooms, $cells)));
         } else {
             BenchCommand::table($events->count() as int64, $frames, $sizes, $blooms, $cells);
+        }
+        string $needles = $in->value('needles');
+        if (!$needles->empty()) {
+            array<string> $list = str::split($needles, '|')->owned();
+            foreach ($sizes as $size) {
+                // held against what `auto` stores at the last level asked for
+                int64 $stored = 0;
+                foreach ($cells as const &$c) {
+                    if ($c->codec == 'auto' && $c->blockBytes == $size && $c->level == $levels[$levels->count() - 1]) {
+                        $stored = $c->stored;
+                    }
+                }
+                TextFilters::report(BenchCommand::cut($events, $size), $size, $stored, $list);
+            }
         }
         if (!$exact) {
             io::eprintln('some blocks did not decode to the events they were made of');
@@ -343,7 +366,7 @@ public class BenchCommand : nexus::Command
         return "{$mb:.0f}";
     }
 
-    private static function bytes(int64 $n) : string
+    internal static function bytes(int64 $n) : string
     {
         if ($n >= 1048576) {
             float64 $m = ($n as float64) / 1048576.0;

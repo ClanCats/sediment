@@ -2458,6 +2458,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Commands::CheckCommand>('Sediment::Commands::CheckCommand');
     $g->name<Sediment::Commands::RebuildCommand>('Sediment::Commands::RebuildCommand');
     $g->name<Sediment::Commands::RestoreCommand>('Sediment::Commands::RestoreCommand');
+    $g->name<Sediment::Commands::TextFilters>('Sediment::Commands::TextFilters');
     $g->name<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate');
     $g->name<Sediment::Commands::UserCreate>('Sediment::Commands::UserCreate');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');

@@ -70,3 +70,114 @@ test only_filters_a_bloom_can_answer_are_asked
     expect($keys[0])->is(Bloom::traceKey('req-1'));
     expect($keys[1])->is(Bloom::pairKey('campaign', '58397'));
 }
+
+/**
+ * Whether `$hay` holds `$needle` the way a search compares them.
+ */
+internal function holds(const string& $hay, const string& $needle, bool $exact) : bool
+{
+    if ($exact) {
+        return $hay->contains($needle);
+    }
+    return str::lower($hay)->contains(str::lower($needle));
+}
+
+/**
+ * Whether byte `$i` of `$s` starts a character (or is its end).
+ */
+internal function boundary(const string& $s, usize $i) : bool
+{
+    return $i >= $s->size() || ($s->byte($i) & 192) != 128;
+}
+
+#[group: "unit"]
+test a_block_filter_never_skips_a_block_that_holds_the_needle_however_it_is_cut
+{
+    array<string> $vocab = ['Twilio', 'verification', 'send', 'FAILED', 'order', '58397', 'PDOException', 'Straße', 'getaddrinfo', 'customer_id', 'x', 'ab', 'Kelvin', 'ÄRGER', 'über'];
+    array<string> $seps = [' ', ': ', '"', '/', '-', '_', '.', '\\', ' (', ') '];
+    $rnd = Dice(7);
+    int64 $round = 0;
+    while ($round < 40) {
+        array<Event> $events = [];
+        int64 $i = 0;
+        while ($i < 30) {
+            $e = Event();
+            string $m = '';
+            int64 $w = 0;
+            int64 $n = 1 + ($rnd->next(12) as int64);
+            while ($w < $n) {
+                $m->append($vocab[$rnd->next($vocab->count() as uint64) as usize]);
+                $m->append($seps[$rnd->next($seps->count() as uint64) as usize]);
+                $w++;
+            }
+            $e->message = $m;
+            if ($rnd->next(3) == 0) {
+                $e->attrs[] = Attr('note', .text($m));
+            }
+            $events[] = $e;
+            $i++;
+        }
+        string $bloom = Bloom::build($events);
+        // any piece of any message, exact or not, finds its block
+        int64 $tries = 0;
+        while ($tries < 50) {
+            const Event& $e = &$events[$rnd->next($events->count() as uint64) as usize];
+            usize $size = $e->message->size();
+            usize $from = $rnd->next($size as uint64) as usize;
+            usize $len = 1 + ($rnd->next(($size - $from) as uint64) as usize);
+            string $piece = string($e->message->sub($from, $len));
+            // a cut inside a two-byte letter is no text anyone searches
+            if (boundary($e->message, $from) && boundary($e->message, $from + $len)) {
+                foreach ([true, false] as $exact) {
+                    $q = Query();
+                    $q->text = $piece;
+                    $q->exact = $exact;
+                    expect(Bloom::may($bloom, Bloom::keys($q)))->yes();
+                }
+            }
+            $tries++;
+        }
+        $round++;
+    }
+}
+
+#[group: "unit"]
+test a_search_asks_only_the_inner_words_of_its_text
+{
+    expect(Bloom::inner('twilio')->count())->is(0 as usize);
+    expect(Bloom::inner('rate limit')->count())->is(0 as usize);
+    array<string> $words = Bloom::inner('twilio verification send failed');
+    expect($words->count())->is(2 as usize);
+    expect($words[0])->is('verification');
+    expect($words[1])->is('send');
+    $q = Query();
+    $q->text = 'Uncaught Exception PDOException: "SQLSTATE';
+    $q->exact = true;
+    array<string> $keys = Bloom::keys($q);
+    expect($keys->count())->is(2 as usize);
+    expect($keys[0])->is(Bloom::wordKey('exception'));
+    expect($keys[1])->is(Bloom::wordKey('pdoexception'));
+}
+
+#[group: "unit"]
+test words_absent_from_a_block_skip_it_and_a_filter_over_budget_keeps_no_words
+{
+    array<Event> $events = [];
+    int64 $i = 0;
+    while ($i < 200) {
+        $e = Event();
+        $e->message = "Uncaught Exception PDOException: connection {$i} refused";
+        $events[] = $e;
+        $i++;
+    }
+    string $bloom = Bloom::build($events);
+    $q = Query();
+    $q->text = 'a twilio verification failed';
+    expect(Bloom::may($bloom, Bloom::keys($q)))->no();
+    $q->text = 'uncaught exception pdoexception: conn';
+    expect(Bloom::may($bloom, Bloom::keys($q)))->yes();
+    // no room for the words: the filter answers maybe for any of them
+    string $tight = Bloom::build($events, 0);
+    $q->text = 'a twilio verification failed';
+    expect(Bloom::may($tight, Bloom::keys($q)))->yes();
+}

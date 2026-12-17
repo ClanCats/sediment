@@ -1,0 +1,194 @@
+namespace Sediment::Commands;
+
+use std::io;
+use Sediment::Codec::Event;
+
+/**
+ * What per-block text filters would cost and save, measured for `bench --needles`: words
+ * (lowercased runs of 3 or more ASCII letters and digits, asked about with the needle's inner
+ * words only, since its first and last may be cut) and trigrams (every 3 bytes of the lowercased
+ * text, asked about with all of the needle's). A filter's size is 10 bits a distinct entry (about
+ * 1% false maybes), at most 32 KiB, as the Bloom filters have. Nothing here is stored; it decides
+ * whether filters like these are worth building.
+ */
+internal struct TextFilters
+{
+    /**
+     * Measures blocks `$blocks` (of `$size` bytes, stored in `$stored` bytes) for `$needles`.
+     */
+    public static function report(const array<array<Event>>& $blocks, int64 $size, int64 $stored, const array<string>& $needles) : void
+    {
+        int64 $wordBytes = 0;
+        int64 $gramBytes = 0;
+        int64 $wordEntries = 0;
+        int64 $gramEntries = 0;
+        array<map<string, bool>> $words = [];
+        array<map<string, bool>> $grams = [];
+        array<array<string>> $texts = [];
+        foreach ($blocks as const &$b) {
+            $w = map<string, bool>();
+            $g = map<string, bool>();
+            array<string> $t = [];
+            foreach ($b as const &$e) {
+                foreach (TextFilters::fields($e) as const &$f) {
+                    string $low = str::lower($f);
+                    TextFilters::addWords($w, $low);
+                    TextFilters::addGrams($g, $low);
+                    $t[] = $low;
+                }
+            }
+            $wordEntries = $wordEntries + ($w->count() as int64);
+            $gramEntries = $gramEntries + ($g->count() as int64);
+            $wordBytes = $wordBytes + TextFilters::bytes($w->count() as int64);
+            $gramBytes = $gramBytes + TextFilters::bytes($g->count() as int64);
+            $words[] = $w;
+            $grams[] = $g;
+            $texts[] = $t;
+        }
+        int64 $n = $blocks->count() as int64;
+        string $s = BenchCommand::bytes($size);
+        string $wb = BenchCommand::bytes($wordBytes);
+        string $gb = BenchCommand::bytes($gramBytes);
+        string $st = BenchCommand::bytes($stored);
+        io::println('');
+        io::println("text filters at {$s} blocks ({$n} blocks, stored {$st}):");
+        string $ws = TextFilters::share($wordBytes, $stored);
+        string $gs = TextFilters::share($gramBytes, $stored);
+        int64 $wa = $wordEntries / $n;
+        int64 $ga = $gramEntries / $n;
+        io::println("  words:    {$wa} distinct a block, {$wb} in all, {$ws} of the stored bytes");
+        io::println("  trigrams: {$ga} distinct a block, {$gb} in all, {$gs} of the stored bytes");
+        foreach ($needles as const &$needle) {
+            string $low = str::lower($needle);
+            array<string> $inner = TextFilters::inner($low);
+            $nw = map<string, bool>();
+            TextFilters::addGrams($nw, $low);
+            int64 $holds = 0;
+            int64 $wordMaybe = 0;
+            int64 $gramMaybe = 0;
+            usize $i = 0;
+            while ($i < $blocks->count()) {
+                foreach ($texts[$i] as const &$t) {
+                    if ($t->contains($low)) {
+                        $holds++;
+                        break;
+                    }
+                }
+                bool $w = true;
+                foreach ($inner as const &$word) {
+                    $w = $w && $words[$i]->has($word);
+                }
+                if ($w) {
+                    $wordMaybe++;
+                }
+                bool $g = $low->size() >= 3;
+                foreach ($nw as $gram => $yes) {
+                    $g = $g && $grams[$i]->has($gram);
+                }
+                if ($g || $low->size() < 3) {
+                    $gramMaybe++;
+                }
+                $i++;
+            }
+            string $wordsSaid = 'no inner word: every block';
+            if (!$inner->empty()) {
+                $wordsSaid = "{$wordMaybe} blocks read";
+            }
+            io::println("  \"{$needle}\": in {$holds} of {$n} blocks; words: {$wordsSaid}; trigrams: {$gramMaybe} blocks read");
+        }
+    }
+
+    /**
+     * The text a substring search looks at: the message and every text or JSON attribute value.
+     */
+    private static function fields(const Event& $e) : array<string>
+    {
+        array<string> $out = [$e->message];
+        foreach ($e->attrs as const &$a) {
+            match ($a->value) {
+                .text($s) => {
+                    $out[] = $s;
+                },
+                .json($raw) => {
+                    $out[] = $raw;
+                },
+                else => {},
+            };
+        }
+        return $out;
+    }
+
+    private static function alnum(uint8 $c) : bool
+    {
+        return ($c >= 48 && $c <= 57) || ($c >= 97 && $c <= 122) || ($c >= 65 && $c <= 90);
+    }
+
+    private static function addWords(map<string, bool>& $set, const string& $low) : void
+    {
+        usize $i = 0;
+        while ($i < $low->size()) {
+            while ($i < $low->size() && !TextFilters::alnum($low->byte($i))) {
+                $i++;
+            }
+            usize $start = $i;
+            while ($i < $low->size() && TextFilters::alnum($low->byte($i))) {
+                $i++;
+            }
+            if ($i - $start >= 3) {
+                $set[string($low->sub($start, $i - $start))] = true;
+            }
+        }
+    }
+
+    private static function addGrams(map<string, bool>& $set, const string& $low) : void
+    {
+        usize $i = 0;
+        while ($i + 3 <= $low->size()) {
+            $set[string($low->sub($i, 3))] = true;
+            $i++;
+        }
+    }
+
+    /**
+     * The words of `$low` with a separator on both sides inside it, of 3 bytes or more: the ones
+     * any text holding the needle holds whole.
+     */
+    private static function inner(const string& $low) : array<string>
+    {
+        array<string> $out = [];
+        usize $i = 0;
+        while ($i < $low->size()) {
+            while ($i < $low->size() && !TextFilters::alnum($low->byte($i))) {
+                $i++;
+            }
+            usize $start = $i;
+            while ($i < $low->size() && TextFilters::alnum($low->byte($i))) {
+                $i++;
+            }
+            bool $before = $start > 0;
+            bool $after = $i < $low->size();
+            if ($before && $after && $i - $start >= 3) {
+                $out[] = string($low->sub($start, $i - $start));
+            }
+        }
+        return $out;
+    }
+
+    private static function bytes(int64 $entries) : int64
+    {
+        int64 $bits = $entries * 10;
+        if ($bits > 262144) {
+            $bits = 262144;
+        }
+        return 6 + ($bits + 7) / 8;
+    }
+
+    private static function share(int64 $part, int64 $whole) : string
+    {
+        if ($whole <= 0) {
+            return '-';
+        }
+        float64 $pct = ($part as float64) * 100.0 / ($whole as float64);
+        return "{$pct:.1f}%";
+    }
+}
