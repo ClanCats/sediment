@@ -2,7 +2,7 @@ namespace Sediment::Store;
 
 use std::fs;
 use Sediment::Codec::{Event, RawBlock};
-use Sediment::Native::{File, Zstd};
+use Sediment::Native::{Decompressor, File, Zstd, ZstdError};
 
 /**
  * A block's events back from disk, whatever its codec: checked, decompressed to exactly its
@@ -10,19 +10,30 @@ use Sediment::Native::{File, Zstd};
  */
 public struct Blocks
 {
-    public static function events(const File& $file, int64 $offset, int64 $length) : result<array<Event>, StoreError>
+    /**
+     * The events of the block at `$offset`; `$zstd` is the reading thread's context, when it keeps
+     * one.
+     */
+    public static function events(const File& $file, int64 $offset, int64 $length, Decompressor? $zstd = null) : result<array<Event>, StoreError>
     {
         $b = try SegmentReader::block($file, $offset, $length);
-        return Blocks::decode($b);
+        return Blocks::decode($b, $zstd);
     }
 
-    public static function decode(const Block& $b) : result<array<Event>, StoreError>
+    public static function decode(const Block& $b, Decompressor? $zstd = null) : result<array<Event>, StoreError>
     {
         string $raw = '';
         if ($b->header->codec == 0) {
             $raw = $b->payload;
         } else if ($b->header->codec == RawBlock::CODEC) {
-            string $unpacked = guard Zstd::decompress($b->payload, $b->header->rawLen as usize) else ($e) {
+            result<string, ZstdError> $r = .error(.corrupt);
+            if ($zstd != null) {
+                Decompressor $d = guard $zstd;
+                $r = $d->decompress($b->payload, $b->header->rawLen as usize);
+            } else {
+                $r = Zstd::decompress($b->payload, $b->header->rawLen as usize);
+            }
+            string $unpacked = guard $r else ($e) {
                 return .error(.zstd($b->header->id, $e));
             };
             $raw = $unpacked;

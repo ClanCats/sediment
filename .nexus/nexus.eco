@@ -2441,6 +2441,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Native::Space>('Sediment::Native::Space');
     $g->name<Sediment::Native::Gzip>('Sediment::Native::Gzip');
     $g->name<Sediment::Native::Zstd>('Sediment::Native::Zstd');
+    $g->name<Sediment::Native::Compressor>('Sediment::Native::Compressor');
+    $g->name<Sediment::Native::Decompressor>('Sediment::Native::Decompressor');
     $g->name<Sediment::Pipeline::Job>('Sediment::Pipeline::Job');
     $g->name<Sediment::Pipeline::Buffer>('Sediment::Pipeline::Buffer');
     $g->name<Sediment::Pipeline::Batcher>('Sediment::Pipeline::Batcher');

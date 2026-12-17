@@ -5,7 +5,7 @@
 
 use std::fs;
 use ecotest::expect;
-use Sediment::Native::{Crc, File, FileMode, Gzip, GzipError, Space, Zstd, ZstdError};
+use Sediment::Native::{Compressor, Crc, Decompressor, File, FileMode, Gzip, GzipError, Space, Zstd, ZstdError};
 
 internal function repetitive(usize $lines) : string
 {
@@ -59,6 +59,29 @@ test zstd_refuses_damaged_frames
     expect(Zstd::decompress('not zstd at all', 10)->failed())->yes();
     string $cut = string($packed->sub(0, $packed->size() / 2));
     expect(Zstd::decompress($cut, $raw->size())->failed())->yes();
+}
+
+#[group: "unit"]
+test zstd_contexts_reused_over_many_frames_give_the_one_shot_bytes_back
+{
+    $c = Compressor();
+    $d = Decompressor();
+    usize $lines = 1;
+    while ($lines <= 1000) {
+        string $raw = repetitive($lines);
+        string $packed = $c->compress($raw, 3)->or('');
+        // the same frame a call without a context makes, so stored blocks do not change
+        expect($packed == Zstd::compress($raw, 3)->or('x'))->yes();
+        expect($d->decompress($packed, $raw->size())->or('') == $raw)->yes();
+        $lines = $lines * 10;
+    }
+    // a context refuses damage and bombs like the one-shot calls
+    string $raw = repetitive(100);
+    string $packed = $c->compress($raw, 9)->or('');
+    expect($d->decompress($packed, 100)->failed())->yes();
+    expect($d->decompress('not zstd at all', 10)->failed())->yes();
+    // and is fine for the next frame after a failure
+    expect($d->decompress($packed, $raw->size())->or('') == $raw)->yes();
 }
 
 #[group: "unit"]

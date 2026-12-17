@@ -3,7 +3,7 @@ namespace Sediment::Commands;
 use std::fs;
 use std::io;
 use Sediment::Catalog::Catalog;
-use Sediment::Native::File;
+use Sediment::Native::{Decompressor, File};
 use Sediment::Store::Blocks;
 
 /**
@@ -43,6 +43,8 @@ public class CheckCommand : nexus::Command
         int64 $events = 0;
         int64 $problems = 0;
         string $openPath = '';
+        // one zstd context for every block this run reads
+        $zstd = Decompressor();
         File? $open = null;
         while (true) {
             // a catalog that fails mid-scan must not end in "0 problems"
@@ -71,7 +73,7 @@ public class CheckCommand : nexus::Command
                 continue;
             };
             int64 $count = $st->int(4) ?? 0;
-            match (Blocks::events($f, $st->int(2) ?? 0, $st->int(3) ?? 0)) {
+            match (Blocks::events($f, $st->int(2) ?? 0, $st->int(3) ?? 0, $zstd)) {
                 .ok($evs) => {
                     if ($evs->count() as int64 != $count) {
                         io::eprintln("block {$id}: {$evs->count()} events, the catalog says {$count}");

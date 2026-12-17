@@ -2,7 +2,7 @@ namespace Sediment::Pipeline;
 
 use std::thread;
 use Sediment::Codec::{Event, RawBlock};
-use Sediment::Native::Zstd;
+use Sediment::Native::Compressor;
 use Sediment::Query::Bloom;
 use Sediment::Store::{Block, BlockHeader};
 
@@ -22,7 +22,7 @@ public struct Encoded
  */
 public struct Encoder
 {
-    public static function encode(const Job& $job, int32 $level) : Encoded
+    public static function encode(const Job& $job, int32 $level, Compressor $zstd) : Encoded
     {
         $h = BlockHeader();
         $h->codec = RawBlock::CODEC;
@@ -49,7 +49,7 @@ public struct Encoder
         string $raw = RawBlock::encode($job->events);
         $h->rawLen = $raw->size() as uint32;
         string $payload = '';
-        match (Zstd::compress($raw, $level)) {
+        match ($zstd->compress($raw, $level)) {
             .ok($packed) => {
                 if ($packed->size() < $raw->size()) {
                     $payload = $packed;
@@ -77,11 +77,13 @@ public struct Encoder
     public static function spawn(thread::receiver<Job> $rx, thread::sender<Encoded> $out, int32 $level) : result<thread::handle, thread::error>
     {
         return thread::spawn(function[mv $rx, $out, $level]() : void {
+            // the thread's own zstd context, for every block it compresses
+            $zstd = Compressor();
             while (true) {
                 Job $job = guard $rx->recv() else {
                     break;
                 };
-                $out->send(Encoder::encode($job, $level));
+                $out->send(Encoder::encode($job, $level, $zstd));
             }
         });
     }
