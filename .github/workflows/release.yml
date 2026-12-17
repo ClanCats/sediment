@@ -1,0 +1,186 @@
+# A release for every green push to master: once CI passed on the commit, this builds sediment for
+# Linux amd64 and arm64, installs each with scripts/install.sh in a bare Debian and checks that it
+# serves, then tags the commit and publishes a GitHub release with both archives and SHA256SUMS.
+#
+# The version: #[version] in module.eco (say 0.1.0) the first time, then the next patch for every
+# release after it (0.1.1, 0.1.2, ...). Raising #[version] to 0.2.0 starts at v0.2.0. A commit that
+# already has a release is skipped.
+#
+# The archives carry no version in their names, so the newest is always at
+# https://github.com/<repo>/releases/latest/download/sediment-linux-<arch>.tar.gz, which is what
+# install.sh and update.sh fetch.
+#
+# Built on Ubuntu 22.04 (glibc 2.35): the binaries run on Debian 12+, Ubuntu 22.04+, Fedora,
+# RHEL 10, and want libzstd, zlib, libsqlite3 and libcurl, which install.sh installs.
+
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.next.outputs.sha }}
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Next version
+        id: next
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ github.ref }}" != refs/heads/master ]; then
+            echo "::error::Releases are made from master only."
+            exit 1
+          fi
+          if tagged=$(git tag --points-at "$sha" -l 'v[0-9]*.[0-9]*.[0-9]*' | head -1) && [ -n "$tagged" ]; then
+            echo "${sha:0:9} is already released as $tagged."
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=$(sed -n 's/^#\[version: "\([0-9]*\.[0-9]*\.[0-9]*\)"\]$/\1/p' module.eco)
+          [ -n "$base" ] || { echo "::error::No #[version: \"X.Y.Z\"] in module.eco."; exit 1; }
+          if ! git rev-parse -q --verify "refs/tags/v$base" > /dev/null; then
+            next="v$base"
+          else
+            IFS=. read -r major minor _ <<<"$base"
+            last=$(git tag -l "v$major.$minor.*" --sort=-v:refname | head -1)
+            patch=${last##*.}
+            next="v$major.$minor.$((patch + 1))"
+          fi
+          echo "Releasing ${sha:0:9} as $next."
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+
+      - uses: echolang/setup-echo@v1
+        with:
+          version: v0.18.0
+
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libzstd-dev zlib1g-dev libcurl4-openssl-dev libsqlite3-dev
+
+      - name: Dependencies
+        run: epm install
+
+      # the web UI is committed (web/dist, src/Web/Assets.eco; CI checks it is current)
+      - name: Build
+        run: |
+          set -euo pipefail
+          echoc build --release --optimize whole
+          strip ecobuild/sediment
+          file ecobuild/sediment
+          ldd ecobuild/sediment
+
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          pkg=dist/sediment
+          mkdir -p "$pkg/deploy"
+          cp ecobuild/sediment LICENSE README.md "$pkg/"
+          cp deploy/sediment.service deploy/sediment.env.example deploy/sediment-backup.sh \
+            deploy/sediment-backup.service deploy/sediment-backup.timer "$pkg/deploy/"
+          cp scripts/install.sh scripts/update.sh "$pkg/"
+          chmod 755 "$pkg/sediment" "$pkg/install.sh" "$pkg/update.sh" "$pkg/deploy/sediment-backup.sh"
+          echo "$VERSION" > "$pkg/VERSION"
+          tar -C dist -czf "sediment-linux-${{ matrix.arch }}.tar.gz" sediment
+
+      # what a fresh server does: install.sh in a bare Debian 12 (it installs the libraries), then a
+      # first admin and a server that answers
+      - name: Smoke test on Debian 12
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" debian:12-slim bash -euo pipefail -c '
+            sh /w/scripts/install.sh --archive /w/sediment-linux-${{ matrix.arch }}.tar.gz --no-systemd
+            export SEDIMENT_DATA=/tmp/data NEXUS_LISTEN=127.0.0.1:3290
+            sediment user:create --email admin@example.com --password "smoke-test-password" --admin
+            sediment serve > /tmp/serve.log 2>&1 &
+            # curl only now: install.sh had to bring libcurl by itself
+            apt-get install -y -qq --no-install-recommends curl > /dev/null
+            for i in $(seq 1 30); do
+              if answer=$(curl -fsS --max-time 2 http://127.0.0.1:3290/v1/health 2>/dev/null); then
+                echo "sediment $(cat /usr/local/share/sediment/VERSION) answers: $answer"
+                exit 0
+              fi
+              sleep 1
+            done
+            cat /tmp/serve.log
+            exit 1
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sediment-linux-${{ matrix.arch }}
+          path: sediment-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sediment-linux-*
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum sediment-linux-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$VERSION" sediment-linux-amd64.tar.gz sediment-linux-arm64.tar.gz SHA256SUMS \
+            -R "$GITHUB_REPOSITORY" --target "$SHA" --title "$VERSION" --generate-notes
+          {
+            echo "Released \`${SHA:0:9}\` as **$VERSION**."
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/scripts/install.sh | sudo sh"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

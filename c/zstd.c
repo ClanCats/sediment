@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 #include <zstd.h>
+// older zstd.h (1.4, Ubuntu 22.04) leaves ZSTD_getErrorCode and its codes to this header
+#include <zstd_errors.h>
 
 /*
  * The most bytes compressing n bytes can produce.
