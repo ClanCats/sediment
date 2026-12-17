@@ -1,0 +1,147 @@
+/**
+ * The edges of small parsers: service names, token subjects, query cursors, block headers on
+ * garbage, times, redaction rules and batches that are no batch.
+ */
+
+use ecotest::expect;
+use Sediment::Auth::Subject;
+use Sediment::Codec::Clock;
+use Sediment::Ingest::{Parse, Redactor};
+use Sediment::Query::Cursor;
+use Sediment::Services::Directory;
+use Sediment::Store::BlockHeader;
+
+internal function who(const Subject& $s) : string
+{
+    return match ($s) {
+        .user($id) => "user {$id}",
+        .service($id) => "service {$id}",
+        .unknown => 'unknown',
+    };
+}
+
+internal function rules(const string& $json) : string
+{
+    return match (Redactor::compile($json)) {
+        .ok($r) => 'ok',
+        .error($e) => "{$e}",
+    };
+}
+
+internal function batch(const string& $body) : bool
+{
+    return match (Parse::batch($body)) {
+        .ok($p) => true,
+        .error($e) => false,
+    };
+}
+
+#[group: "unit"]
+test service_names_are_lower_case_words_of_at_most_64_bytes
+{
+    expect(Directory::valid('billing'))->yes();
+    expect(Directory::valid('web-1.eu_west'))->yes();
+    expect(Directory::valid('9lives'))->yes();
+    expect(Directory::valid(str::repeat('a', 64)))->yes();
+    expect(Directory::valid(str::repeat('a', 65)))->no();
+    expect(Directory::valid(''))->no();
+    expect(Directory::valid('.hidden'))->no();
+    expect(Directory::valid('-dash'))->no();
+    expect(Directory::valid('Billing'))->no();
+    expect(Directory::valid('two words'))->no();
+    expect(Directory::valid('../etc'))->no();
+    expect(Directory::valid('a/b'))->no();
+}
+
+#[group: "unit"]
+test subjects_name_a_user_a_service_or_nothing
+{
+    expect(who(Subject::parse('u:7')))->is('user 7');
+    expect(Subject::parse('s:12')->service() ?? 0)->is(12);
+    expect(Subject::parse('u:7')->service() == null)->yes();
+    expect(who(Subject::parse('u:')))->is('unknown');
+    expect(who(Subject::parse('u:abc')))->is('unknown');
+    expect(who(Subject::parse('x:1')))->is('unknown');
+    expect(who(Subject::parse('')))->is('unknown');
+    expect(who(Subject::parse(Subject::ofUser(42))))->is('user 42');
+    expect(who(Subject::parse(Subject::ofService(3))))->is('service 3');
+}
+
+#[group: "unit"]
+test a_cursor_reads_back_what_it_wrote_and_nothing_else
+{
+    Cursor $c = Cursor(1765000000123456789, 4711);
+    Cursor $back = Cursor::parse($c->text()) ?? Cursor(0, 0);
+    expect($back->t)->is(1765000000123456789);
+    expect($back->seq)->is(4711 as uint64);
+    expect(Cursor::parse('') == null)->yes();
+    expect(Cursor::parse('12') == null)->yes();
+    expect(Cursor::parse('1.2.3') == null)->yes();
+    expect(Cursor::parse('a.b') == null)->yes();
+    expect(Cursor::parse('1.') == null)->yes();
+}
+
+#[group: "unit"]
+test a_block_header_is_never_read_from_garbage
+{
+    BlockHeader $h = BlockHeader();
+    $h->count = 3;
+    $h->service = 2;
+    $h->id = 99;
+    $h->firstSeq = 10;
+    $h->lastSeq = 12;
+    string $bytes = $h->encode();
+    expect($bytes->size())->is(BlockHeader::SIZE);
+    BlockHeader $back = BlockHeader::decode($bytes) ?? BlockHeader();
+    expect($back->id)->is(99 as uint64);
+    expect($back->lastSeq)->is(12 as uint64);
+    // too short, all zeros, one byte changed anywhere
+    expect(BlockHeader::decode(string($bytes->sub(0, 95))) == null)->yes();
+    expect(BlockHeader::decode(str::repeat("\0", 96)) == null)->yes();
+    usize $i = 0;
+    while ($i < BlockHeader::SIZE) {
+        string $bent = string($bytes->sub(0, $i));
+        $bent->push(($bytes->byte($i) ^ 1) as uint8);
+        $bent->append(string($bytes->sub($i + 1, $bytes->size() - $i - 1)));
+        expect(BlockHeader::decode($bent) == null)->yes();
+        $i = $i + 7;
+    }
+}
+
+#[group: "unit"]
+test times_parse_with_offsets_and_fractions_and_nothing_vaguer
+{
+    int64 $utc = Clock::parse('2026-12-17T10:00:00Z') ?? 0;
+    expect(Clock::parse('2026-12-17T12:00:00+02:00') ?? 0)->is($utc);
+    expect(Clock::parse('2026-12-17T05:30:00-04:30') ?? 0)->is($utc);
+    expect((Clock::parse('2026-12-17T10:00:00.5Z') ?? 0) - $utc)->is(500000000);
+    expect((Clock::parse('2026-12-17T10:00:00.000000001Z') ?? 0) - $utc)->is(1);
+    expect(Clock::format($utc))->is('2026-12-17T10:00:00Z');
+    expect(Clock::parse('2026-12-17') == null)->yes();
+    expect(Clock::parse('yesterday at noon') == null)->yes();
+    expect(Clock::parse('2026-13-17T10:00:00Z') == null)->yes();
+}
+
+#[group: "unit"]
+test redaction_rules_say_what_is_wrong_with_them
+{
+    expect(rules('[]'))->is('ok');
+    expect(rules('[{"pattern":"card=[0-9]+","replace":"card=***"}]'))->is('ok');
+    expect(rules('{') != 'ok')->yes();
+    expect(rules('{"pattern":"x"}') != 'ok')->yes();
+    expect(rules('[{"replace":"x"}]') != 'ok')->yes();
+    expect(rules('[{"pattern":"x"},{"pattern":""}]'))->has('1');
+    expect(rules('[{"pattern":"(("}]') != 'ok')->yes();
+}
+
+#[group: "unit"]
+test a_body_that_is_no_batch_says_why
+{
+    expect(batch('{'))->no();
+    expect(batch('"text"'))->no();
+    expect(batch('{"events":"no"}'))->no();
+    expect(batch('{"events":[7]}'))->no();
+    expect(batch('{"events":[{"msg":"x","t":"later"}]}'))->no();
+    expect(batch('{"events":[]}'))->yes();
+    expect(batch('[{"msg":"bare"}]'))->yes();
+}

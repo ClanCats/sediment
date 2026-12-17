@@ -1,0 +1,187 @@
+/**
+ * The command line: `user:create` and `token:create` with their refusals, `backup` and `restore`,
+ * `check` finding a missing segment file, `rebuild-catalog` refusing beside a running server,
+ * `bench` on a file, and every command but `rebuild-catalog` refusing a damaged catalog.
+ */
+
+use std::fs;
+use ecotest::expect;
+
+internal struct Cli
+{
+    /**
+     * `sediment <args...>` on `$w`'s folder and settings: its exit code.
+     */
+    public static function run(World $w, const array<string>& $args) : int32
+    {
+        string $env = '';
+        foreach ($w->vars as $k => const &$v) {
+            $env->append("{$k}={$v}\n");
+        }
+        fs::path $file = $w->data / 'cli.env';
+        guard fs::writefile($file, $env);
+        array<string> $argv = ['sediment'];
+        foreach ($args as const &$a) {
+            $argv[] = $a;
+        }
+        $argv[] = '--env-file';
+        $argv[] = $file->string();
+        return nexus::Console::run(Sediment::extensions(), $argv);
+    }
+
+    /**
+     * A folder of its own next to `$w`'s data folder, not made yet.
+     */
+    public static function beside(World $w, const string& $name) : fs::path
+    {
+        return $w->data->dirname() / $name;
+    }
+}
+
+#[group: "integration"]
+test user_create_makes_users_once_and_refuses_unknown_services
+{
+    $old = World();
+    $old->shut();
+    array<string> $admin = ['user:create', '--email', 'cli@example.com', '--password', 'cli password 12', '--admin'];
+    expect(Cli::run($old, $admin))->is(0);
+    expect(Cli::run($old, $admin) != 0)->yes();
+    array<string> $scoped = ['user:create', '--email', 'scoped@example.com', '--password', 'cli password 12', '--scope', 'nope'];
+    expect(Cli::run($old, $scoped))->is(1);
+    array<string> $short = ['user:create', '--email', 'short@example.com', '--password', 'short'];
+    expect(Cli::run($old, $short) != 0)->yes();
+    // the user made on the command line signs in on the server
+    $w = World(reboot: $old);
+    $w->app->api()->post('/api/auth/login', json: '{"email":"cli@example.com","password":"cli password 12"}')->status(200);
+    $w->app->api()->post('/api/auth/login', json: '{"email":"scoped@example.com","password":"cli password 12"}')->status(401);
+    $w->stop();
+}
+
+#[group: "integration"]
+test token_create_makes_ingest_and_personal_tokens
+{
+    $old = World();
+    $old->shut();
+    array<string> $neither = ['token:create'];
+    expect(Cli::run($old, $neither))->is(2);
+    array<string> $both = ['token:create', '--service', 'search', '--user', 'admin@example.com'];
+    expect(Cli::run($old, $both))->is(2);
+    array<string> $nobody = ['token:create', '--user', 'nobody@example.com'];
+    expect(Cli::run($old, $nobody))->is(1);
+    array<string> $service = ['token:create', '--service', 'search', '--name', 'search-prod'];
+    expect(Cli::run($old, $service))->is(0);
+    array<string> $bad = ['token:create', '--service', 'Bad Name'];
+    expect(Cli::run($old, $bad) != 0)->yes();
+    array<string> $personal = ['token:create', '--user', 'admin@example.com', '--name', 'script'];
+    expect(Cli::run($old, $personal))->is(0);
+    $w = World(reboot: $old);
+    // the service a key was made for exists, and the key is listed under its name
+    $w->api->get('/api/admin/keys')->status(200)->has('search-prod');
+    $w->api->get('/api/tokens')->status(200)->has('"name":"script"');
+    $w->stop();
+}
+
+#[group: "integration"]
+test backup_and_restore_on_the_command_line_say_what_is_missing
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"kept"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->stop();
+    array<string> $noDir = ['backup'];
+    // a required argument left out is refused before the command runs
+    expect(Cli::run($w, $noDir) != 0)->yes();
+    fs::path $b = Cli::beside($w, 'backup');
+    array<string> $backup = ['backup', $b->string()];
+    expect(Cli::run($w, $backup))->is(0);
+    // a backup goes into a new or empty folder only
+    expect(Cli::run($w, $backup))->is(1);
+    array<string> $half = ['restore', $b->string()];
+    expect(Cli::run($w, $half) != 0)->yes();
+    fs::path $r = Cli::beside($w, 'restored');
+    array<string> $restore = ['restore', $b->string(), $r->string()];
+    expect(Cli::run($w, $restore))->is(0);
+    expect(fs::exists($r / 'catalog.sqlite')->or(false))->yes();
+    expect(Cli::run($w, $restore))->is(1);
+    array<string> $missing = ['restore', (Cli::beside($w, 'no-such-backup'))->string(), (Cli::beside($w, 'r2'))->string()];
+    expect(Cli::run($w, $missing))->is(1);
+}
+
+#[group: "integration"]
+test check_fails_when_a_segment_file_is_gone
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"one"},{"msg":"two"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    fs::path $dir = $w->data / 'segments' / "{$w->service('billing')}";
+    $w->shut();
+    array<string> $check = ['check'];
+    expect(Cli::run($w, $check))->is(0);
+    string $seg = '';
+    $d = guard fs::opendir($dir) else {
+        die('no segment folder');
+    };
+    foreach ($d as const &$e) {
+        string $name = "{$e->name()}";
+        if ($name->ends('.seg')) {
+            $seg = $name;
+        }
+    }
+    expect($seg->empty())->no();
+    guard fs::remove($dir / $seg);
+    expect(Cli::run($w, $check))->is(1);
+}
+
+#[group: "integration"]
+test rebuild_catalog_refuses_while_the_server_runs
+{
+    $w = World();
+    $w->send('{"events":[{"msg":"x"}]}');
+    array<string> $rebuild = ['rebuild-catalog'];
+    // the running engine holds the data folder's lock
+    expect(Cli::run($w, $rebuild))->is(1);
+    $w->shut();
+    expect(Cli::run($w, $rebuild))->is(0);
+}
+
+#[group: "integration"]
+test bench_measures_a_file_of_events
+{
+    $w = World();
+    $w->stop();
+    string $lines = '';
+    int32 $i = 0;
+    while ($i < 300) {
+        $lines->append("{\"t\":\"2026-12-17T10:00:00Z\",\"level\":\"info\",\"msg\":\"GET /api/items/{$i} 200 in {$i} ms\",\"attrs\":{\"user\":{$i}}}\n");
+        $i++;
+    }
+    fs::path $file = Cli::beside($w, 'events.ndjson');
+    guard fs::writefile($file, $lines);
+    array<string> $bench = ['bench', $file->string(), '--blocks', '64k', '--levels', '1', '--json'];
+    expect(Cli::run($w, $bench))->is(0);
+    array<string> $nothing = ['bench'];
+    expect(Cli::run($w, $nothing))->is(2);
+    array<string> $badSize = ['bench', $file->string(), '--blocks', 'huge'];
+    expect(Cli::run($w, $badSize))->is(2);
+}
+
+#[group: "integration"]
+test commands_refuse_a_damaged_catalog_but_rebuild_it
+{
+    $w = World();
+    int64 $last = $w->send('{"events":[{"msg":"x"}]}')->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->shut();
+    fs::path $catalog = $w->data / 'catalog.sqlite';
+    guard fs::writefile($catalog, str::repeat('not a database ', 400));
+    fs::remove($w->data / 'catalog.sqlite-wal');
+    fs::remove($w->data / 'catalog.sqlite-shm');
+    array<string> $user = ['user:create', '--email', 'x@example.com', '--password', 'cli password 12'];
+    expect(Cli::run($w, $user))->is(1);
+    array<string> $token = ['token:create', '--service', 'billing'];
+    expect(Cli::run($w, $token))->is(1);
+    array<string> $rebuild = ['rebuild-catalog'];
+    expect(Cli::run($w, $rebuild))->is(0);
+    array<string> $check = ['check'];
+    expect(Cli::run($w, $check))->is(0);
+}
