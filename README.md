@@ -19,6 +19,20 @@ A compression-first log server. Your apps send it batches over HTTP, it keeps mo
 
 **Documentation: [clancats.github.io/sediment](https://clancats.github.io/sediment)** (also readable right here in [`docs/guide/`](docs/guide/index.md)).
 
+## How small?
+
+Thirty days of Monolog error logs from five production instances of a PHP web app: 167,533 errors, a quarter of them over 10 KB each, 1.48 GiB of text.
+
+| Stored as | Size | Smaller by | Searchable |
+|---|--:|--:|:-:|
+| Log files | 1.48 GiB | 1× | |
+| `gzip -9` | 94.2 MiB | 16× | no |
+| `zstd -19` | 5.5 MiB | 278× | no |
+| **sediment**, as written | **7.6 MiB** | **199×** | yes |
+| **sediment**, after nightly compaction | **5.8 MiB** | **262×** | yes |
+
+sediment keeps each instance as a service, cut into blocks that can each be read on their own, and its sizes include every block's Bloom filter. One `zstd -19` stream over a whole file is a little smaller still, but to find one error in it you unpack all of it. To see what your own logs would do, run [`sediment bench`](docs/guide/commands.md#bench) on a service or a file of events. It changes nothing.
+
 ## Install
 
 On a Linux server (amd64 or arm64, glibc: Debian 12+, Ubuntu 22.04+, Fedora, RHEL 10), as root:
