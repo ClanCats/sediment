@@ -5,7 +5,7 @@
 
 use ecotest::expect;
 use Sediment::Filter::Regex;
-use Sediment::Ingester::{Extract, Files, Format, Reader, Record, Shape, Ship};
+use Sediment::Ingester::{Extract, Files, Format, Options, Reader, Record, Shape, Ship, Spot, State};
 
 internal function attr(const json::Value& $e, const string& $key) : string
 {
@@ -143,4 +143,103 @@ test extract_rules_lift_attributes_out_of_the_message
     json::Value $attrs = $e->get('attrs') ?? json::object();
     expect($attrs->get('campaign')?->asInt() ?? 0)->is(58397 as int64);
     expect($attrs->get('task')?->asInt() ?? 0)->is(1587314 as int64);
+}
+
+internal function refusal(const array<string>& $args) : string
+{
+    return match (Options::parse($args)) {
+        .ok($o) => 'ok',
+        .error($why) => $why,
+    };
+}
+
+internal function options(const array<string>& $args) : Options
+{
+    return match (Options::parse($args)) {
+        .ok($o) => $o,
+        .error($why) => {
+            die("options refused: {$why}");
+        },
+    };
+}
+
+test options_say_what_is_wrong_with_them
+{
+    array<string> $none = [];
+    expect(refusal($none))->has('give a mode');
+    expect(refusal(['tail', 'a.log']))->has("unknown mode 'tail'");
+    expect(refusal(['send', '--dry-run']))->has('send needs at least one file');
+    expect(refusal(['send', '--dry-run', 'a.log', '--format']))->has('--format needs a value');
+    expect(refusal(['send', '--dry-run', '--format', 'xml', 'a.log']))->has("not 'xml'");
+    expect(refusal(['send', '--dry-run', '--join', 'some', 'a.log']))->has('--join is auto or none');
+    expect(refusal(['send', '--dry-run', '--filter', 'loud', 'a.log']))->has('--filter is off, quick or heavy');
+    expect(refusal(['send', '--dry-run', '--resource', 'novalue', 'a.log']))->has('--resource takes key=value');
+    expect(refusal(['send', '--dry-run', '--extract', 'x=((', 'a.log']))->has('--extract x:');
+    expect(refusal(['follow', '--dry-run', '--from', 'middle', 'a.log']))->has('--from is start or end');
+    expect(refusal(['send', '--dry-run', '--batch-bytes', 'lots', 'a.log']))->has('is a number');
+    expect(refusal(['send', '--dry-run', '--batch-bytes', '10', 'a.log']))->has('1024 to 8000000');
+    expect(refusal(['send', '--dry-run', '--colour', 'red', 'a.log']))->has('unknown option --colour');
+    // a pipe reads stdin, so it needs no file
+    expect(refusal(['pipe', '--dry-run']))->is('ok');
+}
+
+test options_read_resources_as_numbers_where_they_are
+{
+    Options $o = options(['send', '--dry-run', '--resource', 'env=prod', '--resource', 'build=42', '--resource', 'url=a=b', '--instance', 'web-3', '--filter', 'HEAVY', '--join', 'none', 'a.log', 'b.log']);
+    expect(json::dump($o->resource))->is('{"env":"prod","build":42,"url":"a=b"}');
+    expect($o->instance)->is('web-3');
+    expect($o->filter == Sediment::Filter::Level::heavy)->yes();
+    expect($o->join)->no();
+    expect(str::join($o->paths, ' '))->is('a.log b.log');
+    // without --instance, the host name
+    expect(options(['pipe', '--dry-run'])->instance->empty())->no();
+}
+
+test an_event_is_filtered_before_it_leaves_and_cut_when_too_big
+{
+    Options $o = options(['pipe', '--dry-run', '--filter', 'heavy', '--format', 'json']);
+    $ship = Ship($o);
+    string $line = $ship->encode(Record('{"level":"error","msg":"GET /x?access_token=abc123def456 failed","password":"hunter2","user":7}', 0));
+    expect($line->contains('abc123def456'))->no();
+    expect($line->contains('hunter2'))->no();
+    expect($line->contains('"user":7'))->yes();
+    // off keeps everything
+    Options $off = options(['pipe', '--dry-run', '--filter', 'off', '--format', 'json']);
+    expect(Ship($off)->encode(Record('{"msg":"x","password":"hunter2"}', 0))->contains('hunter2'))->yes();
+    // an event over the server's limit has its message cut, and says so
+    string $huge = str::repeat('y', Ship::MAX_EVENT + 5000);
+    string $big = Ship($off)->encode(Record("{\"msg\":\"{$huge}\"}", 0));
+    expect($big->size() <= Ship::MAX_EVENT + 200)->yes();
+    expect($big->contains('cut by sediment-ingest'))->yes();
+    // the resource names the instance and the file
+    expect($ship->resource('/var/log/app.log')->contains('"log.file":"/var/log/app.log"'))->yes();
+    expect($ship->resource('')->contains('log.file'))->no();
+}
+
+test a_state_file_that_is_damaged_starts_over_and_a_saved_one_reads_back
+{
+    std::fs::path $dir = guard std::fs::tempdir() else {
+        die('no temp folder');
+    };
+    std::fs::path $bad = $dir / 'bad.json';
+    guard std::fs::writefile($bad, '{"files": [not json');
+    expect(State::load($bad)->files->count())->is(0 as usize);
+    std::fs::path $odd = $dir / 'odd.json';
+    guard std::fs::writefile($odd, '{"files": [1, 2]}');
+    expect(State::load($odd)->files->count())->is(0 as usize);
+    std::fs::path $good = $dir / 'nested' / 'state.json';
+    State $s = State($good);
+    Spot $spot = Spot('/var/log/a.log');
+    $spot->offset = 4096;
+    $spot->gen = 2;
+    $spot->inflight = 8192;
+    $s->files['1:42'] = $spot;
+    $s->save();
+    State $back = State::load($good);
+    expect($back->files->count())->is(1 as usize);
+    Spot $read = $back->files->get('1:42');
+    expect($read->path)->is('/var/log/a.log');
+    expect($read->offset)->is(4096 as int64);
+    expect($read->gen)->is(2 as int64);
+    expect($read->inflight)->is(8192 as int64);
 }

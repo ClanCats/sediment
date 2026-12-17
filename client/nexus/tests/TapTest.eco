@@ -19,3 +19,39 @@ test an_entry_becomes_an_event_with_req_as_its_trace
     Event $ev = Tap::event($e);
     expect($ev->json(Filter(.quick), 0))->is('{"t":1797415200123000000,"level":"warn","msg":"request failed","trace":"3f9a","attrs":{"status":503,"took":1.5,"ok":false,"body":{"a":1}}}');
 }
+
+test every_field_type_keeps_its_json_type_and_bad_raw_json_stays_text
+{
+    expect(json::dump(Tap::value(.uint(18446744073709551))))->is('18446744073709551');
+    expect(json::dump(Tap::value(.str('a "quoted" word'))))->is('"a \\"quoted\\" word"');
+    expect(json::dump(Tap::value(.raw('[1,2,{"b":null}]'))))->is('[1,2,{"b":null}]');
+    expect(json::dump(Tap::value(.raw('{not json'))))->is('"{not json"');
+    // durations and times as the text nexus writes for them
+    nexus::log::Value $took = .duration(std::time::duration::millis(1500));
+    expect(json::dump(Tap::value($took)))->is("\"{$took->text()}\"");
+    nexus::log::Value $at = .time(std::time::timestamp::from_unix_millis(1797415200123));
+    expect(json::dump(Tap::value($at)))->is("\"{$at->text()}\"");
+    expect($at->text()->starts('2026-12-16T10:00:00.123'))->yes();
+}
+
+test entries_below_the_least_level_are_not_shipped
+{
+    Sediment::Client::Options $o = Sediment::Client::Options('http://127.0.0.1:1', 'sed_x');
+    $o->flushAfter = .millis(10);
+    $o->timeout = .millis(200);
+    Sediment::Client::Client $c = Sediment::Client::Client($o);
+    Tap $tap = Tap($c, .warn);
+    nexus::log::Fields $none = nexus::log::Fields();
+    $tap->write(nexus::log::Entry(std::time::timestamp::now(), .info, 'too quiet', null, $none));
+    $tap->write(nexus::log::Entry(std::time::timestamp::now(), .debug, 'quieter', null, $none));
+    std::thread::sleep(100);
+    expect($c->stats()->queuedBytes)->is(0 as int64);
+    $tap->write(nexus::log::Entry(std::time::timestamp::now(), .error, 'shipped', null, $none));
+    int32 $tries = 0;
+    while ($c->stats()->queuedBytes == 0 && $tries < 200) {
+        std::thread::sleep(10);
+        $tries++;
+    }
+    expect($c->stats()->queuedBytes > 0)->yes();
+    $c->close(.millis(100));
+}

@@ -33,6 +33,12 @@ serve
 $SEND "$URL" "$TOKEN" 2000 "" one >/dev/null
 [ "$(count one "2000 2000 True")" = "2000 2000 True" ] || fail "sending while up"
 echo "ok   sent 2000 while up, stored once, masked"
+res=$(curl -s "$URL/api/events?trace=one&limit=1" -H "Authorization: Bearer $USER" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["events"][0]
+print(bool(e.get("instance")), "pid" in e["attrs"], "program" in e["attrs"])')
+[ "$res" = "True True True" ] || fail "the resource did not arrive: $res"
+echo "ok   every event carries the resource: instance, pid and program"
 
 stop
 out=$($SEND "$URL" "$TOKEN" 300 "$T/spool" two 1500 || true)

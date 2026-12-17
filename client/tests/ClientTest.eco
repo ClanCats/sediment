@@ -217,3 +217,59 @@ test the_constructor_takes_the_options_arguments_and_names_the_producer
     expect($c->stats()->queued)->is(0 as int64);
     $c->close(.zero());
 }
+
+internal function outcome(int32 $status, const string& $retryAfter = '') : string
+{
+    return match (Wire::outcome($status, 'body', $retryAfter)) {
+        .sent => 'sent',
+        .refused($why) => "refused {$why}",
+        .retry($why, $after) => "retry {$after->as_millis()}",
+    };
+}
+
+test every_answer_of_the_server_means_sent_refused_or_retry
+{
+    expect(outcome(200))->is('sent');
+    expect(outcome(202))->is('sent');
+    // the batch itself is wrong: sending it again would not help
+    expect(outcome(400))->is('refused 400: body');
+    expect(outcome(413))->is('refused 413: body');
+    expect(outcome(415))->is('refused 415: body');
+    expect(outcome(422))->is('refused 422: body');
+    // the token is being fixed, the service is over its quota, the server is busy or down
+    expect(outcome(401))->is('retry 0');
+    expect(outcome(403))->is('retry 0');
+    expect(outcome(429, '120'))->is('retry 120000');
+    expect(outcome(503, ' 5 '))->is('retry 5000');
+    expect(outcome(503, 'soon'))->is('retry 0');
+    expect(outcome(500))->is('retry 0');
+    expect(outcome(302))->is('retry 0');
+}
+
+test a_spool_folder_with_odd_files_keeps_only_whole_batches
+{
+    fs::path $dir = guard fs::tempdir() else {
+        die('no temp folder');
+    };
+    fs::path $folder = $dir / 'spool';
+    guard fs::mkdir($folder, recursive: true);
+    guard fs::writefile($folder / 'producer', "host-7\n");
+    // a next number that is no number: the batches found say where to go on
+    guard fs::writefile($folder / 'next', 'garbage');
+    guard fs::writefile($folder / '3-2.batch', '{"producer":"host-7","batch":3,"events":[{"msg":"a"},{"msg":"b"}]}');
+    guard fs::writefile($folder / '9-1.batch', '{"producer":"host-7","batch":9,"events":[{"msg":"c"}]}');
+    guard fs::writefile($folder / 'x.batch', '{"events":[]}');
+    guard fs::writefile($folder / '0-1.batch', '{"events":[]}');
+    guard fs::writefile($folder / '5-1.batch', '');
+    guard fs::writefile($folder / 'notes.txt', 'not a batch');
+    $s = Spool($folder);
+    expect($s->producer)->is('host-7');
+    expect($s->count())->is(2 as usize);
+    expect($s->first()->seq)->is(3 as int64);
+    expect($s->first()->count)->is(2 as int64);
+    expect($s->next)->is(10 as int64);
+    // sent, the batch's file goes
+    expect($s->shift())->is(2 as int64);
+    expect(fs::exists($folder / '3-2.batch')->or(true))->no();
+    expect($s->first()->seq)->is(9 as int64);
+}

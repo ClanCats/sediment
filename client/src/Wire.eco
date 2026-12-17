@@ -87,14 +87,22 @@ public struct Wire
         curl::Response $r = guard $http->send($req) else ($e) {
             return .retry("no answer: {$e->message()}", .zero());
         };
-        if ($r->status >= 200 && $r->status < 300) {
+        return Wire::outcome($r->status, $r->body, $r->headers->get('Retry-After') ?? '');
+    }
+
+    /**
+     * What an answer with `$status`, `$body` and the `Retry-After` header `$retryAfter` (seconds,
+     * or empty) means for the batch: see `send`.
+     */
+    public static function outcome(int32 $status, const string& $body, const string& $retryAfter) : Outcome
+    {
+        if ($status >= 200 && $status < 300) {
             return .sent;
         }
-        string $why = "{$r->status}: {$r->body}";
-        if ($r->status == 400 || $r->status == 413 || $r->status == 415 || $r->status == 422) {
+        string $why = "{$status}: {$body}";
+        if ($status == 400 || $status == 413 || $status == 415 || $status == 422) {
             return .refused($why);
         }
-        string $retryAfter = $r->headers->get('Retry-After') ?? '';
         return .retry($why, .secs(str::int(string(str::trim($retryAfter))) ?? 0));
     }
 

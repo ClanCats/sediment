@@ -83,8 +83,50 @@ expect fol-a- 100 "and resends nothing"
 for i in $(seq 1 20); do line ERROR "fol-d-$i" 11; done >>"$work/logs/error-1.log"
 expect fol-d- 20 "a truncated file is read again from its start"
 
+# rotation by rename: what was written before the move is read from the moved file, the new file
+# under the old name from its start
+for i in $(seq 1 15); do line ERROR "rot-a-$i" 12; done >>"$work/logs/error-1.log"
+mv "$work/logs/error-1.log" "$work/logs/error-1.log.1"
+for i in $(seq 1 10); do line ERROR "rot-b-$i" 12; done >"$work/logs/error-1.log"
+expect rot-a- 15 "a file renamed away (logrotate) is read to its end"
+expect rot-b- 10 "and the new file under its name from its start"
+
+# the server goes away while following: lines written meanwhile arrive once it is back
+stop
+for i in $(seq 1 30); do line ERROR "down-$i" 13; done >>"$work/logs/error-1.log"
+sleep 1
+serve
+expect down- 30 "lines written while the server was down arrive once it is back"
+
 kill -TERM $follower; wait $follower || true
 follower=0
+
+# a hard kill in the middle: the batch in flight is sent again and the server drops the copy
+for i in $(seq 1 3000); do line INFO "killed-$i" 14; done >"$work/logs/error-3.log"
+"$ingest" follow --format monolog --batch-bytes 4096 --state "$work/state.json" "$work/logs/error-*.log" 2>>"$work/follow.log" &
+follower=$!
+sleep 0.3
+kill -KILL $follower; wait $follower 2>/dev/null || true
+"$ingest" follow --format monolog --batch-bytes 4096 --state "$work/state.json" "$work/logs/error-*.log" 2>>"$work/follow.log" &
+follower=$!
+expect killed- 3000 "a follower killed with -9 resends only what was in flight, stored once"
+kill -TERM $follower; wait $follower || true
+follower=0
+
+# small batches: one file in many requests, and the second send still stores nothing
+for i in $(seq 1 2000); do line INFO "small-$i" 15; done >"$work/small.log"
+"$ingest" send --format monolog --batch-bytes 2048 "$work/small.log"
+"$ingest" send --format monolog --batch-bytes 2048 "$work/small.log"
+expect small- 2000 "--batch-bytes splits a file into many batches, each stored once"
+
+# JSON lines with --extract and the heavy filter: an attribute from the text, the secret masked
+for i in $(seq 1 5); do echo "{\"level\":\"error\",\"msg\":\"json-x-$i GET /v1/campaigns/58397 failed access_token=abc123def456\"}"; done >"$work/app.json"
+"$ingest" send --format json --filter heavy --extract 'campaign=campaigns/([0-9]+)' "$work/app.json"
+expect json-x- 5 "--format json"
+got=$(curl -sf -G "$URL/api/events" -H "Authorization: Bearer $USER" --data-urlencode service=checked --data-urlencode attr.campaign=58397 --data-urlencode q=json-x- \
+    | python3 -c 'import json,sys; ev=json.load(sys.stdin)["events"]; print(len(ev), any("abc123def456" in e["message"] for e in ev))')
+[ "$got" = "5 False" ] || fail "--extract and --filter heavy: $got"
+echo "ok   --extract lifts campaign out of the text and --filter heavy masks the token"
 
 # pipe: a program's output, copied through with --tee
 teed=$( { for i in $(seq 1 25); do echo "{\"level\":\"info\",\"msg\":\"piped-$i\",\"req\":\"r-$i\"}"; done; } | "$ingest" pipe --tee | wc -l | tr -d ' ')
