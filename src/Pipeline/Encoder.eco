@@ -23,7 +23,7 @@ public struct Encoder
 {
     public static function encode(const Job& $job, int32 $level) : Encoded
     {
-        BlockHeader $h = BlockHeader();
+        $h = BlockHeader();
         $h->codec = RawBlock::CODEC;
         $h->level = $level as uint8;
         $h->count = $job->events->count() as uint32;
@@ -64,7 +64,7 @@ public struct Encoder
                 $payload = $raw;
             },
         };
-        Block $b = Block($h, $payload);
+        $b = Block($h, $payload);
         $b->seal();
         return Encoded($job->service, $job->ordinal, $b);
     }

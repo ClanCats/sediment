@@ -2,12 +2,14 @@ namespace Sediment::Actions::Ingest;
 
 use Sediment::Ingest::{Accepted, IngestError, IngestService, Parse, Parsed};
 use Sediment::Middleware::Producer;
+use Sediment::Native::Gzip;
 
 /**
  * `POST /api/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
  * "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line,
  * producer and batch in `X-Sediment-Producer` and `X-Sediment-Batch`). The answer comes once the
- * batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`.
+ * batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`. A body sent
+ * with `Content-Encoding: gzip` is inflated first, to at most `SEDIMENT_MAX_BATCH` bytes.
  */
 #[nexus::through: ["Sediment::Middleware::RequireProducer"]]
 public class Ingest : nexus::Action
@@ -21,28 +23,41 @@ public class Ingest : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        Producer $who = try $payload->state<Producer>();
+        $who = try $payload->state<Producer>();
         string $type = str::lower($payload->request->contentType());
-        result<Parsed, Sediment::Ingest::ParseError> $parsed = .ok(Parsed());
+        string $encoding = str::lower(str::trim($payload->request->header('Content-Encoding') ?? ''));
+        // copy on write: shares the request's bytes unless inflated
+        string $body = $payload->request->body;
+        if ($encoding == 'gzip' || $encoding == 'x-gzip') {
+            string $inflated = guard Gzip::inflate($payload->request->body, $this->ingest->maxBatch) else ($e) {
+                return .ok(match ($e) {
+                    .tooBig($limit) => nexus::Response(json: json::object(['error' => "{$e}; nothing was stored", 'limit' => $limit as int64]), status: 413),
+                    else => Ingest::refuse(400, "{$e}"),
+                });
+            };
+            $body = mv $inflated;
+        } else if (!$encoding->empty() && $encoding != 'identity') {
+            return .ok(Ingest::refuse(415, "Content-Encoding '{$encoding}' is not taken; send gzip or nothing"));
+        }
+        result<Parsed, Sediment::Ingest::ParseError> $parsed;
         if ($type->contains('ndjson') || $type->contains('text/plain') || $type->contains('jsonlines')) {
-            $parsed = Parse::lines($payload->request->body);
+            $parsed = Parse::lines($body);
         } else {
-            $parsed = Parse::batch($payload->request->body);
+            $parsed = Parse::batch($body);
         }
         Parsed $batch = guard $parsed else ($e) {
             return .ok(Ingest::refuse(400, "{$e}"));
         };
-        string? $producer = $payload->request->header('X-Sediment-Producer');
-        if ($producer != null) {
-            string $p = guard $producer;
-            $batch->producer = $p;
-        }
+        $batch->producer = $payload->request->header('X-Sediment-Producer') ?? $batch->producer;
         string? $number = $payload->request->header('X-Sediment-Batch');
         if ($number != null) {
             string $n = guard $number;
-            $batch->batch = str::int($n) ?? 0;
+            int64 $parsedBatch = guard str::int($n) else {
+                return .ok(Ingest::refuse(400, "X-Sediment-Batch '{$n}' is not a number"));
+            };
+            $batch->batch = $parsedBatch;
         }
-        Accepted $a = guard $this->ingest->accept($who->service, mv $batch) else ($e) {
+        $a = guard $this->ingest->accept($who->service, mv $batch) else ($e) {
             return .ok(match ($e) {
                 .tooLarge($index, $size, $limit) => nexus::Response(json: json::object(['error' => "event {$index} is {$size} bytes, more than the {$limit} taken; nothing was stored", 'index' => $index, 'limit' => $limit]), status: 413),
                 .bad($why) => Ingest::refuse(400, $why),
@@ -66,7 +81,7 @@ public class Ingest : nexus::Action
 
     private static function later(int64 $secs, const string& $why) : nexus::Response
     {
-        nexus::Response $r = nexus::Response(json: json::object(['error' => $why]), status: 503);
+        $r = nexus::Response(json: json::object(['error' => $why]), status: 503);
         $r->header('Retry-After', "{$secs}");
         return $r;
     }

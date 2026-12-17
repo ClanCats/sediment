@@ -2,7 +2,26 @@ namespace Sediment::Actions::Services;
 
 use Sediment::Catalog::Catalog;
 use Sediment::Middleware::Caller;
+use Sediment::Query::Render;
 use Sediment::Services::{Directory, Service};
+use Sediment::Store::BlockHeader;
+
+/**
+ * What one service has stored.
+ */
+internal struct Volume
+{
+    public int64 $service;
+    public int64 $events = 0;
+    public int64 $raw = 0;
+    public int64 $stored = 0;
+    public int64 $blocks = 0;
+
+    /**
+     * The newest event's time; null with no blocks.
+     */
+    public int64? $last = null;
+}
 
 /**
  * `GET /api/services`: the services this user sees, with what they sent and what it takes on
@@ -23,8 +42,8 @@ public class ListServices : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        json::Value $out = try ListServices::list($this->directory, $this->catalog, $c);
+        $c = try $payload->state<Caller>();
+        $out = try ListServices::list($this->directory, $this->catalog, $c);
         return .ok(nexus::Response(json: json::object(['services' => $out])));
     }
 
@@ -34,38 +53,31 @@ public class ListServices : nexus::Action
      */
     public static function list(Directory $directory, Catalog $catalog, const Caller& $c) : result<json::Value, nexus::Problem>
     {
-        array<Service> $all = guard $directory->all() else ($e) {
-            return .error(.server($e));
-        };
+        array<Service> $all = try $directory->all();
+        // one pass over the blocks for every service, not a query each; stored bytes count every
+        // block's header too
+        array<sqlite::Value> $header = [.int(BlockHeader::SIZE as int64)];
+        array<Volume> $volumes = try $catalog->rows<Volume>('SELECT service_id, COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + ?), 0), COUNT(*), MAX(max_t) FROM blocks GROUP BY service_id', $header, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5)));
+        $byService = map<int64, Volume>();
+        foreach ($volumes as const &$v) {
+            $byService[$v->service] = $v;
+        }
         json::Value $out = json::arr();
         foreach ($all as const &$s) {
             if (!$c->sees($s->id)) {
                 continue;
             }
+            $v = Volume($s->id);
+            if ($byService->has($s->id)) {
+                $v = $byService->get($s->id);
+            }
             json::Value $o = $s->toJson();
-            array<sqlite::Value> $args = [.int($s->id)];
-            sqlite::Statement $st = guard $catalog->select('SELECT COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + 96), 0), MAX(max_t), COUNT(*) FROM blocks WHERE service_id = ?', $args) else ($e) {
-                return .error(.server($e));
-            };
-            Catalog::next($st);
-            int64 $raw = $st->int(1) ?? 0;
-            int64 $stored = $st->int(2) ?? 0;
-            $o['events'] = $st->int(0) ?? 0;
-            $o['raw_bytes'] = $raw;
-            $o['stored_bytes'] = $stored;
-            $o['blocks'] = $st->int(4) ?? 0;
-            if ($stored > 0) {
-                $o['ratio'] = ($raw as float64) / ($stored as float64);
-            } else {
-                $o['ratio'] = json::Value::nil();
-            }
-            int64? $last = $st->int(3);
-            if ($last != null) {
-                int64 $l = guard $last;
-                $o['last_event'] = Sediment::Codec::Clock::format($l);
-            } else {
-                $o['last_event'] = json::Value::nil();
-            }
+            $o['events'] = $v->events;
+            $o['raw_bytes'] = $v->raw;
+            $o['stored_bytes'] = $v->stored;
+            $o['blocks'] = $v->blocks;
+            $o['ratio'] = Render::ratio($v->raw, $v->stored);
+            $o['last_event'] = Render::moment($v->last);
             $out[] = $o;
         }
         return .ok($out);

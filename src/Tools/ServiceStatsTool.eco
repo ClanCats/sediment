@@ -2,6 +2,7 @@ namespace Sediment::Tools;
 
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
+use Sediment::Query::{Params, Render};
 use Sediment::Middleware::Caller;
 use Sediment::Services::{Directory, Service};
 
@@ -22,8 +23,8 @@ public class ServiceStatsTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, StatsArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        json::Value $out = try ServiceStatsTool::daily($this->directory, $this->catalog, $c, $in->service, $in->days);
+        $c = try $payload->state<Caller>();
+        $out = try ServiceStatsTool::daily($this->directory, $this->catalog, $c, $in->service, $in->days);
         return .ok(nexus::Response(json: $out));
     }
 
@@ -32,26 +33,22 @@ public class ServiceStatsTool : nexus::mcp::Tool
      */
     public static function daily(Directory $directory, Catalog $catalog, const Caller& $c, const string& $name, int64 $days) : result<json::Value, nexus::Problem>
     {
-        Service $s = guard $directory->named($name) else {
+        $s = guard $directory->named($name) else {
             return .error(.notFound("service {$name}"));
         };
         if (!$c->sees($s->id)) {
             return .error(.forbidden('you may not read this service'));
         }
-        int64 $n = SearchLogsTool::clamp($days, 90);
-        string $since = Clock::day(Clock::now() - ($n - 1) * 86400000000000);
+        int64 $n = Params::clamp($days, 1, 90);
+        string $since = Clock::day(Clock::now() - ($n - 1) * Clock::DAY);
         array<sqlite::Value> $args = [.int($s->id), .text($since)];
-        sqlite::Statement $st = guard $catalog->select('SELECT day, events, raw_bytes, stored_bytes, rejected, redactions, expired_bytes FROM stats_daily WHERE service_id = ? AND day >= ? ORDER BY day DESC', $args) else ($e) {
-            return .error(.server($e));
-        };
+        $st = try $catalog->select('SELECT day, events, raw_bytes, stored_bytes, rejected, redactions, expired_bytes FROM stats_daily WHERE service_id = ? AND day >= ? ORDER BY day DESC', $args);
         json::Value $rows = json::arr();
         int64 $events = 0;
         int64 $raw = 0;
         int64 $stored = 0;
         while (true) {
-            bool $row = guard Catalog::next($st) else ($e) {
-                return .error(.server($e));
-            };
+            bool $row = try Catalog::next($st);
             if (!$row) {
                 break;
             }
@@ -74,11 +71,7 @@ public class ServiceStatsTool : nexus::mcp::Tool
         $out['events'] = $events;
         $out['raw_bytes'] = $raw;
         $out['stored_bytes'] = $stored;
-        if ($stored > 0) {
-            $out['ratio'] = ($raw as float64) / ($stored as float64);
-        } else {
-            $out['ratio'] = json::Value::nil();
-        }
+        $out['ratio'] = Render::ratio($raw, $stored);
         return .ok($out);
     }
 }

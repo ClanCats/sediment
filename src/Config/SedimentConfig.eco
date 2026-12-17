@@ -84,7 +84,13 @@ public struct SedimentConfig
     public int64 $maxEvent = 1048576;
 
     #[nexus::env: 'MAX_BATCH']
-    public int64 $maxBatch = 8388608;
+    public int64 $maxBatch = SedimentConfig::BATCH;
+
+    /**
+     * The largest batch taken when `SEDIMENT_MAX_BATCH` says nothing: 8 MiB, the same as nexus's
+     * own body limit.
+     */
+    public const int64 BATCH = 8388608;
 
     /**
      * How long a producer's batch numbers are remembered, so a retry inside this window is
@@ -127,6 +133,20 @@ public struct SedimentConfig
      */
     #[nexus::env: 'TAIL_BYTES']
     public int64 $tailBytes = 67108864;
+
+    /**
+     * Where the line intake listens for producers that keep a TCP connection open and write
+     * `<ingest token> <event>` lines (Monolog's `LogEntriesHandler`), such as `127.0.0.1:3291`.
+     * Empty leaves it off. Plain TCP: put TLS in front of it.
+     */
+    #[nexus::env]
+    public string $intake = '';
+
+    /**
+     * The most connections the line intake keeps open at once; more are closed as they come.
+     */
+    #[nexus::env: 'INTAKE_CONNS']
+    public int64 $intakeConns = 1024;
 
     /**
      * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `before-catalog`,

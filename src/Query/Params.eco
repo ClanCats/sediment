@@ -4,6 +4,27 @@ use Sediment::Codec::{Clock, Severity};
 use Sediment::Services::{Directory, Service};
 
 /**
+ * Why request parameters are not a query; the client's to fix.
+ */
+public enum ParamError
+{
+    case unknownService(string $name);
+
+    /**
+     * Parameter `$param` (`from` or `to`) is not a time.
+     */
+    case badTime(string $param);
+
+    case badSeverity(string $given);
+    case badLimit(string $given);
+
+    /**
+     * The cursor is not one this server gave out.
+     */
+    case badCursor;
+}
+
+/**
  * A query from a request's parameters (or an MCP tool's arguments):
  *
  *   service=billing,web   from=2026-12-16T09:00:00Z | from=15m (ago) | from=<unix>
@@ -12,9 +33,9 @@ use Sediment::Services::{Directory, Service};
  */
 public struct Params
 {
-    public static function query(const nexus::Query& $p, Directory $directory) : result<Query, string>
+    public static function query(const nexus::Query& $p, Directory $directory) : result<Query, ParamError>
     {
-        Query $q = Query();
+        $q = Query();
         string $names = $p->get('service') ?? '';
         if (!$names->empty()) {
             foreach (str::split($names, ',')->owned() as const &$name) {
@@ -22,8 +43,8 @@ public struct Params
                 if ($n->empty()) {
                     continue;
                 }
-                Service $s = guard $directory->named($n) else {
-                    return .error("there is no service '{$n}'");
+                $s = guard $directory->named($n) else {
+                    return .error(.unknownService($n));
                 };
                 $q->services[] = $s->id;
             }
@@ -31,21 +52,21 @@ public struct Params
         string $from = $p->get('from') ?? '';
         if (!$from->empty()) {
             int64 $t = guard Params::time($from) else {
-                return .error("'from' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d");
+                return .error(.badTime('from'));
             };
             $q->from = $t;
         }
         string $to = $p->get('to') ?? '';
         if (!$to->empty()) {
             int64 $t = guard Params::time($to) else {
-                return .error("'to' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d");
+                return .error(.badTime('to'));
             };
             $q->to = $t;
         }
         string $sev = $p->get('sev') ?? $p->get('severity') ?? '';
         if (!$sev->empty()) {
-            Severity $s = guard Severity::parse($sev) else {
-                return .error("'{$sev}' is not a severity: trace, debug, info, warn, error or fatal");
+            $s = guard Severity::parse($sev) else {
+                return .error(.badSeverity($sev));
             };
             $q->severity = $s;
         }
@@ -55,14 +76,14 @@ public struct Params
         string $limit = $p->get('limit') ?? '';
         if (!$limit->empty()) {
             int64 $l = guard str::int($limit) else {
-                return .error("'limit' is a number");
+                return .error(.badLimit($limit));
             };
             $q->limit = $l;
         }
         string $cursor = $p->get('cursor') ?? '';
         if (!$cursor->empty()) {
-            Cursor $c = guard Cursor::parse($cursor) else {
-                return .error("'cursor' is not one this server gave out");
+            $c = guard Cursor::parse($cursor) else {
+                return .error(.badCursor);
             };
             $q->cursor = $c;
         }
@@ -73,6 +94,20 @@ public struct Params
             }
         }
         return .ok($q);
+    }
+
+    /**
+     * `$n` brought into `$least` to `$most`.
+     */
+    public static function clamp(int64 $n, int64 $least, int64 $most) : int64
+    {
+        if ($n < $least) {
+            return $least;
+        }
+        if ($n > $most) {
+            return $most;
+        }
+        return $n;
     }
 
     /**
@@ -109,24 +144,45 @@ public struct Params
         if ($s->size() < 2) {
             return null;
         }
-        uint8 $unit = $s->byte($s->size() - 1);
-        int64? $count = str::int(string($s->sub(0, $s->size() - 1)));
-        if ($count == null) {
+        int64 $c = guard str::int(string($s->sub(0, $s->size() - 1))) else {
             return null;
-        }
-        int64 $c = guard $count;
-        int64 $secs = 0;
-        if ($unit == 115) {
-            $secs = $c;
-        } else if ($unit == 109) {
-            $secs = $c * 60;
-        } else if ($unit == 104) {
-            $secs = $c * 3600;
-        } else if ($unit == 100) {
-            $secs = $c * 86400;
+        };
+        int64 $per = 0;
+        if ($s->ends('s')) {
+            $per = 1;
+        } else if ($s->ends('m')) {
+            $per = 60;
+        } else if ($s->ends('h')) {
+            $per = 3600;
+        } else if ($s->ends('d')) {
+            $per = 86400;
         } else {
             return null;
         }
-        return $secs * 1000000000;
+        return Clock::scaled($c, $per * 1000000000);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Query::ParamError& $e) : string
+{
+    return match ($e) {
+        .unknownService($n) => "there is no service '{$n}'",
+        .badTime($param) => "'{$param}' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d",
+        .badSeverity($given) => "'{$given}' is not a severity: trace, debug, info, warn, error or fatal",
+        .badLimit($given) => "'limit' is a number, not '{$given}'",
+        .badCursor => "'cursor' is not one this server gave out",
+    };
+}
+
+namespace nexus;
+
+extension Problem
+{
+    #[implicit]
+    public static function from(Sediment::Query::ParamError $e) : Problem
+    {
+        return .badRequest("{$e}");
     }
 }

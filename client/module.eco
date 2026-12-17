@@ -1,0 +1,39 @@
+/*
+ * sediment-client: ship log events to a sediment server from any Echo program.
+ *
+ *   $c = Sediment::Client::Client('http://logs:3290', $token, spool: 'var/sediment-spool');
+ *   $c->push(Sediment::Client::Event('info', 'payment done', trace: $requestId));
+ *   ...
+ *   $c->close();   // sends what is left (a few seconds at most), then stops
+ *
+ * Events are batched on a thread of the client's own by size, count and age. A batch keeps its
+ * (producer, batch) number through every retry, so the server stores it once however often it is
+ * sent. While the server is down or busy, batches wait in a bounded spool (on disk with `spool`,
+ * else in memory) and go out oldest first once it answers again; retries back off exponentially
+ * with jitter. Values of secret-looking keys (password, token, authorization, cookie, ...) are
+ * replaced before an event leaves the process.
+ */
+
+#[module: "sediment-client"]
+#[version: "0.1.0"]
+#[epm::echoc: ">=0.18.0"]
+#[epm::license: "MIT"]
+#[epm::description: "Ship log events to a sediment server"]
+
+#[requires: "echolang/libcurl" { version: "^1.0.0" }]
+#[requires: "echolang/libjson" { version: "^0.3.0" }]
+#[requires: "echolang/libcrypto" { version: "^0.3.3" }]
+
+#[sources: "src/*.eco"]
+
+// the nexus extension beside it; `epm install` here installs what both need
+#[workspace: ["nexus"]]
+
+#[target: test] {
+    #[sources: "tests/*.eco"]
+    #[requires: "echolang/ecotest" { version: "^0.3.4" }]
+}
+
+#[target: exe { name: "sediment-send", entry: "examples/send.eco" }] {
+    #[sources: "examples/send.eco"]
+}

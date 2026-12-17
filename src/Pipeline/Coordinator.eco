@@ -2,7 +2,7 @@ namespace Sediment::Pipeline;
 
 use std::fs;
 use std::thread;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 use Sediment::Journal::{Fault, Files, Journal};
 use Sediment::Native::FileError;
@@ -63,7 +63,7 @@ public class Coordinator
         $this->open = $open;
         $this->nextBlock = $nextBlock;
         $this->nextSegment = $nextSegment;
-        thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+        $g = $this->shared->lock();
         $g->value = $progress;
     }
 
@@ -78,19 +78,19 @@ public class Coordinator
     /**
      * How far each service is published, as of now.
      */
-    public function progress() : map<int64, uint64>
+    public const function progress() : map<int64, uint64>
     {
-        thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+        $g = $this->shared->lock();
         return $g->value->clone();
     }
 
-    public function start(thread::receiver<Encoded> $rx) : status<string>
+    public function start(thread::receiver<Encoded> $rx) : status<PipelineError>
     {
         Coordinator $self = $this;
         thread::handle $h = guard thread::spawn(function[$self, mv $rx]() : void {
             $self->loop($rx);
         }) else ($e) {
-            return .error($e->message());
+            return .error(.thread($e->message()));
         };
         $this->worker = $h;
         return .ok;
@@ -101,11 +101,7 @@ public class Coordinator
      */
     public function join() : void
     {
-        thread::handle? $w = $this->worker;
-        if ($w != null) {
-            thread::handle $h = guard $w;
-            $h->join();
-        }
+        $this->worker?->join();
         $this->worker = null;
     }
 
@@ -153,7 +149,7 @@ public class Coordinator
         }
         int64 $service = $e->service;
         int64 $now = Clock::now();
-        OpenSegment $seg = guard $this->segment($service, $now) else ($why) {
+        $seg = guard $this->segment($service, $now) else ($why) {
             $this->halt("no segment for service {$service}: {$why}");
             return;
         };
@@ -178,7 +174,7 @@ public class Coordinator
         string $day = Clock::day($h->minIngest);
         BlockHeader $hc = $e->block->header;
         Catalog $catalog = $this->catalog;
-        status<string> $r = $catalog->transaction(function[$catalog, $hc, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<string> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $hc, $blockId, $segId, $offset, $length, $segSize, $service, $day]() : status<CatalogError> {
             array<sqlite::Value> $row = [
                 .int($blockId), .int($segId), .int($offset), .int($length), .int($service),
                 .int($hc->minT), .int($hc->maxT), .int($hc->minIngest), .int($hc->maxIngest),
@@ -195,21 +191,17 @@ public class Coordinator
             try $catalog->run('INSERT INTO stats_daily (service_id, day, events, raw_bytes, stored_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET events = events + excluded.events, raw_bytes = raw_bytes + excluded.raw_bytes, stored_bytes = stored_bytes + excluded.stored_bytes', $stat);
             return .ok;
         });
-        if ($r->failed()) {
-            string $why = match ($r) {
-                .ok => '',
-                .error($x) => $x,
-            };
+        guard $r else ($why) {
             $this->halt("the catalog did not take the block: {$why}");
             return;
-        }
+        };
         $this->nextBlock = $this->nextBlock + 1;
         if ($this->fault->hit('after-catalog')) {
             return;
         }
         $this->done[$service] = $h->lastSeq;
         {
-            thread::locked<map<int64, uint64>> $g = $this->shared->lock();
+            $g = $this->shared->lock();
             $g->value[$service] = $h->lastSeq;
         }
         $this->files->reclaim($this->done, $this->journal->current());
@@ -220,7 +212,7 @@ public class Coordinator
      * The segment to append service `$service`'s next block to: its open one, unless that one is
      * full or old, in which case it is sealed and a new one made.
      */
-    private function segment(int64 $service, int64 $now) : result<OpenSegment, string>
+    private function segment(int64 $service, int64 $now) : result<OpenSegment, PipelineError>
     {
         if ($this->open->has($service)) {
             OpenSegment $seg = $this->open->get($service);
@@ -232,9 +224,7 @@ public class Coordinator
             $this->open->remove($service);
         }
         int64 $id = $this->nextSegment;
-        OpenSegment $made = guard OpenSegment::create($this->data, $service, $id, $now) else ($e) {
-            return .error("{$e}");
-        };
+        $made = try OpenSegment::create($this->data, $service, $id, $now);
         array<sqlite::Value> $row = [.int($id), .int($service), .text("{$made->path}"), .text('open'), .int($now / 1000000000), .int($made->size())];
         try $this->catalog->write('INSERT INTO segments (id, service_id, path, state, created_at, bytes) VALUES (?, ?, ?, ?, ?, ?)', $row);
         $this->nextSegment = $id + 1;

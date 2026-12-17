@@ -6,6 +6,7 @@ use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Ingest::{IngestService, Producers, Redactor};
+use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::Services::{Directory, Keys, Users};
@@ -14,10 +15,12 @@ use Sediment::Tail::TailFeed;
 /**
  * sediment as an extension: it opens the catalog in the data folder, keeps tokens there, and
  * registers the providers. Under `serve` it starts the engine (recovery first, then the write
- * path), and stops it when the server drains.
+ * path) and, with `SEDIMENT_INTAKE`, the line intake, and stops both when the server drains.
  */
 public class App : nexus::Extension
 {
+    private LineIntake? $intake = null;
+
     public function name() : string
     {
         return 'sediment';
@@ -33,12 +36,12 @@ public class App : nexus::Extension
     {
         $app = nexus::App($s);
         SedimentConfig $config = $app->get<SedimentConfig>();
-        fs::path $data = fs::path($config->data);
-        Catalog $catalog = guard Catalog::open($data / 'catalog.sqlite') else ($e) {
-            return .error(.extension('sediment', $e));
+        $data = fs::path($config->data);
+        $catalog = guard Catalog::open($data / 'catalog.sqlite') else ($e) {
+            return .error(.extension('sediment', "{$e}"));
         };
-        CatalogTokens $tokens = CatalogTokens($catalog);
-        Directory $directory = Directory($catalog);
+        $tokens = CatalogTokens($catalog);
+        $directory = Directory($catalog);
         $s->bind<Catalog>(put: $catalog);
         $s->bind<CatalogTokens>(put: $tokens);
         $s->alias<nexus::auth::TokenStore, CatalogTokens>();
@@ -48,18 +51,20 @@ public class App : nexus::Extension
         $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
         $s->bind<Directory>(put: $directory);
         $s->bind<Keys>(put: Keys($directory, $tokens));
-        Engine $engine = Engine($config);
+        $engine = Engine($config);
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
-        TailFeed $tail = TailFeed($directory, $config->tailBytes);
+        $tail = TailFeed($directory, $config->tailBytes);
         $engine->listen(function[$tail](const array<Sediment::Journal::Record>& $rs) : void {
             $tail->take($rs);
         });
         $s->bind<TailFeed>(put: $tail);
-        $s->bind<IngestService>(put: IngestService($engine, $directory, Producers($catalog), Redactor(), $catalog, $config));
+        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), $catalog, $config);
+        $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
-        if ($http->maxBody == 8388608 && $config->maxBatch > 0) {
+        // still nexus's own default: NEXUS_HTTP_MAX_BODY said nothing
+        if ($http->maxBody == nexus::http::HttpConfig()->maxBody && $config->maxBatch > 0) {
             $http->maxBody = $config->maxBatch as uint64;
             $s->replace<nexus::http::HttpConfig>(put: $http);
         }
@@ -76,14 +81,25 @@ public class App : nexus::Extension
     {
         Engine $engine = $kernel->services->get<Engine>();
         guard $engine->start() else ($e) {
-            return .error(.extension('sediment', $e));
+            return .error(.extension('sediment', "{$e}"));
         };
         $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
+        SedimentConfig $config = $kernel->services->get<SedimentConfig>();
+        if (!$config->intake->empty()) {
+            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<Keys>(), $kernel->log, $config->maxEvent, $config->intakeConns);
+            guard $intake->start($config->intake) else ($e) {
+                return .error(.extension('sediment', $e));
+            };
+            $this->intake = $intake;
+        }
         return .ok;
     }
 
     public function drain(nexus::Kernel $kernel) : void
     {
+        // producers on the line intake first: what they still send goes into the journal
+        $this->intake?->stop();
+        $this->intake = null;
         $kernel->services->get<TailFeed>()->close();
         $kernel->services->get<Engine>()->stop();
     }

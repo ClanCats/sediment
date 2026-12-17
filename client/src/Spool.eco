@@ -1,0 +1,272 @@
+namespace Sediment::Client;
+
+use std::fs;
+
+/**
+ * One batch waiting to be sent.
+ */
+internal struct Batch
+{
+    /**
+     * Its number, which every retry keeps, so the server stores it once.
+     */
+    public int64 $seq;
+
+    /**
+     * How many events it holds.
+     */
+    public int64 $count;
+
+    /**
+     * The request body, as the ingest API takes it.
+     */
+    public string $body;
+
+    /**
+     * The file it is kept in; null in memory.
+     */
+    public fs::path? $file = null;
+}
+
+/**
+ * The batches waiting to be sent, oldest first.
+ * With a folder they are files (`<batch>-<count>.batch`) that outlive the process, beside `producer` (this producer's id) and `next` (the next batch number).
+ * So a restarted program goes on sending what it had, and the server still recognises a batch it already stored.
+ * Without a folder they live in memory.
+ * A folder that cannot be created leaves the spool in memory, and a disk write that fails keeps that batch in memory; both are told in `problem`.
+ */
+internal struct Spool
+{
+    /**
+     * This producer's id, as the server's dedup knows it.
+     */
+    public string $producer = '';
+
+    /**
+     * The number the next batch gets.
+     */
+    public int64 $next = 1;
+
+    /**
+     * The bytes of every batch waiting.
+     */
+    public int64 $bytes = 0;
+
+    /**
+     * The number of the batch the sender is trying right now, which a full spool never drops; 0 while none is.
+     */
+    public int64 $sending = 0;
+
+    /**
+     * The last disk operation that failed, for the client to report and clear; empty when none did.
+     */
+    public string $problem = '';
+
+    /**
+     * Where the batches are kept; null in memory.
+     */
+    private fs::path? $folder = null;
+
+    /**
+     * The batches waiting, oldest first.
+     */
+    private array<Batch> $queue = [];
+
+    /**
+     * A spool in memory, with a fresh producer.
+     */
+    public constructor()
+    {
+        $this->producer = Spool::fresh();
+    }
+
+    /**
+     * The spool kept in `$folder`, with what an earlier run left there.
+     */
+    public constructor(const fs::path& $folder)
+    {
+        $this->load($folder);
+    }
+
+    /**
+     * The producer id, the next number and the batches folder `$dir` kept.
+     */
+    private function load(const fs::path& $dir) : void
+    {
+        guard fs::mkdir($dir, recursive: true) else ($e) {
+            $this->problem = "spool folder {$dir}: {$e}, keeping batches in memory";
+            $this->producer = Spool::fresh();
+            return;
+        };
+        $this->folder = $dir;
+        string $known = fs::readfile($dir / 'producer')->or('');
+        string $id = string(str::trim($known));
+        if ($id->empty()) {
+            $id = Spool::fresh();
+            $this->keep(fs::replace($dir / 'producer', $id), 'producer');
+        }
+        $this->producer = $id;
+        int64 $next = str::int(string(str::trim(fs::readfile($dir / 'next')->or('1')))) ?? 1;
+        // what was spooled before, oldest first
+        fs::dir $d = guard fs::opendir($dir) else ($e) {
+            $this->problem = "spool folder {$dir}: {$e}";
+            $this->next = $next;
+            return;
+        };
+        foreach ($d as const &$f) {
+            string $name = $f->name();
+            if (!$name->ends('.batch')) {
+                continue;
+            }
+            string $stem = string($name->sub(0, $name->size() - 6));
+            array<string> $parts = str::split($stem, '-')->owned();
+            if ($parts->count() != 2) {
+                continue;
+            }
+            int64 $seq = str::int($parts[0]) ?? 0;
+            int64 $count = str::int($parts[1]) ?? 0;
+            string $body = fs::readfile($dir / $name)->or('');
+            if ($seq <= 0 || $body->empty()) {
+                continue;
+            }
+            $this->bytes = $this->bytes + ($body->size() as int64);
+            $this->queue[] = Batch($seq, $count, mv $body, $dir / $name);
+            if ($seq >= $next) {
+                $next = $seq + 1;
+            }
+        }
+        $this->queue->sort(by: (const Batch& $a, const Batch& $b) => $a->seq <=> $b->seq);
+        $this->next = $next;
+    }
+
+    /**
+     * A new batch of `$lines` (encoded events): numbered, kept, and queued last.
+     */
+    public function cut(const array<string>& $lines) : void
+    {
+        int64 $seq = $this->next;
+        $this->next = $seq + 1;
+        string $body = '{"producer":';
+        $body->append(json::dump(json::Value::str($this->producer)));
+        $body->append(',"batch":');
+        $body->append("{$seq}");
+        $body->append(',"events":[');
+        $body->append(str::join($lines, ','));
+        $body->append(']}');
+        int64 $count = $lines->count() as int64;
+        fs::path? $file = null;
+        if ($this->folder != null) {
+            fs::path $dir = guard $this->folder;
+            $at = $dir / "{$seq}-{$count}.batch";
+            if ($this->keep(fs::replace($at, $body), "batch {$seq}")) {
+                $file = $at;
+            }
+            $this->keep(fs::replace($dir / 'next', "{$this->next}"), 'next');
+        }
+        $this->bytes = $this->bytes + ($body->size() as int64);
+        $this->queue[] = Batch($seq, $count, mv $body, $file);
+    }
+
+    /**
+     * Whether no batch is waiting.
+     */
+    public const function empty() : bool
+    {
+        return $this->queue->empty();
+    }
+
+    /**
+     * How many batches are waiting.
+     */
+    public const function count() : usize
+    {
+        return $this->queue->count();
+    }
+
+    /**
+     * The oldest batch; the spool must not be empty.
+     */
+    public const function first() : const Batch&
+    {
+        return $this->queue[0];
+    }
+
+    /**
+     * Forgets the oldest batch (sent or refused); answers how many events it held.
+     */
+    public function shift() : int64
+    {
+        if ($this->queue->empty()) {
+            return 0;
+        }
+        return $this->forget(0);
+    }
+
+    /**
+     * Forgets the oldest batch the sender is not trying right now, to make room; answers how many events it held.
+     */
+    public function drop() : int64
+    {
+        usize $i = 0;
+        if (!$this->queue->empty() && $this->queue[0]->seq == $this->sending) {
+            $i = 1;
+        }
+        if ($i >= $this->queue->count()) {
+            return 0;
+        }
+        return $this->forget($i);
+    }
+
+    /**
+     * Removes batch `$i` from the queue and its file from the folder; answers how many events it held.
+     * A file that stays is sent again after a restart, which the server stores once.
+     */
+    private function forget(usize $i) : int64
+    {
+        Batch $b = $this->queue->remove($i);
+        $this->bytes = $this->bytes - ($b->body->size() as int64);
+        fs::path $file = guard $b->file else {
+            return $b->count;
+        };
+        $this->keep(fs::remove($file), "batch {$b->seq}");
+        return $b->count;
+    }
+
+    /**
+     * Whether the disk operation on `$what` went through; when it did not, `problem` says why.
+     */
+    private function keep(status<std::io::ioerror> $done, const string& $what) : bool
+    {
+        guard $done else ($e) {
+            $this->problem = "spool {$what}: {$e}";
+            return false;
+        };
+        return true;
+    }
+
+    /**
+     * Whether removing a file went through; when it did not, `problem` says why.
+     */
+    private function keep(result<bool, std::io::ioerror> $done, const string& $what) : bool
+    {
+        guard $done else ($e) {
+            $this->problem = "spool {$what}: {$e}";
+            return false;
+        };
+        return true;
+    }
+
+    /**
+     * A new producer id: sixteen random hex characters, or time and pid when the system has no randomness to give.
+     */
+    private static function fresh() : string
+    {
+        string $raw = crypto::random(8)->or('');
+        if ($raw->size() == 8) {
+            return crypto::hex($raw);
+        }
+        int64 $now = std::time::timestamp::now()->unix_nanos();
+        int32 $pid = std::env::pid();
+        return "p{$now}-{$pid}";
+    }
+}

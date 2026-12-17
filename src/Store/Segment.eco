@@ -21,7 +21,7 @@ public struct SegmentHeader
 
     public const function encode() : string
     {
-        Out $o = Out();
+        $o = Out();
         $o->raw(SegmentHeader::MAGIC);
         $o->u16(SegmentHeader::VERSION);
         $o->u16(0);
@@ -37,7 +37,7 @@ public struct SegmentHeader
         if ($bytes->size() < SegmentHeader::SIZE || string($bytes->sub(0, 8)) != SegmentHeader::MAGIC) {
             return null;
         }
-        In $in = In($bytes, 8, SegmentHeader::SIZE - 8);
+        $in = In($bytes, 8, SegmentHeader::SIZE - 8);
         uint16 $version = $in->u16();
         $in->u16();
         uint32 $service = $in->u32();
@@ -98,7 +98,7 @@ public class OpenSegment
         fs::path $dir = SegmentPaths::dir($data, $service);
         fs::mkdir($dir, recursive: true);
         fs::path $path = SegmentPaths::file($data, $service, $id);
-        File $f = try File::open($path, .append);
+        $f = try File::open($path, .append);
         string $head = SegmentHeader($service as uint32, $id as uint64, $created)->encode();
         try $f->truncate(0);
         try $f->write($head);
@@ -114,7 +114,7 @@ public class OpenSegment
      */
     public static function reopen(const fs::path& $path, int64 $id, int64 $service, int64 $created, int64 $size) : result<OpenSegment, FileError>
     {
-        File $f = try File::open($path, .append);
+        $f = try File::open($path, .append);
         return .ok(OpenSegment($id, $service, $path, $created, $f, $size));
     }
 
@@ -160,27 +160,25 @@ public struct SegmentReader
      * The block of `$length` bytes at `$offset` in `$file`, checked: its header, its lengths and
      * its payload checksum.
      */
-    public static function block(const File& $file, int64 $offset, int64 $length) : result<Block, string>
+    public static function block(const File& $file, int64 $offset, int64 $length) : result<Block, StoreError>
     {
         if ($length < BlockHeader::SIZE as int64 || $length > 1073741824) {
-            return .error("a block of {$length} bytes at {$offset} cannot be right");
+            return .error(.badLength($file->path, $offset, $length));
         }
-        string $bytes = guard $file->read($offset, $length as usize) else ($e) {
-            return .error("{$e}");
-        };
+        string $bytes = try $file->read($offset, $length as usize);
         if ($bytes->size() as int64 != $length) {
-            return .error("{$file->path} ends inside the block at {$offset}");
+            return .error(.torn($file->path, $offset));
         }
-        BlockHeader $h = guard BlockHeader::decode($bytes) else {
-            return .error("{$file->path} has no valid block header at {$offset}");
+        $h = guard BlockHeader::decode($bytes) else {
+            return .error(.badHeader($file->path, $offset));
         };
         if ($h->length() != $length) {
-            return .error("the block at {$offset} in {$file->path} is {$h->length()} bytes, the catalog says {$length}");
+            return .error(.wrongLength($file->path, $offset, $h->length(), $length));
         }
         string $payload = string($bytes->sub(BlockHeader::SIZE, $h->storedLen as usize));
         string $bloom = string($bytes->sub(BlockHeader::SIZE + ($h->storedLen as usize), $h->bloomLen as usize));
         if (Crc::more(Crc::of($payload), $bloom) != $h->payloadCrc) {
-            return .error("the block at {$offset} in {$file->path} fails its checksum");
+            return .error(.checksum($file->path, $offset));
         }
         return .ok(Block($h, $payload, $bloom));
     }
@@ -190,34 +188,28 @@ public struct SegmentReader
      * check out. Every block before that point is complete and intact; `end` is where it stops.
      * With `$verify` the payloads are checksummed too, not just the headers.
      */
-    public static function scan(const fs::path& $path, bool $verify) : result<Scan, string>
+    public static function scan(const fs::path& $path, bool $verify) : result<Scan, StoreError>
     {
-        File $f = guard File::open($path, .read) else ($e) {
-            return .error("{$e}");
+        $f = try File::open($path, .read);
+        int64 $size = try $f->size();
+        string $head = try $f->read(0, SegmentHeader::SIZE);
+        $h = guard SegmentHeader::decode($head) else {
+            return .error(.notSegment($path));
         };
-        int64 $size = guard $f->size() else ($e) {
-            return .error("{$e}");
-        };
-        string $head = guard $f->read(0, SegmentHeader::SIZE) else ($e) {
-            return .error("{$e}");
-        };
-        SegmentHeader $h = guard SegmentHeader::decode($head) else {
-            return .error("{$path} is not a sediment segment");
-        };
-        Scan $out = Scan($h, [], SegmentHeader::SIZE as int64, $size);
+        $out = Scan($h, [], SegmentHeader::SIZE as int64, $size);
         int64 $at = SegmentHeader::SIZE as int64;
         while ($at + (BlockHeader::SIZE as int64) <= $size) {
             string $bh = guard $f->read($at, BlockHeader::SIZE) else {
                 break;
             };
-            BlockHeader $b = guard BlockHeader::decode($bh) else {
+            $b = guard BlockHeader::decode($bh) else {
                 break;
             };
             if ($at + $b->length() > $size) {
                 break;
             }
             if ($verify) {
-                result<Block, string> $checked = SegmentReader::block($f, $at, $b->length());
+                result<Block, StoreError> $checked = SegmentReader::block($f, $at, $b->length());
                 if ($checked->failed()) {
                     break;
                 }

@@ -1,0 +1,156 @@
+/**
+ * The line intake over real TCP: `<token> <event>` lines from Monolog's JSON and text formats go
+ * into the right service, bad tokens and over-long lines are dropped and counted, a clean stop
+ * commits everything the producers sent, and a sender of too many bad tokens is cut off.
+ */
+
+use std::thread;
+use std::time;
+use ecotest::expect;
+use Sediment::Ingest::IngestService;
+use Sediment::Intake::{IntakeStats, LineIntake};
+use Sediment::Services::Keys;
+
+internal function intake(World $w, int64 $maxEvent) : LineIntake
+{
+    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<Keys>(), $w->app->kernel->log, $maxEvent, 8);
+    guard $i->start('127.0.0.1:0') else ($e) {
+        die("the intake did not start: {$e}");
+    };
+    return $i;
+}
+
+internal function dial(LineIntake $i) : tcp::Stream
+{
+    tcp::Address $at = guard $i->address() else {
+        die('the intake has no address');
+    };
+    tcp::Stream $s = guard tcp::Stream::connect($at, tcp::Deadline::from(time::duration::secs(5))) else ($e) {
+        die("connect: {$e}");
+    };
+    return $s;
+}
+
+internal function put(tcp::Stream $s, const string& $bytes) : void
+{
+    guard $s->write($bytes, tcp::Deadline::from(time::duration::secs(5))) else ($e) {
+        die("write: {$e}");
+    };
+}
+
+/**
+ * Every event of service `$name`, oldest first, once there are `$n` of them (or after ten seconds).
+ */
+internal function stored(World $w, const string& $name, usize $n) : json::Value
+{
+    ordered_map<string, string> $q = ['service' => $name, 'order' => 'asc', 'limit' => '10000'];
+    json::Value $events = json::arr();
+    int32 $tries = 0;
+    while ($tries < 1000) {
+        json::Value $doc = $w->api->get('/api/events', query: $q)->status(200)->document();
+        $events = $doc->get('events') ?? json::arr();
+        if (($events->asArray()?->count() ?? 0) >= $n) {
+            return $events;
+        }
+        thread::sleep(10);
+        $tries++;
+    }
+    return $events;
+}
+
+#[group: "integration"]
+test lines_go_into_their_tokens_services_and_bad_ones_are_counted
+{
+    World $w = World();
+    Keys $keys = $w->app->kernel->services->get<Keys>();
+    string $shop = guard $keys->issue('shop', 'intake') else {
+        die('no shop token');
+    };
+    string $gone = guard $keys->issue('shop', 'revoked') else {
+        die('no second token');
+    };
+    nexus::auth::Token $t = guard nexus::auth::Token::parse('sed', $gone) else {
+        die('not a token');
+    };
+    guard $w->app->kernel->services->get<Sediment::Auth::CatalogTokens>()->remove($t->id) else {
+        die('not revoked');
+    };
+    LineIntake $i = intake($w, 300);
+    tcp::Stream $s = dial($i);
+    string $big = str::repeat('x', 2000);
+    string $wide = str::repeat('y', 400);
+    put($s, "{$w->ingestToken} {\"message\":\"payment declined\",\"context\":{\"user\":42},\"level\":400,\"level_name\":\"ERROR\",\"channel\":\"shop\",\"datetime\":\"2026-12-16T10:00:00.123456+00:00\",\"extra\":{\"uid\":\"u-1\"}}\n");
+    put($s, "{$shop} [2026-12-16T10:00:01+00:00] app.WARNING: disk almost full [] []\r\n");
+    put($s, "sed_nope_nope {\"message\":\"never\"}\n");
+    put($s, "{$gone} {\"message\":\"revoked\"}\n");
+    put($s, "{$w->ingestToken} {$big}\n");
+    put($s, "{$w->ingestToken} {\"message\":\"{$wide}\"}\n");
+    put($s, "\n{$w->ingestToken} plain words, no newline at the end");
+    $s->close();
+    // the reader notices the close, then stop commits what it holds
+    thread::sleep(300);
+    $i->stop();
+    IntakeStats $st = $i->stats();
+    expect($st->lines)->is(7 as int64);
+    expect($st->stored)->is(3 as int64);
+    expect($st->badToken)->is(2 as int64);
+    expect($st->tooLong)->is(2 as int64);
+    expect($st->open)->is(0 as int64);
+
+    json::Value $billing = stored($w, 'billing', 2);
+    expect($billing->asArray()?->count() ?? 0)->is(2 as usize);
+    json::Value $e = $billing->at(0) ?? json::object();
+    expect($e->get('severity')?->asStr() ?? '')->is('error');
+    expect($e->get('trace')?->asStr() ?? '')->is('u-1');
+    expect($e->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456Z');
+    expect(json::dump($e->get('attrs') ?? json::object()))->is('{"user":42,"channel":"shop"}');
+    expect(($billing->at(1) ?? json::object())->get('message')?->asStr() ?? '')->is('plain words, no newline at the end');
+
+    json::Value $shopped = stored($w, 'shop', 1);
+    json::Value $line = $shopped->at(0) ?? json::object();
+    expect($line->get('severity')?->asStr() ?? '')->is('warn');
+    expect($line->get('message')?->asStr() ?? '')->is('disk almost full');
+    expect($line->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:01Z');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_clean_stop_commits_everything_a_sender_wrote
+{
+    World $w = World();
+    LineIntake $i = intake($w, 1048576);
+    tcp::Stream $a = dial($i);
+    tcp::Stream $b = dial($i);
+    string $chunk = '';
+    int32 $n = 0;
+    while ($n < 2500) {
+        $chunk->append("{$w->ingestToken} {\"message\":\"line {$n}\",\"level_name\":\"INFO\"}\n");
+        $n++;
+    }
+    put($a, $chunk);
+    put($b, $chunk);
+    // both stay open: the stop reads them dry and closes them itself
+    $i->stop();
+    expect($i->stats()->stored)->is(5000 as int64);
+    expect(stored($w, 'billing', 5000)->asArray()?->count() ?? 0)->is(5000 as usize);
+    string $rest = '';
+    expect($a->read($rest, 16, tcp::Deadline::from(time::duration::secs(5)))->failed())->yes();
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_sender_of_too_many_bad_tokens_is_cut_off
+{
+    World $w = World();
+    LineIntake $i = intake($w, 1048576);
+    tcp::Stream $s = dial($i);
+    put($s, str::repeat('sed_bad_bad {"message":"x"}\n', 100));
+    string $rest = '';
+    // the intake closes its end: the next read finds the end, not a timeout
+    result<usize?, tcp::Error> $r = $s->read($rest, 16, tcp::Deadline::from(time::duration::secs(5)));
+    expect($r->failed())->yes();
+    $i->stop();
+    expect($i->stats()->badToken)->is(100 as int64);
+    expect($i->stats()->stored)->is(0 as int64);
+    $w->stop();
+}

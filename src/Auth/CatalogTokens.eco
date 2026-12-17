@@ -20,12 +20,8 @@ public class CatalogTokens : nexus::auth::TokenStore
     public function find(const string& $id) : result<nexus::auth::StoredToken?, nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($id)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        bool $row = guard Catalog::next($st) else ($e) {
-            return .error(.server($e));
-        };
+        $st = try $this->catalog->select('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens WHERE id = ?', $args);
+        bool $row = try Catalog::next($st);
         if (!$row) {
             return .ok(null);
         }
@@ -40,27 +36,21 @@ public class CatalogTokens : nexus::auth::TokenStore
             $expires = .int($at->unix_secs());
         }
         array<sqlite::Value> $args = [.text($token->id), .text($token->hash), .text($token->subject), .text($token->name), .text(str::join($token->scopes, ' ')), .int($token->createdAt->unix_secs()), $expires];
-        guard $this->catalog->write('INSERT INTO tokens (id, hash, subject, name, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('INSERT INTO tokens (id, hash, subject, name, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)', $args);
         return .ok;
     }
 
     public function remove(const string& $id) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($id)];
-        guard $this->catalog->write('DELETE FROM tokens WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM tokens WHERE id = ?', $args);
         return .ok;
     }
 
     public function removeAll(const string& $subject) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($subject)];
-        guard $this->catalog->write('DELETE FROM tokens WHERE subject = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM tokens WHERE subject = ?', $args);
         return .ok;
     }
 
@@ -70,19 +60,15 @@ public class CatalogTokens : nexus::auth::TokenStore
     public function removeNamed(const string& $name) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($name)];
-        guard $this->catalog->write('DELETE FROM tokens WHERE name = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM tokens WHERE name = ?', $args);
         return .ok;
     }
 
     public function prune(time::timestamp $now) : result<uint64, nexus::Problem>
     {
         array<sqlite::Value> $args = [.int($now->unix_secs())];
-        guard $this->catalog->write('DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at < ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        return .ok(0);
+        int64 $gone = try $this->catalog->changed('DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at < ?', $args);
+        return .ok($gone as uint64);
     }
 
     /**
@@ -91,19 +77,7 @@ public class CatalogTokens : nexus::auth::TokenStore
     public function list() : result<array<nexus::auth::StoredToken>, nexus::Problem>
     {
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens ORDER BY created_at DESC', $none) else ($e) {
-            return .error(.server($e));
-        };
-        array<nexus::auth::StoredToken> $out = [];
-        while (true) {
-            bool $row = guard Catalog::next($st) else ($e) {
-                return .error(.server($e));
-            };
-            if (!$row) {
-                break;
-            }
-            $out[] = CatalogTokens::stored($st);
-        }
+        array<nexus::auth::StoredToken> $out = try $this->catalog->rows<nexus::auth::StoredToken>('SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens ORDER BY created_at DESC', $none, (const sqlite::Statement& $st) => CatalogTokens::stored($st));
         return .ok($out);
     }
 

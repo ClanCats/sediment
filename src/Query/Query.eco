@@ -55,7 +55,7 @@ public struct Query
     /**
      * The least severity wanted; trace means all.
      */
-    public Severity $severity = Severity::trace;
+    public Severity $severity = .trace;
 
     public string $trace = '';
 
@@ -188,6 +188,28 @@ public struct Hit
  */
 public struct Render
 {
+    /**
+     * How many times smaller `$stored` is than `$raw`; null while nothing is stored.
+     */
+    public static function ratio(int64 $raw, int64 $stored) : json::Value
+    {
+        if ($stored <= 0) {
+            return json::Value::nil();
+        }
+        return json::Value::float(($raw as float64) / ($stored as float64));
+    }
+
+    /**
+     * `$ns` as RFC 3339; null for no time.
+     */
+    public static function moment(int64? $ns) : json::Value
+    {
+        int64 $t = guard $ns else {
+            return json::Value::nil();
+        };
+        return json::Value::str(Clock::format($t));
+    }
+
     /**
      * An attribute value as text: strings as they are, numbers and booleans as JSON writes them,
      * objects and arrays as their JSON.

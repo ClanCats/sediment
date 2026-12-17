@@ -2,7 +2,7 @@ namespace Sediment::Journal;
 
 use std::fs;
 use Sediment::Codec::{Event, Frame, In, Out};
-use Sediment::Native::{Crc, File};
+use Sediment::Native::{Crc, File, FileError};
 
 /**
  * One accepted batch as the journal keeps it: its service, the producer and batch number it came
@@ -10,6 +10,16 @@ use Sediment::Native::{Crc, File};
  */
 public struct Record
 {
+    /**
+     * The first word of every record on disk.
+     */
+    public const uint32 MAGIC = 0x4E524A53;
+
+    /**
+     * The bytes before a record's body: magic, body length and body checksum, a word each.
+     */
+    public const usize PREFIX = 12;
+
     public int64 $service;
     public int64 $producer = 0;
     public int64 $batch = 0;
@@ -40,7 +50,7 @@ public struct Record
      */
     public const function encode() : string
     {
-        Out $body = Out();
+        $body = Out();
         $body->u64($this->firstSeq());
         $body->u32($this->service as uint32);
         $body->u32($this->events->count() as uint32);
@@ -54,7 +64,7 @@ public struct Record
             $t = $e->t;
             $seq = $e->seq;
         }
-        Out $o = Out();
+        $o = Out();
         $o->bytes->reserve($body->size() + 12);
         $o->u32(Record::MAGIC);
         $o->u32($body->size() as uint32);
@@ -63,15 +73,12 @@ public struct Record
         return $o->bytes;
     }
 
-    public const uint32 MAGIC = 0x4E524A53;
-    public const usize PREFIX = 12;
-
     /**
      * The record whose body is `$body` (already checksummed); null when it does not decode.
      */
     public static function decode(const string& $body) : Record?
     {
-        In $in = In($body);
+        $in = In($body);
         uint64 $first = $in->u64();
         int64 $service = $in->u32() as int64;
         uint32 $count = $in->u32();
@@ -81,7 +88,7 @@ public struct Record
         if (!$in->ok() || ($count as usize) > $in->left() / 5 + 1) {
             return null;
         }
-        Record $r = Record($service, $producer, $batch, $ingest, arr::room<Event>($count as usize));
+        $r = Record($service, $producer, $batch, $ingest, arr::room<Event>($count as usize));
         int64 $t = 0;
         uint64 $seq = $first;
         uint32 $i = 0;
@@ -112,22 +119,18 @@ public struct JournalRead
     public int64 $end = 0;
     public int64 $size = 0;
 
-    public static function of(const fs::path& $path) : result<JournalRead, string>
+    public static function of(const fs::path& $path) : result<JournalRead, FileError>
     {
-        File $f = guard File::open($path, .read) else ($e) {
-            return .error("{$e}");
-        };
-        int64 $size = guard $f->size() else ($e) {
-            return .error("{$e}");
-        };
-        JournalRead $out = JournalRead();
+        $f = try File::open($path, .read);
+        int64 $size = try $f->size();
+        $out = JournalRead();
         $out->size = $size;
         int64 $at = 0;
         while ($at + (Record::PREFIX as int64) <= $size) {
             string $prefix = guard $f->read($at, Record::PREFIX) else {
                 break;
             };
-            In $p = In($prefix);
+            $p = In($prefix);
             uint32 $magic = $p->u32();
             uint32 $len = $p->u32();
             uint32 $crc = $p->u32();
@@ -140,7 +143,7 @@ public struct JournalRead
             if (Crc::of($body) != $crc) {
                 break;
             }
-            Record $r = guard Record::decode($body) else {
+            $r = guard Record::decode($body) else {
                 break;
             };
             $out->records[] = mv $r;

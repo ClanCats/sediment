@@ -1,0 +1,85 @@
+namespace Sediment::Store;
+
+use std::fs;
+use Sediment::Native::{FileError, ZstdError};
+
+/**
+ * Why a block or a segment did not read back. Everything but `io` means the bytes on disk are not
+ * what the catalog or the format says they are.
+ */
+public enum StoreError
+{
+    /**
+     * The file call itself failed.
+     */
+    case io(FileError $e);
+
+    /**
+     * The catalog gives the block at `$offset` a length no block can have.
+     */
+    case badLength(fs::path $path, int64 $offset, int64 $length);
+
+    /**
+     * The file ends inside the block at `$offset`.
+     */
+    case torn(fs::path $path, int64 $offset);
+
+    /**
+     * There is no valid block header at `$offset`.
+     */
+    case badHeader(fs::path $path, int64 $offset);
+
+    /**
+     * The block header at `$offset` says `$actual` bytes where the catalog says `$recorded`.
+     */
+    case wrongLength(fs::path $path, int64 $offset, int64 $actual, int64 $recorded);
+
+    /**
+     * The block at `$offset` fails its payload checksum.
+     */
+    case checksum(fs::path $path, int64 $offset);
+
+    /**
+     * The file does not start with a segment header.
+     */
+    case notSegment(fs::path $path);
+
+    /**
+     * Block `$block` names a codec this sediment does not know.
+     */
+    case unknownCodec(uint64 $block, uint8 $codec);
+
+    /**
+     * Block `$block` does not decompress.
+     */
+    case zstd(uint64 $block, ZstdError $e);
+
+    /**
+     * Block `$block` decompresses but its events do not decode.
+     */
+    case undecodable(uint64 $block);
+
+    #[implicit]
+    public static function from(FileError $e) : StoreError
+    {
+        return .io($e);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Store::StoreError& $e) : string
+{
+    return match ($e) {
+        .io($f) => "{$f}",
+        .badLength($path, $offset, $length) => "a block of {$length} bytes at {$offset} in {$path} cannot be right",
+        .torn($path, $offset) => "{$path} ends inside the block at {$offset}",
+        .badHeader($path, $offset) => "{$path} has no valid block header at {$offset}",
+        .wrongLength($path, $offset, $actual, $recorded) => "the block at {$offset} in {$path} is {$actual} bytes, the catalog says {$recorded}",
+        .checksum($path, $offset) => "the block at {$offset} in {$path} fails its checksum",
+        .notSegment($path) => "{$path} is not a sediment segment",
+        .unknownCodec($block, $codec) => "block {$block} has codec {$codec}, which this sediment does not know",
+        .zstd($block, $z) => "block {$block}: {$z}",
+        .undecodable($block) => "block {$block} does not decode",
+    };
+}

@@ -40,18 +40,20 @@ public class TokenCreate : nexus::Command
             return 2;
         }
         nexus::Payload $payload = $kernel->background('command', 'token:create');
-        result<string, nexus::Problem> $made = .error(.server('nothing made'));
+        result<string, nexus::Problem> $made;
         if (!$service->empty()) {
             $made = $payload->get<Keys>()->issue($service, $in->value('name'));
         } else {
             Users $users = $payload->get<Users>();
-            User? $u = $users->byEmail($email);
-            if ($u == null) {
+            User? $u = guard $users->byEmail($email) else ($p) {
+                nexus::Kernel::finish($payload);
+                return nexus::Console::report($in->out, $p, $in->mode);
+            };
+            User $who = guard $u else {
                 nexus::Kernel::finish($payload);
                 io::eprintln("there is no user {$email}");
                 return 1;
-            }
-            User $who = guard $u;
+            };
             $made = $users->token($who->id, $in->value('name'));
         }
         nexus::Kernel::finish($payload);

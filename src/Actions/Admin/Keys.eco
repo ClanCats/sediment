@@ -2,7 +2,7 @@ namespace Sediment::Actions::Admin;
 
 use Sediment::Auth::{CatalogTokens, Subject};
 use Sediment::Inputs::NewKey;
-use Sediment::Services::{Directory, Keys, Service};
+use Sediment::Services::{Directory, Keys};
 
 /**
  * A stored token as the token lists show it: never its hash.
@@ -45,21 +45,11 @@ public class ListKeys : nexus::Action
         array<nexus::auth::StoredToken> $all = try $this->tokens->list();
         json::Value $out = json::arr();
         foreach ($all as const &$t) {
-            int64 $sid = match (Subject::parse($t->subject)) {
-                .service($id) => $id,
-                else => 0,
-            };
-            if ($sid == 0) {
+            int64 $sid = guard Subject::parse($t->subject)->service() else {
                 continue;
-            }
+            };
             json::Value $o = TokenJson::of($t);
-            string $name = "{$sid}";
-            Service? $s = $this->directory->byId($sid);
-            if ($s != null) {
-                Service $sv = guard $s;
-                $name = $sv->name;
-            }
-            $o['service'] = $name;
+            $o['service'] = $this->directory->nameOf($sid);
             $out[] = $o;
         }
         return .ok(nexus::Response(json: json::object(['keys' => $out])));
@@ -106,14 +96,10 @@ public class RevokeKey : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
     {
-        nexus::auth::StoredToken $t = guard $this->tokens->find($id)->or(null) else {
+        $t = guard $this->tokens->find($id)->or(null) else {
             return .error(.notFound("token {$id}"));
         };
-        bool $ingest = match (Subject::parse($t->subject)) {
-            .service($sid) => true,
-            else => false,
-        };
-        if (!$ingest) {
+        if (Subject::parse($t->subject)->service() == null) {
             return .error(.notFound("ingest token {$id}"));
         }
         try $this->tokens->remove($id);

@@ -2,6 +2,7 @@ namespace Sediment::Journal;
 
 use std::fs;
 use std::thread;
+use Sediment::Codec::Clock;
 use Sediment::Native::File;
 
 /**
@@ -32,19 +33,12 @@ public class Files
 
     public static function name(int64 $index) : string
     {
-        string $n = "{$index}";
-        string $out = '';
-        usize $i = $n->size();
-        while ($i < 16) {
-            $out->append('0');
-            $i++;
-        }
-        $out->append($n);
+        string $out = Clock::pad($index, 16);
         $out->append('.wal');
         return $out;
     }
 
-    public function path(int64 $index) : fs::path
+    public const function path(int64 $index) : fs::path
     {
         return $this->dir / Files::name($index);
     }
@@ -52,30 +46,33 @@ public class Files
     /**
      * The journal files in the folder, oldest first, by their index.
      */
-    public static function list(const fs::path& $dir) : array<int64>
+    public static function list(const fs::path& $dir) : result<array<int64>, std::io::ioerror>
     {
         array<int64> $out = [];
-        fs::dir $d = guard fs::opendir($dir) else {
-            return $out;
-        };
+        // a missing folder holds no files; one that cannot be read must not look empty, or
+        // recovery would skip what is in it
+        bool $there = try fs::exists($dir);
+        if (!$there) {
+            return .ok($out);
+        }
+        fs::dir $d = try fs::opendir($dir);
         foreach ($d as const &$entry) {
             string $name = "{$entry->name()}";
             if (!$name->ends('.wal') || $name->size() != 20) {
                 continue;
             }
-            int64? $n = str::int(string($name->sub(0, 16)));
-            if ($n != null) {
-                int64 $index = guard $n;
-                $out[] = $index;
-            }
+            int64 $index = guard str::int(string($name->sub(0, 16))) else {
+                continue;
+            };
+            $out[] = $index;
         }
         $out->sort();
-        return $out;
+        return .ok($out);
     }
 
     public function open(int64 $index) : void
     {
-        thread::locked<array<Mark>> $held = $this->marks->lock();
+        $held = $this->marks->lock();
         foreach ($held->value as const &$m) {
             if ($m->index == $index) {
                 return;
@@ -89,7 +86,7 @@ public class Files
      */
     public function note(int64 $index, int64 $service, uint64 $seq) : void
     {
-        thread::locked<array<Mark>> $held = $this->marks->lock();
+        $held = $this->marks->lock();
         foreach ($held->value as &$m) {
             if ($m->index == $index) {
                 uint64 $had = Files::seqOf($m->last, $service);
@@ -99,7 +96,7 @@ public class Files
                 return;
             }
         }
-        Mark $m = Mark($index, $this->path($index));
+        $m = Mark($index, $this->path($index));
         $m->last[$service] = $seq;
         $held->value[] = mv $m;
     }
@@ -111,14 +108,14 @@ public class Files
     public function reclaim(const map<int64, uint64>& $published, int64 $current) : int32
     {
         int32 $gone = 0;
-        thread::locked<array<Mark>> $held = $this->marks->lock();
+        $held = $this->marks->lock();
         while (!$held->value->empty()) {
             const Mark& $m = $held->value[0];
             if ($m->index >= $current) {
                 break;
             }
             bool $covered = true;
-            foreach ($m->last as $service => $seq) {
+            foreach ($m->last as $service => const &$seq) {
                 if (Files::seqOf($published, $service) < $seq) {
                     $covered = false;
                     break;
@@ -127,12 +124,19 @@ public class Files
             if (!$covered) {
                 break;
             }
-            fs::remove($m->path);
+            // a file that stays keeps its mark, so the next reclaim tries it again
+            guard fs::remove($m->path) else ($e) {
+                nexus::Logger::process()->warn('a published journal file could not be deleted', ['file' => "{$m->path}", 'error' => "{$e}"]);
+                break;
+            };
             $held->value->remove(0);
             $gone++;
         }
         if ($gone > 0) {
-            File::syncDir($this->dir);
+            guard File::syncDir($this->dir) else ($e) {
+                nexus::Logger::process()->warn('the journal folder could not be synced after deleting files', ['error' => "{$e}"]);
+                return $gone;
+            };
         }
         return $gone;
     }
@@ -148,9 +152,9 @@ public class Files
         return $m->get($service);
     }
 
-    public function count() : usize
+    public const function count() : usize
     {
-        thread::locked<array<Mark>> $held = $this->marks->lock();
+        $held = $this->marks->lock();
         return $held->value->count();
     }
 }

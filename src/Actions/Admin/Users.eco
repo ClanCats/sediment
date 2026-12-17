@@ -11,20 +11,17 @@ internal struct Access
 {
     public static function role(const string& $text) : result<Role, nexus::Problem>
     {
-        if ($text == 'admin') {
-            return .ok(Role::admin);
-        }
-        if ($text == 'reader') {
-            return .ok(Role::reader);
-        }
-        return .error(.invalid([nexus::FieldError('role', 'role', 'a role is admin or reader')]));
+        $role = guard Role::parse($text) else {
+            return .error(.invalid([nexus::FieldError('role', 'role', 'a role is admin or reader')]));
+        };
+        return .ok($role);
     }
 
     public static function services(Directory $directory, const array<string>& $names) : result<array<int64>, nexus::Problem>
     {
         array<int64> $out = [];
         foreach ($names as const &$n) {
-            Service $s = guard $directory->named($n) else {
+            $s = guard $directory->named($n) else {
                 return .error(.invalid([nexus::FieldError('services', 'service', "there is no service '{$n}'")]));
             };
             $out[] = $s->id;
@@ -40,11 +37,10 @@ internal struct Access
         json::Value $o = $u->toJson();
         json::Value $names = json::arr();
         foreach ($u->services as $id) {
-            Service? $s = $directory->byId($id);
-            if ($s != null) {
-                Service $sv = guard $s;
-                $names[] = $sv->name;
-            }
+            $s = guard $directory->byId($id) else {
+                continue;
+            };
+            $names[] = $s->name;
         }
         $o['service_names'] = $names;
         return $o;
@@ -68,9 +64,7 @@ public class ListUsers : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        array<User> $all = guard $this->users->all() else ($e) {
-            return .error(.server($e));
-        };
+        array<User> $all = try $this->users->all();
         json::Value $out = json::arr();
         foreach ($all as const &$u) {
             $out[] = Access::json($u, $this->directory);
@@ -96,10 +90,11 @@ public class CreateUser : nexus::Action
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewUser> $in) : result<nexus::Response, nexus::Problem>
     {
-        Role $role = try Access::role($in->value->role);
+        $role = try Access::role($in->value->role);
         array<int64> $services = try Access::services($this->directory, $in->value->services);
-        User $u = try $this->users->create($in->value->email, $in->value->password, $role, $services);
-        User $back = $this->users->byId($u->id) ?? $u;
+        $u = try $this->users->create($in->value->email, $in->value->password, $role, $services);
+        User? $read = try $this->users->byId($u->id);
+        User $back = $read ?? $u;
         return .ok(nexus::Response(json: Access::json($back, $this->directory), status: 201));
     }
 }
@@ -122,14 +117,15 @@ public class UpdateUser : nexus::Action
 
     public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<UserChange> $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        User $u = guard $this->users->byId($id) else {
+        $c = try $payload->state<Caller>();
+        User? $found = try $this->users->byId($id);
+        User $u = guard $found else {
             return .error(.notFound("user {$id}"));
         };
         Role $role = $u->role;
         if ($in->value->role != null) {
             string $r = guard $in->value->role;
-            Role $asked = try Access::role($r);
+            $asked = try Access::role($r);
             $role = $asked;
         }
         if ($id == $c->user->id && $role != Role::admin) {
@@ -146,7 +142,8 @@ public class UpdateUser : nexus::Action
             string $pw = guard $in->value->password;
             try $this->users->setPassword($id, $pw);
         }
-        User $back = guard $this->users->byId($id) else {
+        User? $read = try $this->users->byId($id);
+        User $back = guard $read else {
             return .error(.server('the user did not read back'));
         };
         return .ok(nexus::Response(json: Access::json($back, $this->directory)));
@@ -168,11 +165,12 @@ public class DeleteUser : nexus::Action
 
     public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
+        $c = try $payload->state<Caller>();
         if ($id == $c->user->id) {
             return .error(.conflict('you cannot delete yourself'));
         }
-        if ($this->users->byId($id) == null) {
+        User? $found = try $this->users->byId($id);
+        if ($found == null) {
             return .error(.notFound("user {$id}"));
         }
         try $this->users->remove($id);

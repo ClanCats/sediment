@@ -1,6 +1,5 @@
 namespace Sediment::Middleware;
 
-use Sediment::Auth::Subject;
 use Sediment::Services::Keys;
 
 /**
@@ -30,13 +29,9 @@ public class RequireProducer : nexus::Middleware
         $id = guard $this->guards->demand($payload) else ($r) {
             return $r;
         };
-        int64 $service = match (Subject::parse($id->subject)) {
-            .service($s) => $s,
-            else => 0,
-        };
-        if ($service == 0 || !$id->has(Keys::SCOPE)) {
+        int64 $service = guard Keys::serviceOf($id) else {
             return nexus::Response(json: json::object(['error' => 'only an ingest token may send logs']), status: 403);
-        }
+        };
         $payload->put<Producer>(Producer($service));
         return $next->run($payload);
     }

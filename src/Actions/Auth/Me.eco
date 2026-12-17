@@ -10,7 +10,7 @@ public class Me : nexus::Action
 {
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
+        $c = try $payload->state<Caller>();
         json::Value $o = $c->user->toJson();
         json::Value $visible = json::arr();
         foreach ($c->visible as $v) {

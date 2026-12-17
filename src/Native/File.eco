@@ -49,10 +49,10 @@ public enum FileMode
  */
 public class File
 {
-    public const string $path;
+    public const fs::path $path;
     private int32 $fd;
 
-    private constructor(const string& $path, int32 $fd)
+    private constructor(const fs::path& $path, int32 $fd)
     {
         $this->path = $path;
         $this->fd = $fd;
@@ -77,7 +77,7 @@ public class File
         if ($fd < 0) {
             return .error(FileError('open', $p, 0 - $fd));
         }
-        return .ok(File($p, $fd));
+        return .ok(File($path, $fd));
     }
 
     /**
@@ -87,7 +87,7 @@ public class File
     {
         int32 $r = sed_write_all($this->fd, $bytes->data(), $bytes->size() as uint64);
         if ($r < 0) {
-            return .error(FileError('write', $this->path, 0 - $r));
+            return .error(FileError('write', "{$this->path}", 0 - $r));
         }
         return .ok;
     }
@@ -104,7 +104,7 @@ public class File
         $out->reserve($n);
         int64 $got = sed_pread($this->fd, $out->spare(), $n as uint64, $offset);
         if ($got < 0) {
-            return .error(FileError('read', $this->path, (0 - $got) as int32));
+            return .error(FileError('read', "{$this->path}", (0 - $got) as int32));
         }
         $out->commit($got as usize);
         return .ok($out);
@@ -117,7 +117,7 @@ public class File
     {
         int32 $r = sed_datasync($this->fd);
         if ($r < 0) {
-            return .error(FileError('sync', $this->path, 0 - $r));
+            return .error(FileError('sync', "{$this->path}", 0 - $r));
         }
         return .ok;
     }
@@ -126,7 +126,7 @@ public class File
     {
         int32 $r = sed_truncate($this->fd, $length);
         if ($r < 0) {
-            return .error(FileError('truncate', $this->path, 0 - $r));
+            return .error(FileError('truncate', "{$this->path}", 0 - $r));
         }
         return .ok;
     }
@@ -135,7 +135,7 @@ public class File
     {
         int64 $r = sed_size($this->fd);
         if ($r < 0) {
-            return .error(FileError('stat', $this->path, (0 - $r) as int32));
+            return .error(FileError('stat', "{$this->path}", (0 - $r) as int32));
         }
         return .ok($r);
     }

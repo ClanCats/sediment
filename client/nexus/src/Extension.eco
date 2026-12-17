@@ -1,0 +1,72 @@
+namespace Sediment::Client::Nexus;
+
+use Sediment::Client::{Client, Options};
+
+/**
+ * Ships the app's logs to sediment: taps the kernel's root logger when the app boots (so every logger made from it is shipped too), and sends what is left when the process stops.
+ * Its own messages go to the app's other sinks only, never back into sediment.
+ * Events name `SEDIMENT_INSTANCE` as their instance, else `HOSTNAME`, which a shell or a container sets but a service manager often does not.
+ */
+public class Extension : nexus::Extension
+{
+    /**
+     * The client shipping the logs; null when nothing is shipped or after shutdown.
+     */
+    private Client? $client = null;
+
+    /**
+     * The extension's name, as the kernel lists it.
+     */
+    public function name() : string
+    {
+        return 'sediment-client';
+    }
+
+    /**
+     * Starts a client from `TapConfig` and taps the root logger with it; without URL and token it only says so.
+     */
+    public function boot(nexus::Kernel $kernel) : status<nexus::BootError>
+    {
+        TapConfig $c = $kernel->services->get<TapConfig>();
+        nexus::Logger $own = $kernel->log->untapped();
+        if ($c->url->empty() || $c->token->empty()) {
+            $own->debug('sediment: SEDIMENT_URL or SEDIMENT_TOKEN not set, logs stay local');
+            return .ok;
+        }
+        $o = Options($c->url, $c->token);
+        if (!$c->spool->empty()) {
+            $o->spool = std::fs::path($c->spool);
+        }
+        $o->maxBytes = $c->spoolBytes;
+        $o->instance = $c->instance;
+        if ($o->instance->empty()) {
+            $o->instance = string(std::env::var('HOSTNAME', ''));
+        }
+        nexus::log::Level $least = nexus::log::Level::debug;
+        match (nexus::log::Level::parse($c->level)) {
+            .ok($l) => {
+                $least = $l;
+            },
+            .error($e) => {
+                $own->warn('sediment: SEDIMENT_LEVEL is not a level, shipping from debug', ['level' => $c->level]);
+            },
+        };
+        $client = Client($o);
+        $this->client = $client;
+        $kernel->log->tap(Tap($client, $least));
+        $own->info('sediment: shipping logs', ['url' => $c->url, 'producer' => $client->producer]);
+        return .ok;
+    }
+
+    /**
+     * Sends what is left, for up to three seconds, and stops the client.
+     */
+    public function shutdown(nexus::Kernel $kernel) : void
+    {
+        Client $client = guard $this->client else {
+            return;
+        };
+        $client->close(.secs(3));
+        $this->client = null;
+    }
+}

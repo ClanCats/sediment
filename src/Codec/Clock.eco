@@ -8,6 +8,16 @@ use std::time;
  */
 public struct Clock
 {
+    /**
+     * The largest nanosecond time an int64 holds, in April 2262.
+     */
+    public const int64 MAX = 9223372036854775807;
+
+    /**
+     * One day in nanoseconds.
+     */
+    public const int64 DAY = 86400000000000;
+
     public static function now() : int64
     {
         return time::timestamp::now()->unix_nanos();
@@ -81,7 +91,30 @@ public struct Clock
         }
         int64 $days = Clock::daysFromCivil($y, $mo, $d);
         int64 $secs = $days * 86400 + $h * 3600 + $mi * 60 + $se - $offset;
-        return $secs * 1000000000 + $frac;
+        // nanoseconds in an int64 reach from 1677 to 2262; a time outside is no time
+        int64 $whole = guard Clock::scaled($secs, 1000000000) else {
+            return null;
+        };
+        if ($whole > Clock::MAX - $frac) {
+            return null;
+        }
+        return $whole + $frac;
+    }
+
+    /**
+     * `$count` units of `$unit` nanoseconds each; null when the product leaves the int64 range,
+     * where it would otherwise wrap into a wrong time without a word.
+     */
+    public static function scaled(int64 $count, int64 $unit) : int64?
+    {
+        if ($unit <= 0) {
+            return null;
+        }
+        int64 $limit = Clock::MAX / $unit;
+        if ($count > $limit || $count < -$limit) {
+            return null;
+        }
+        return $count * $unit;
     }
 
     /**
@@ -198,7 +231,10 @@ public struct Clock
         return $v;
     }
 
-    private static function pad(int64 $v, usize $width) : string
+    /**
+     * `$v` in decimal, zero-padded to `$width` digits.
+     */
+    public static function pad(int64 $v, usize $width) : string
     {
         string $s = "{$v}";
         string $out = '';

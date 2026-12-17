@@ -2,7 +2,7 @@ namespace Sediment::Services;
 
 use std::time;
 use Sediment::Auth::{CatalogTokens, Subject};
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 
 public enum Role : string
 {
@@ -15,6 +15,20 @@ public enum Role : string
      * Reads logs: of every service, or only of the services the user is limited to.
      */
     case reader = 'reader';
+
+    /**
+     * The role spelled `$text`; null for anything else.
+     */
+    public static function parse(const string& $text) : Role?
+    {
+        if ($text == 'admin') {
+            return .admin;
+        }
+        if ($text == 'reader') {
+            return .reader;
+        }
+        return null;
+    }
 }
 
 public struct User
@@ -74,6 +88,11 @@ public struct User
 #[atomic]
 public class Users
 {
+    /**
+     * What every sediment token starts with (`sed_...`), so a leaked one is easy to search for.
+     */
+    public const string PREFIX = 'sed';
+
     private Catalog $catalog;
     private CatalogTokens $tokens;
     private nexus::auth::Passwords $passwords;
@@ -87,11 +106,12 @@ public class Users
 
     public function create(const string& $email, const string& $password, Role $role, const array<int64>& $services) : result<User, nexus::Problem>
     {
-        string $address = str::lower(string(str::trim($email)));
+        string $address = Users::normal($email);
         if (!$address->contains('@')) {
             return .error(.invalid([nexus::FieldError('email', 'email', 'that is not an email address')]));
         }
-        if ($this->byEmail($address) != null) {
+        User? $taken = try $this->byEmail($address);
+        if ($taken != null) {
             return .error(.conflict("there is a user {$address} already"));
         }
         try $this->passwords->acceptable($password);
@@ -99,7 +119,7 @@ public class Users
         Catalog $catalog = $this->catalog;
         int64 $now = time::timestamp::now()->unix_secs();
         array<int64> $scoped = $services;
-        guard $this->catalog->transaction(function[$catalog, $address, $hash, $role, $now, $scoped]() : status<string> {
+        guard $this->catalog->transaction(function[$catalog, $address, $hash, $role, $now, $scoped]() : status<CatalogError> {
             array<sqlite::Value> $args = [.text($address), .text($hash), .text($role->value()), .int($now)];
             try $catalog->run('INSERT INTO users (email, pw_hash, role, created_at) VALUES (?, ?, ?, ?)', $args);
             int64 $id = $catalog->lastId();
@@ -109,50 +129,48 @@ public class Users
             }
             return .ok;
         }) else ($e) {
-            return .error(.server($e));
+            return .error($e);
         };
-        User $made = guard $this->byEmail($address) else {
+        User? $read = try $this->byEmail($address);
+        User $made = guard $read else {
             return .error(.server('the new user did not read back'));
         };
         return .ok($made);
     }
 
-    public function byId(int64 $id) : User?
+    /**
+     * The user with id `$id`; null when there is none, an error when the catalog cannot say.
+     */
+    public function byId(int64 $id) : result<User?, nexus::Problem>
     {
         array<sqlite::Value> $args = [.int($id)];
         return $this->one('SELECT id, email, role, created_at FROM users WHERE id = ?', $args);
     }
 
-    public function byEmail(const string& $email) : User?
+    public function byEmail(const string& $email) : result<User?, nexus::Problem>
     {
-        array<sqlite::Value> $args = [.text(str::lower($email))];
+        array<sqlite::Value> $args = [.text(Users::normal($email))];
         return $this->one('SELECT id, email, role, created_at FROM users WHERE email = ?', $args);
     }
 
     /**
      * The user a credential's subject names; null for producers and users that are gone.
      */
-    public function bySubject(const string& $subject) : User?
+    public function bySubject(const string& $subject) : result<User?, nexus::Problem>
     {
         return match (Subject::parse($subject)) {
             .user($id) => $this->byId($id),
-            else => null,
+            else => .ok(null),
         };
     }
 
-    public function all() : result<array<User>, string>
+    public function all() : result<array<User>, CatalogError>
     {
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = try $this->catalog->select('SELECT id, email, role, created_at FROM users ORDER BY email', $none);
-        array<User> $out = [];
-        while (true) {
-            bool $row = try Catalog::next($st);
-            if (!$row) {
-                break;
-            }
-            User $u = Users::row($st);
-            $u->services = $this->scopes($u->id);
-            $out[] = $u;
+        array<User> $out = try $this->catalog->rows<User>('SELECT id, email, role, created_at FROM users ORDER BY email', $none, (const sqlite::Statement& $st) => Users::row($st));
+        foreach ($out as &$u) {
+            array<int64> $scoped = try $this->scopes($u->id);
+            $u->services = mv $scoped;
         }
         return .ok($out);
     }
@@ -163,13 +181,9 @@ public class Users
      */
     public function login(const string& $email, const string& $password, nexus::auth::Tokens $tokens) : result<string, nexus::Problem>
     {
-        array<sqlite::Value> $args = [.text(str::lower(string(str::trim($email))))];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT id, pw_hash FROM users WHERE email = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        bool $row = guard Catalog::next($st) else ($e) {
-            return .error(.server($e));
-        };
+        array<sqlite::Value> $args = [.text(Users::normal($email))];
+        $st = try $this->catalog->select('SELECT id, pw_hash FROM users WHERE email = ?', $args);
+        bool $row = try Catalog::next($st);
         if (!$row) {
             $this->passwords->decoy($password);
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
@@ -179,7 +193,7 @@ public class Users
         if (!$this->passwords->verify($password, $hash)) {
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
         }
-        nexus::auth::Issued $issued = try $tokens->issue(Subject::ofUser($id), 'web');
+        $issued = try $tokens->issue(Subject::ofUser($id), 'web');
         return .ok($issued->token);
     }
 
@@ -188,9 +202,7 @@ public class Users
         try $this->passwords->acceptable($password);
         string $hash = try $this->passwords->hash($password);
         array<sqlite::Value> $args = [.text($hash), .int($id)];
-        guard $this->catalog->write('UPDATE users SET pw_hash = ? WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('UPDATE users SET pw_hash = ? WHERE id = ?', $args);
         // every browser signed in as this user signs in again
         return $this->tokens->removeAll(Subject::ofUser($id));
     }
@@ -202,7 +214,7 @@ public class Users
     {
         Catalog $catalog = $this->catalog;
         array<int64> $scoped = $services;
-        guard $this->catalog->transaction(function[$catalog, $id, $role, $scoped]() : status<string> {
+        guard $this->catalog->transaction(function[$catalog, $id, $role, $scoped]() : status<CatalogError> {
             array<sqlite::Value> $args = [.text($role->value()), .int($id)];
             try $catalog->run('UPDATE users SET role = ? WHERE id = ?', $args);
             array<sqlite::Value> $who = [.int($id)];
@@ -213,7 +225,7 @@ public class Users
             }
             return .ok;
         }) else ($e) {
-            return .error(.server($e));
+            return .error($e);
         };
         return .ok;
     }
@@ -222,9 +234,7 @@ public class Users
     {
         try $this->tokens->removeAll(Subject::ofUser($id));
         array<sqlite::Value> $args = [.int($id)];
-        guard $this->catalog->write('DELETE FROM users WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM users WHERE id = ?', $args);
         return .ok;
     }
 
@@ -240,43 +250,37 @@ public class Users
         return .ok($t->text());
     }
 
-    public const string PREFIX = 'sed';
-
-    private function one(const string& $sql, const array<sqlite::Value>& $args) : User?
+    private function one(const string& $sql, const array<sqlite::Value>& $args) : result<User?, nexus::Problem>
     {
-        sqlite::Statement $st = guard $this->catalog->select($sql, $args) else {
-            return null;
-        };
-        bool $row = guard Catalog::next($st) else {
-            return null;
-        };
+        $st = try $this->catalog->select($sql, $args);
+        bool $row = try Catalog::next($st);
         if (!$row) {
-            return null;
+            return .ok(null);
         }
         User $u = Users::row($st);
-        $u->services = $this->scopes($u->id);
-        return $u;
+        // a reader's limits that cannot be read must not read as "no limits", which means every service
+        array<int64> $scoped = try $this->scopes($u->id);
+        $u->services = mv $scoped;
+        return .ok($u);
     }
 
-    private function scopes(int64 $id) : array<int64>
+    private function scopes(int64 $id) : result<array<int64>, CatalogError>
     {
-        array<int64> $out = [];
         array<sqlite::Value> $args = [.int($id)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT service_id FROM user_services WHERE user_id = ? ORDER BY service_id', $args) else {
-            return $out;
-        };
-        while (Catalog::next($st)->or(false)) {
-            $out[] = $st->int(0) ?? 0;
-        }
-        return $out;
+        return $this->catalog->rows<int64>('SELECT service_id FROM user_services WHERE user_id = ? ORDER BY service_id', $args, (const sqlite::Statement& $st) => $st->int(0) ?? 0);
     }
 
     private static function row(const sqlite::Statement& $st) : User
     {
-        Role $role = Role::reader;
-        if (($st->text(2) ?? '') == 'admin') {
-            $role = Role::admin;
-        }
+        Role $role = Role::parse($st->text(2) ?? '') ?? Role::reader;
         return User($st->int(0) ?? 0, $st->text(1) ?? '', $role, [], $st->int(3) ?? 0);
+    }
+
+    /**
+     * An email as it is stored and looked up: trimmed, lower case.
+     */
+    private static function normal(const string& $email) : string
+    {
+        return str::lower(string(str::trim($email)));
     }
 }

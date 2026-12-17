@@ -3,7 +3,6 @@ namespace Sediment::Commands;
 use std::fs;
 use std::io;
 use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
 use Sediment::Native::File;
 use Sediment::Store::Blocks;
 
@@ -26,8 +25,7 @@ public class CheckCommand : nexus::Command
 
     public const function options() : array<nexus::CommandOption>
     {
-        array<nexus::CommandOption> $out = [];
-        return $out;
+        return [];
     }
 
     public function run(nexus::Invocation& $in) : int32
@@ -37,7 +35,7 @@ public class CheckCommand : nexus::Command
         };
         Catalog $catalog = $kernel->services->get<Catalog>();
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = guard $catalog->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none) else ($e) {
+        $st = guard $catalog->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none) else ($e) {
             io::eprintln("the catalog failed: {$e}");
             return 1;
         };
@@ -46,7 +44,15 @@ public class CheckCommand : nexus::Command
         int64 $problems = 0;
         string $openPath = '';
         File? $open = null;
-        while (Catalog::next($st)->or(false)) {
+        while (true) {
+            // a catalog that fails mid-scan must not end in "0 problems"
+            bool $row = guard Catalog::next($st) else ($e) {
+                io::eprintln("the catalog failed after {$blocks} blocks: {$e}");
+                return 1;
+            };
+            if (!$row) {
+                break;
+            }
             int64 $id = $st->int(0) ?? 0;
             string $path = $st->text(1) ?? '';
             if ($path != $openPath) {
@@ -77,13 +83,14 @@ public class CheckCommand : nexus::Command
                     $events = $events + ($evs->count() as int64);
                 },
                 .error($why) => {
-                    io::eprintln($why);
+                    io::eprintln("{$why}");
                     $problems++;
                 },
             };
             $blocks++;
         }
-        int64? $counted = guard $catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none) else {
+        int64? $counted = guard $catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none) else ($e) {
+            io::eprintln("the catalog failed: {$e}");
             return 1;
         };
         int64 $damaged = $counted ?? 0;

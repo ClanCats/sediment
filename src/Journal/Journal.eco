@@ -3,16 +3,37 @@ namespace Sediment::Journal;
 use std::fs;
 use std::thread;
 use std::time;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 use Sediment::Native::{File, FileError};
+
+/**
+ * Why the journal did not start.
+ */
+public enum JournalError
+{
+    /**
+     * Its first file could not be opened or synced.
+     */
+    case io(FileError $e);
+
+    /**
+     * Its thread did not start.
+     */
+    case thread(string $why);
+
+    #[implicit]
+    public static function from(FileError $e) : JournalError
+    {
+        return .io($e);
+    }
+}
 
 /**
  * What became of a batch handed to the journal.
  */
 public struct Ack
 {
-    public bool $done = false;
     public uint64 $first = 0;
     public uint64 $last = 0;
 
@@ -21,8 +42,6 @@ public struct Ack
      * it got then.
      */
     public bool $duplicate = false;
-
-    public string $error = '';
 }
 
 /**
@@ -31,26 +50,28 @@ public struct Ack
 #[atomic]
 public class Pending
 {
-    private thread::mutex<Ack> $state = thread::mutex<Ack>(Ack());
+    // null until the journal decides
+    private thread::mutex<result<Ack, Refusal>?> $state = thread::mutex<result<Ack, Refusal>?>(null);
     private thread::condition $cv = thread::condition();
 
-    public function resolve(const Ack& $ack) : void
+    public function resolve(result<Ack, Refusal> $outcome) : void
     {
         {
-            thread::locked<Ack> $g = $this->state->lock();
-            $g->value = $ack;
-            $g->value->done = true;
+            $g = $this->state->lock();
+            $g->value = $outcome;
         }
         $this->cv->notify();
     }
 
-    public function wait() : Ack
+    public function wait() : result<Ack, Refusal>
     {
-        thread::locked<Ack> $g = $this->state->lock();
-        while (!$g->value->done) {
+        $g = $this->state->lock();
+        while ($g->value == null) {
             $this->cv->wait($g);
         }
-        return $g->value;
+        result<Ack, Refusal>? $held = $g->value;
+        result<Ack, Refusal> $outcome = guard $held;
+        return $outcome;
     }
 }
 
@@ -71,6 +92,17 @@ public enum Refusal
      * The journal is not running (not started, stopping, or stopped by a failure).
      */
     case down;
+
+    /**
+     * The journal stopped, on purpose or after a failure, before the batch was durable; nothing
+     * was stored.
+     */
+    case stopped;
+
+    /**
+     * Writing or syncing the journal failed; nothing was stored.
+     */
+    case unwritten(FileError $e);
 }
 
 /**
@@ -97,9 +129,11 @@ public class Journal
     private thread::sender<Submission>? $tx = null;
     private thread::handle? $worker = null;
 
+    // written only by the journal thread; the coordinator reads it through `current()`
+    private atomic<int64> $index = atomic<int64>(0);
+
     // only the journal thread touches these once it runs
     private uint64 $next = 1;
-    private int64 $index = 0;
     private File? $file = null;
     private int64 $size = 0;
     private function<void(array<Record>)> $forward;
@@ -121,27 +155,25 @@ public class Journal
      * Starts writing to a fresh file `$index`, with the next seq `$next`; accepted records go to
      * `$forward`, on the journal thread, in seq order.
      */
-    public function start(uint64 $next, int64 $index, function<void(array<Record>)> $forward) : status<string>
+    public function start(uint64 $next, int64 $index, function<void(array<Record>)> $forward) : status<JournalError>
     {
         $this->next = $next;
-        $this->index = $index;
+        $this->index->store($index);
         $this->forward = $forward;
-        guard $this->roll($index) else ($e) {
-            return .error("{$e}");
-        };
+        try $this->roll($index);
         int64 $cap = $this->cap;
-        thread::channel<Submission> $ch = thread::channel<Submission>(($cap + 16) as usize);
+        $ch = thread::channel<Submission>(($cap + 16) as usize);
         thread::sender<Submission> $tx = $ch->tx();
         thread::receiver<Submission> $rx = $ch->rx();
         Journal $self = $this;
         thread::handle $h = guard thread::spawn(function[$self, mv $rx]() : void {
             $self->loop($rx);
         }) else ($e) {
-            return .error($e->message());
+            return .error(.thread($e->message()));
         };
         $this->tx = $tx;
         $this->worker = $h;
-        thread::locked<bool> $g = $this->open->lock();
+        $g = $this->open->lock();
         $g->value = true;
         return .ok;
     }
@@ -152,20 +184,12 @@ public class Journal
     public function stop() : void
     {
         {
-            thread::locked<bool> $g = $this->open->lock();
+            $g = $this->open->lock();
             $g->value = false;
         }
-        thread::sender<Submission>? $tx = $this->tx;
-        if ($tx != null) {
-            thread::sender<Submission> $s = guard $tx;
-            $s->close();
-        }
+        $this->tx?->close();
         $this->tx = null;
-        thread::handle? $w = $this->worker;
-        if ($w != null) {
-            thread::handle $h = guard $w;
-            $h->join();
-        }
+        $this->worker?->join();
         $this->worker = null;
     }
 
@@ -173,51 +197,53 @@ public class Journal
      * Hands `$record` (its events without seqs) to the journal and waits until it is durable, or
      * refused.
      */
-    public function submit(Record $record) : result<Ack, Refusal>
+    public function submit(mv Record $record) : result<Ack, Refusal>
     {
         {
-            thread::locked<bool> $g = $this->open->lock();
+            $g = $this->open->lock();
             if (!$g->value || $this->fault->tripped()) {
                 return .error(.down);
             }
         }
         {
-            thread::locked<int64> $d = $this->depth->lock();
+            $d = $this->depth->lock();
             if ($d->value >= $this->cap) {
                 return .error(.busy);
             }
             $d->value = $d->value + 1;
         }
-        Pending $p = Pending();
+        $p = Pending();
         thread::sender<Submission> $tx = guard $this->tx else {
             $this->settle();
             return .error(.down);
         };
-        if (!$tx->send(Submission($record, $p))) {
+        if (!$tx->send(Submission(mv $record, $p))) {
             $this->settle();
             return .error(.down);
         }
-        Ack $ack = $p->wait();
-        return .ok($ack);
+        return $p->wait();
     }
 
     /**
      * How many batches wait for the journal now.
      */
-    public function depth() : int64
+    public const function depth() : int64
     {
-        thread::locked<int64> $d = $this->depth->lock();
+        $d = $this->depth->lock();
         return $d->value;
     }
 
-    public function current() : int64
+    /**
+     * The journal file being written now.
+     */
+    public const function current() : int64
     {
-        return $this->index;
+        return $this->index->load();
     }
 
     private function settle() : void
     {
-        thread::locked<int64> $d = $this->depth->lock();
+        $d = $this->depth->lock();
         $d->value = $d->value - 1;
     }
 
@@ -228,7 +254,8 @@ public class Journal
                 return;
             };
             array<Submission> $group = [];
-            int64 $bytes = $first->record->events->count() as int64;
+            // a rough size, the same 64 bytes an event as for the submissions joining it below
+            int64 $bytes = ($first->record->events->count() as int64) * 64;
             $group[] = mv $first;
             time::instant $until = time::instant::now() + $this->window;
             bool $closed = false;
@@ -261,7 +288,7 @@ public class Journal
                         return;
                     };
                     $this->settle();
-                    $s->pending->resolve(Ack($error: 'the journal stopped'));
+                    $s->pending->resolve(.error(.stopped));
                 }
             }
         }
@@ -272,7 +299,7 @@ public class Journal
         int64 $now = Clock::now();
         string $out = '';
         array<usize> $fresh = [];
-        map<string, Ack> $seen = map<string, Ack>();
+        $seen = map<string, Ack>();
         uint64 $start = $this->next;
         usize $i = 0;
         while ($i < $group->count()) {
@@ -289,7 +316,7 @@ public class Journal
                     Ack $dup = guard $before;
                     $dup->duplicate = true;
                     $this->settle();
-                    $group[$i]->pending->resolve($dup);
+                    $group[$i]->pending->resolve(.ok($dup));
                     $i++;
                     continue;
                 }
@@ -313,41 +340,37 @@ public class Journal
         if ($fresh->empty()) {
             return;
         }
-        status<string> $wrote = $this->append($out);
-        if ($wrote->failed()) {
-            string $why = match ($wrote) {
-                .ok => '',
-                .error($e) => $e,
-            };
-            nexus::Logger::process()->error('the journal write failed', ['error' => $why]);
+        guard $this->append($out) else ($e) {
+            nexus::Logger::process()->error('the journal write failed', ['error' => "{$e}"]);
             $this->next = $start;
             foreach ($fresh as $k) {
                 $this->settle();
-                $group[$k]->pending->resolve(Ack($error: "the journal write failed: {$why}"));
+                $group[$k]->pending->resolve(.error(.unwritten($e)));
             }
             return;
-        }
+        };
         if ($this->fault->hit('after-journal')) {
             foreach ($fresh as $k) {
                 $this->settle();
-                $group[$k]->pending->resolve(Ack($error: 'the journal stopped'));
+                $group[$k]->pending->resolve(.error(.stopped));
             }
             return;
         }
         $this->remember($group, $fresh, $now);
-        array<Record> $accepted = [];
+        array<Record> $accepted = arr::room<Record>($fresh->count());
         foreach ($fresh as $k) {
             Record& $r = &$group[$k]->record;
-            $this->files->note($this->index, $r->service, $r->lastSeq());
+            $this->files->note($this->index->load(), $r->service, $r->lastSeq());
             $this->settle();
-            $group[$k]->pending->resolve(Ack($first: $r->firstSeq(), $last: $r->lastSeq()));
-        }
-        foreach ($fresh as $k) {
-            $accepted[] = $group[$k]->record;
+            $group[$k]->pending->resolve(.ok(Ack($first: $r->firstSeq(), $last: $r->lastSeq())));
+            // the events move on to the pipeline instead of being copied; the group is done with them
+            $moved = Record($r->service, $r->producer, $r->batch, $r->ingest);
+            $moved->events->take_from($r->events);
+            $accepted[] = mv $moved;
         }
         $this->forward(mv $accepted);
         if ($this->size >= $this->fileBytes) {
-            status<FileError> $rolled = $this->roll($this->index + 1);
+            status<FileError> $rolled = $this->roll($this->index->load() + 1);
             match ($rolled) {
                 .ok => {},
                 .error($e) => {
@@ -363,7 +386,7 @@ public class Journal
     private function sent(int64 $producer, int64 $batch) : Ack?
     {
         array<sqlite::Value> $args = [.int($producer), .int($batch)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT first_seq, last_seq FROM dedup WHERE producer_id = ? AND batch = ?', $args) else {
+        $st = guard $this->catalog->select('SELECT first_seq, last_seq FROM dedup WHERE producer_id = ? AND batch = ?', $args) else {
             return null;
         };
         bool $row = guard Catalog::next($st) else {
@@ -392,7 +415,7 @@ public class Journal
             return;
         }
         int64 $secs = $now / 1000000000;
-        status<string> $r = $catalog->transaction(function[$catalog, $rows, $secs]() : status<string> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $rows, $secs]() : status<CatalogError> {
             usize $j = 0;
             while ($j + 4 <= $rows->count()) {
                 array<sqlite::Value> $args = [$rows[$j], $rows[$j + 1], $rows[$j + 2], $rows[$j + 3], .int($secs)];
@@ -401,44 +424,61 @@ public class Journal
             }
             return .ok;
         });
-        if ($r->failed()) {
+        guard $r else ($e) {
             // the records are durable; recovery writes the batch numbers again from the journal
-            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 4) as int64]);
-        }
+            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 4) as int64, 'error' => "{$e}"]);
+            return;
+        };
     }
 
-    private function append(const string& $bytes) : status<string>
+    private function append(const string& $bytes) : status<FileError>
     {
+        // `start` opened one before the thread ran, and a failed roll keeps the old one
         File $f = guard $this->file else {
-            return .error('no journal file is open');
+            die('the journal wrote before it had a file');
         };
         int64 $before = $this->size;
         guard $f->write($bytes) else ($e) {
-            result<File, FileError> $cut = File::open($this->files->path($this->index), .readWrite);
+            result<File, FileError> $cut = File::open($this->files->path($this->index->load()), .readWrite);
+            // best effort: a torn tail is cut again by recovery, which stops at the last intact record
             match ($cut) {
                 .ok($c) => {
-                    $c->truncate($before);
+                    match ($c->truncate($before)) {
+                        .ok => {},
+                        .error($t) => {
+                            nexus::Logger::process()->warn('a torn journal write could not be cut off', ['error' => "{$t}"]);
+                        },
+                    };
                 },
                 .error($ignored) => {},
             };
-            return .error("{$e}");
+            return .error($e);
         };
-        guard $f->sync() else ($e) {
-            return .error("{$e}");
-        };
+        try $f->sync();
         $this->size = $before + ($bytes->size() as int64);
         return .ok;
     }
 
     private function roll(int64 $index) : status<FileError>
     {
+        // a folder that cannot be made fails the open below, which says why
         fs::mkdir($this->dir, recursive: true);
-        File $f = try File::open($this->files->path($index), .append);
+        $f = try File::open($this->files->path($index), .append);
         try File::syncDir($this->dir);
         $this->file = $f;
-        $this->index = $index;
+        $this->index->store($index);
         $this->size = 0;
         $this->files->open($index);
         return .ok;
     }
+}
+
+namespace str;
+
+public function from(const Sediment::Journal::JournalError& $e) : string
+{
+    return match ($e) {
+        .io($f) => "{$f}",
+        .thread($why) => "the journal thread did not start: {$why}",
+    };
 }

@@ -4,7 +4,9 @@
  * acknowledged is recognised when the producer retries it.
  */
 
+use std::fs;
 use ecotest::expect;
+use Sediment::Catalog::Catalog;
 
 internal const string ONE = '{"producer":"host-1","batch":1,"events":[{"msg":"one","level":"info"},{"msg":"two","level":"error"}]}';
 internal const string TWO = '{"producer":"host-1","batch":2,"events":[{"msg":"three"}]}';
@@ -23,12 +25,12 @@ internal function messages(const json::Value& $events) : string
 test a_crash_after_the_journal_keeps_the_batch_and_the_retry_is_a_duplicate
 {
     map<string, string> $fault = ['SEDIMENT_FAULT' => 'after-journal'];
-    World $w = World($fault);
+    $w = World($fault);
     // synced, then the "crash": the producer never hears back
     $w->ingest->post('/api/ingest', json: ONE)->status(500);
     expect($w->crashed())->yes();
     $w->stop();
-    World $again = World(reboot: $w);
+    $again = World(reboot: $w);
     json::Value $retry = $again->send(ONE);
     expect($retry->get('duplicate')?->asBool() ?? false)->yes();
     expect($again->settle('billing', $retry->get('last_seq')?->asInt() ?? 0))->yes();
@@ -40,17 +42,17 @@ test a_crash_after_the_journal_keeps_the_batch_and_the_retry_is_a_duplicate
 test a_crash_after_the_segment_write_republishes_from_the_journal_once
 {
     map<string, string> $fault = ['SEDIMENT_FAULT' => 'after-segment'];
-    World $w = World($fault);
+    $w = World($fault);
     $w->send(ONE);
     expect($w->crashed())->yes();
     $w->stop();
-    World $again = World(reboot: $w);
+    $again = World(reboot: $w);
     int64 $last = $again->send(TWO)->get('last_seq')?->asInt() ?? 0;
     expect($again->settle('billing', $last))->yes();
     expect(messages($again->events()))->is('one,two,three,');
     $again->stop();
     // a second restart changes nothing
-    World $third = World(reboot: $again);
+    $third = World(reboot: $again);
     expect(messages($third->events()))->is('one,two,three,');
     $third->stop();
 }
@@ -59,11 +61,11 @@ test a_crash_after_the_segment_write_republishes_from_the_journal_once
 test a_crash_after_the_catalog_does_not_publish_twice
 {
     map<string, string> $fault = ['SEDIMENT_FAULT' => 'after-catalog'];
-    World $w = World($fault);
+    $w = World($fault);
     $w->send(ONE);
     expect($w->crashed())->yes();
     $w->stop();
-    World $again = World(reboot: $w);
+    $again = World(reboot: $w);
     int64 $last = $again->send(TWO)->get('last_seq')?->asInt() ?? 0;
     expect($again->settle('billing', $last))->yes();
     expect(messages($again->events()))->is('one,two,three,');
@@ -73,18 +75,56 @@ test a_crash_after_the_catalog_does_not_publish_twice
 #[group: "integration"]
 test a_torn_journal_tail_is_cut_and_the_rest_replayed
 {
-    World $w = World();
+    $w = World();
     int64 $last = $w->send(ONE)->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     $w->stop();
     // a half-written record at the end of the newest journal file
-    array<int64> $files = Sediment::Journal::Files::list($w->data / 'journal');
+    array<int64> $files = guard Sediment::Journal::Files::list($w->data / 'journal');
     std::fs::path $newest = $w->data / 'journal' / Sediment::Journal::Files::name($files[$files->count() - 1]);
     Sediment::Native::File $f = guard Sediment::Native::File::open($newest, .append) else {
         die('no journal file');
     };
     $f->write('SJRN-garbage-from-a-torn-write');
-    World $again = World(reboot: $w);
+    $again = World(reboot: $w);
     expect(messages($again->events()))->is('one,two,');
     $again->stop();
+}
+
+#[group: "integration"]
+test a_rebuild_records_each_segment_under_its_own_path_when_others_are_left_out
+{
+    $w = World();
+    int64 $last = $w->send(ONE)->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->stop();
+    // files that are no segments, sorted before the real one: the rebuild leaves them out, and
+    // the real one must not end up under one of their paths
+    fs::path $dir = $w->data / 'segments' / "{$w->service('billing')}";
+    int32 $i = 0;
+    while ($i < 4) {
+        guard fs::writefile($dir / "-bogus-{$i}.seg", 'not a segment');
+        $i++;
+    }
+    string $env = '';
+    foreach ($w->vars as $k => const &$v) {
+        $env->append("{$k}={$v}\n");
+    }
+    fs::path $file = $w->data / 'rebuild.env';
+    guard fs::writefile($file, $env);
+    array<string> $argv = ['sediment', 'rebuild-catalog', '--env-file', $file->string()];
+    expect(nexus::Console::run(Sediment::extensions(), $argv))->is(0);
+    $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+    array<sqlite::Value> $none = [];
+    $st = guard $catalog->select('SELECT path FROM segments', $none);
+    int32 $segments = 0;
+    while (true) {
+        bool $row = guard Catalog::next($st);
+        if (!$row) {
+            break;
+        }
+        expect(($st->text(0) ?? '')->contains('bogus'))->no();
+        $segments++;
+    }
+    expect($segments)->is(1);
 }

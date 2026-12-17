@@ -27,13 +27,48 @@ public class Keys
      */
     public function issue(const string& $service, const string& $name) : result<string, nexus::Problem>
     {
-        Service $s = guard $this->directory->ensure($service) else ($e) {
-            return .error(.invalid([nexus::FieldError('service', 'name', "{$e}")]));
+        $s = guard $this->directory->ensure($service) else ($e) {
+            return match ($e) {
+                .catalog($c) => .error($c),
+                else => .error(.invalid([nexus::FieldError('service', 'name', "{$e}")])),
+            };
         };
         $t = nexus::auth::Token(fresh: Users::PREFIX);
         array<string> $scopes = [Keys::SCOPE];
         $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofService($s->id), $name: $name, $scopes: $scopes, $createdAt: time::timestamp::now());
         try $this->tokens->create($stored);
         return .ok($t->text());
+    }
+
+    /**
+     * The service a producer's identity sends as: its token's subject is a service and it holds
+     * the `ingest` scope. Null for anyone else, a person's token included.
+     */
+    public static function serviceOf(const nexus::auth::Identity& $id) : int64?
+    {
+        if (!$id->has(Keys::SCOPE)) {
+            return null;
+        }
+        return Subject::parse($id->subject)->service();
+    }
+
+    /**
+     * The service the ingest token `$text` sends as, checked the way a bearer token is (known, the
+     * stored one, unexpired); 0 when it is not a valid ingest token. For producers that do not come
+     * through HTTP.
+     */
+    public function producerService(const string& $text) : int64
+    {
+        $t = guard nexus::auth::Token::parse(Users::PREFIX, $text) else {
+            return 0;
+        };
+        nexus::auth::StoredToken? $found = $this->tokens->find($t->id)->or(null);
+        nexus::auth::StoredToken $s = guard $found else {
+            return 0;
+        };
+        if (!$t->matches($s->hash) || $s->expired(time::timestamp::now())) {
+            return 0;
+        }
+        return Keys::serviceOf(nexus::auth::Identity($via: 'intake', $subject: $s->subject, $credential: $s->id, $scopes: $s->scopes)) ?? 0;
     }
 }

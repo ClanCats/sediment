@@ -28,6 +28,18 @@ NEXUS_LOG_FORMAT=json ./app serve 2>&1 | curl -X POST localhost:3290/api/ingest 
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/x-ndjson' --data-binary @-
 ```
 
+From another language: [docs/ingest.md](docs/ingest.md) (fields, retries, answers, gzip, curl and
+PHP). PHP apps with Monolog: the `sediment/monolog` handler in `client/php/` (batched, gzipped,
+deduplicated, spooled over HTTPS), or Monolog's stock `LogEntriesHandler` on the line intake
+(`SEDIMENT_INTAKE=127.0.0.1:3291`: one `<token> <event>` line per record on a TCP connection that
+stays open, TLS in front).
+From Echo: the client package in `client/` (`sediment-client`) and, for nexus apps, one line
+with `client/nexus` (`sediment-client-nexus`):
+
+```echo
+Sediment::Client::Nexus::Extension(),   // in Extensions.eco; then SEDIMENT_URL, SEDIMENT_TOKEN, SEDIMENT_SPOOL
+```
+
 Read them (`POST /api/auth/login` gives a browser token; `token:create --user` a personal one):
 
 ```sh
@@ -76,6 +88,12 @@ it, `npm run dev` in `web/` proxies to a running sediment (`SEDIMENT_URL`, defau
 
 `scripts/test.sh`: unit (formats, codecs, zstd and file shims) and integration (the app in
 process, including a crash at every step of the commit protocol via `SEDIMENT_FAULT`, plus
-redaction, reader scoping, the admin API and the MCP tools).
+redaction, reader scoping, the admin API and the MCP tools), then the client and its nexus
+extension, then the PHP handler (`client/php`, when php and its `composer install` are there).
+`scripts/client-check.sh` runs the client against a real server: sending, spooling while the
+server is down, draining, and a resent batch stored once. `scripts/monolog-check.sh` does the same
+for PHP: real Monolog through the line intake across a server restart, and through
+`SedimentHandler` up, down and back.
 
-Building needs libzstd: `brew install zstd` on macOS, `apt install libzstd-dev` on Debian/Ubuntu.
+Building needs libzstd and zlib: `brew install zstd` on macOS (zlib comes with it),
+`apt install libzstd-dev zlib1g-dev` on Debian/Ubuntu.

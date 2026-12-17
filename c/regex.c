@@ -7,6 +7,7 @@
 
 #include <regex.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,6 +16,8 @@ void *sed_regex_compile(const char *re, char *err, uint64_t errlen)
     regex_t *r = malloc(sizeof(regex_t));
 
     if (r == NULL) {
+        /* the caller reads err as a C string on every NULL */
+        snprintf(err, (size_t)errlen, "out of memory");
         return NULL;
     }
 

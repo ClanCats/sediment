@@ -2,7 +2,7 @@ namespace Sediment::Actions::Query;
 
 use Sediment::Middleware::Caller;
 use Sediment::Query::{Hit, Page, Params, Query, Render, Search};
-use Sediment::Services::{Directory, Service};
+use Sediment::Services::Directory;
 
 /**
  * `GET /api/events`: one page of events matching the parameters (see `Params`), newest first
@@ -22,31 +22,17 @@ public class Events : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        Query $q = guard Params::query($payload->request->query, $this->directory) else ($why) {
-            return .error(.badRequest($why));
-        };
-        Page $page = guard $this->search->run($q, $c->visible) else ($why) {
-            return .error(.server($why));
-        };
+        $c = try $payload->state<Caller>();
+        $q = try Params::query($payload->request->query, $this->directory);
+        $page = try $this->search->run($q, $c->visible);
         return .ok(nexus::Response(json: Events::page($page, $this->directory)));
     }
 
     public static function page(const Page& $page, Directory $directory) : json::Value
     {
-        map<int64, string> $names = map<int64, string>();
         json::Value $events = json::arr();
         foreach ($page->hits as const &$h) {
-            if (!$names->has($h->service)) {
-                Service? $s = $directory->byId($h->service);
-                string $name = "{$h->service}";
-                if ($s != null) {
-                    Service $sv = guard $s;
-                    $name = $sv->name;
-                }
-                $names[$h->service] = $name;
-            }
-            $events[] = Render::event($h, $names->get($h->service));
+            $events[] = Render::event($h, $directory->nameOf($h->service));
         }
         json::Value $o = json::object();
         $o['events'] = $events;

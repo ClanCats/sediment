@@ -1,0 +1,74 @@
+namespace Sediment::Catalog;
+
+/**
+ * Why the catalog did not do what it was asked. `try` turns SQLite's own error into one, and turns
+ * one into a `nexus::Problem` in a handler: a 503 while the catalog is locked, a 500 otherwise.
+ */
+public enum CatalogError
+{
+    /**
+     * The catalog file at `$file`, or its folder, could not be made or opened.
+     */
+    case open(string $file, string $why);
+
+    /**
+     * SQLite refused a statement; `$e` has its extended code and its message.
+     */
+    case sql(sqlite::Error $e);
+
+    #[implicit]
+    public static function from(sqlite::Error $e) : CatalogError
+    {
+        return .sql($e);
+    }
+
+    /**
+     * A UNIQUE or PRIMARY KEY constraint refused the write: the row is there already.
+     */
+    public const function unique() : bool
+    {
+        return match ($this) {
+            .sql($e) => $e->unique(),
+            else => false,
+        };
+    }
+
+    /**
+     * Another connection held a lock past the busy timeout; the same work may succeed later.
+     */
+    public const function busy() : bool
+    {
+        return match ($this) {
+            .sql($e) => $e->busy(),
+            else => false,
+        };
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Catalog::CatalogError& $e) : string
+{
+    return match ($e) {
+        .open($file, $why) => "the catalog {$file} did not open: {$why}",
+        .sql($s) => "{$s}",
+    };
+}
+
+namespace nexus;
+
+extension Problem
+{
+    /**
+     * A catalog failure as a handler answers it. A lock is the client's to retry; anything else
+     * is the server's fault, and its text stays in the log.
+     */
+    #[implicit]
+    public static function from(Sediment::Catalog::CatalogError $e) : Problem
+    {
+        if ($e->busy()) {
+            return .unavailable('the catalog is busy; try again');
+        }
+        return .server("{$e}");
+    }
+}

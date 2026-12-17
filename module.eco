@@ -41,9 +41,11 @@
 #[requires: "echolang/libhttp" { version: "^0.2.11" }]
 #[requires: "echolang/libtcp" { version: "^0.2.3" }]
 
-// zstd for the blocks; pread, fdatasync, directory sync, free space and crc32c for the files
+// zstd for the blocks; gzip for request bodies; pread, fdatasync, directory sync, free space and
+// crc32c for the files
 #[cc: sources "c/*.c"]
 #[link: lib "zstd"]
+#[link: lib "z"]
 #[if: os == darwin]
 #[link: search "/opt/homebrew/lib"]
 #[cc: include "/opt/homebrew/include"]

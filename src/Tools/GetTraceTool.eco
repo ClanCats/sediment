@@ -22,7 +22,7 @@ public class GetTraceTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, TraceArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
+        $c = try $payload->state<Caller>();
         int64 $at = Clock::now();
         if (!$in->at->empty()) {
             int64 $t = guard Params::time($in->at) else {
@@ -37,7 +37,7 @@ public class GetTraceTool : nexus::mcp::Tool
         int64 $span = guard Params::span($w) else {
             return .error(.badRequest("'window' is a span like 15m, 1h or 1d"));
         };
-        nexus::Query $p = nexus::Query();
+        $p = nexus::Query();
         $p->add('trace', $in->trace);
         int64 $from = $at - $span;
         int64 $to = $at + $span;

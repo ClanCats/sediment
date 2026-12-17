@@ -45,7 +45,7 @@ public struct BlockHeader
 
     public const function encode() : string
     {
-        Out $o = Out();
+        $o = Out();
         $o->bytes->reserve(BlockHeader::SIZE);
         $o->u32(BlockHeader::MAGIC);
         $o->u16(BlockHeader::SIZE as uint16);
@@ -81,16 +81,16 @@ public struct BlockHeader
         if ($bytes->size() < BlockHeader::SIZE) {
             return null;
         }
-        In $in = In($bytes, 0, BlockHeader::SIZE);
+        $in = In($bytes, 0, BlockHeader::SIZE);
         if ($in->u32() != BlockHeader::MAGIC || $in->u16() != BlockHeader::SIZE as uint16) {
             return null;
         }
         string $head = string($bytes->sub(0, BlockHeader::SIZE - 4));
-        In $tail = In($bytes, BlockHeader::SIZE - 4, 4);
+        $tail = In($bytes, BlockHeader::SIZE - 4, 4);
         if (Crc::of($head) != $tail->u32()) {
             return null;
         }
-        BlockHeader $h = BlockHeader();
+        $h = BlockHeader();
         $h->codec = $in->u8();
         $h->level = $in->u8();
         $h->count = $in->u32();

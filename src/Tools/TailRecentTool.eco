@@ -2,8 +2,8 @@ namespace Sediment::Tools;
 
 use Sediment::Actions::Tail::Tail;
 use Sediment::Middleware::Caller;
-use Sediment::Query::{Hit, Render};
-use Sediment::Services::{Directory, Service};
+use Sediment::Query::{Hit, Params, Render};
+use Sediment::Services::Directory;
 use Sediment::Tail::{Filter, TailFeed};
 
 /**
@@ -23,27 +23,17 @@ public class TailRecentTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, RecentArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        nexus::Query $p = nexus::Query();
+        $c = try $payload->state<Caller>();
+        $p = nexus::Query();
         SearchLogsTool::put($p, 'service', $in->service);
         SearchLogsTool::put($p, 'sev', $in->sev);
         SearchLogsTool::put($p, 'q', $in->q);
         SearchLogsTool::put($p, 'trace', $in->trace);
-        Filter $f = try Tail::filter($p, $this->directory, $c);
-        array<Hit> $hits = $this->feed->recent($f, SearchLogsTool::clamp($in->limit, 500));
-        map<int64, string> $names = map<int64, string>();
+        $f = try Tail::filter($p, $this->directory, $c);
+        array<Hit> $hits = $this->feed->recent($f, Params::clamp($in->limit, 1, 500));
         json::Value $events = json::arr();
         foreach ($hits as const &$h) {
-            if (!$names->has($h->service)) {
-                string $name = "{$h->service}";
-                Service? $s = $this->directory->byId($h->service);
-                if ($s != null) {
-                    Service $sv = guard $s;
-                    $name = $sv->name;
-                }
-                $names[$h->service] = $name;
-            }
-            $events[] = Render::event($h, $names->get($h->service));
+            $events[] = Render::event($h, $this->directory->nameOf($h->service));
         }
         return .ok(nexus::Response(json: json::object(['events' => $events])));
     }

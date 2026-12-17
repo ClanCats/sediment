@@ -2,7 +2,7 @@ namespace Sediment::Services;
 
 use std::thread;
 use std::time;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 
 /**
  * A source of logs, named once and referred to by its id everywhere else: in tokens, journal
@@ -47,7 +47,7 @@ public enum DirectoryError
 {
     case badName(string $name);
     case notFound(string $name);
-    case catalog(string $why);
+    case catalog(CatalogError $e);
 }
 
 /**
@@ -77,6 +77,7 @@ public class Directory
         usize $i = 0;
         while ($i < $name->size()) {
             uint8 $c = $name->byte($i);
+            // a-z and 0-9 anywhere; '.' (46), '-' (45) and '_' (95) after the first
             bool $alnum = ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57);
             if (!$alnum && ($i == 0 || ($c != 46 && $c != 45 && $c != 95))) {
                 return false;
@@ -103,7 +104,7 @@ public class Directory
         guard $this->catalog->write('INSERT INTO services (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING', $args) else ($e) {
             return .error(.catalog($e));
         };
-        Service $made = guard $this->named($name) else {
+        $made = guard $this->named($name) else {
             return .error(.notFound($name));
         };
         return .ok($made);
@@ -112,7 +113,7 @@ public class Directory
     public function byId(int64 $id) : Service?
     {
         {
-            thread::locked<map<int64, Service>> $held = $this->cache->lock();
+            $held = $this->cache->lock();
             if ($held->value->has($id)) {
                 return $held->value[$id];
             }
@@ -121,42 +122,42 @@ public class Directory
         return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE id = ?', $args);
     }
 
+    /**
+     * Service `$id`'s name, or the id itself for a service that is gone, so an old event still
+     * says where it came from.
+     */
+    public function nameOf(int64 $id) : string
+    {
+        return $this->byId($id)?->name ?? "{$id}";
+    }
+
     public function named(const string& $name) : Service?
     {
         array<sqlite::Value> $args = [.text($name)];
         return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services WHERE name = ?', $args);
     }
 
-    public function all() : result<array<Service>, string>
+    public function all() : result<array<Service>, CatalogError>
     {
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = try $this->catalog->select('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services ORDER BY name', $none);
-        array<Service> $out = [];
-        while (true) {
-            bool $row = try Catalog::next($st);
-            if (!$row) {
-                break;
-            }
-            $out[] = Directory::row($st);
-        }
-        return .ok($out);
+        return $this->catalog->rows<Service>('SELECT id, name, retention_days, quota_bytes_day, redact, created_at FROM services ORDER BY name', $none, (const sqlite::Statement& $st) => Directory::row($st));
     }
 
     /**
      * Changes a service's retention, quota and redaction rules.
      */
-    public function update(const Service& $s) : status<string>
+    public function update(const Service& $s) : status<CatalogError>
     {
         array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->id)];
         try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ? WHERE id = ?', $args);
-        thread::locked<map<int64, Service>> $held = $this->cache->lock();
+        $held = $this->cache->lock();
         $held->value->remove($s->id);
         return .ok;
     }
 
     private function load(const string& $sql, const array<sqlite::Value>& $args) : Service?
     {
-        sqlite::Statement $st = guard $this->catalog->select($sql, $args) else {
+        $st = guard $this->catalog->select($sql, $args) else {
             return null;
         };
         bool $row = guard Catalog::next($st) else {
@@ -166,7 +167,7 @@ public class Directory
             return null;
         }
         Service $s = Directory::row($st);
-        thread::locked<map<int64, Service>> $held = $this->cache->lock();
+        $held = $this->cache->lock();
         $held->value[$s->id] = $s;
         return $s;
     }
@@ -184,6 +185,6 @@ public function from(const Sediment::Services::DirectoryError& $e) : string
     return match ($e) {
         .badName($n) => "'{$n}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'",
         .notFound($n) => "there is no service '{$n}'",
-        .catalog($why) => "the catalog failed: {$why}",
+        .catalog($c) => "{$c}",
     };
 }

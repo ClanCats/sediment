@@ -56,16 +56,16 @@ public class Batcher
         $this->encoders = $encoders;
     }
 
-    public function start() : status<string>
+    public function start() : status<PipelineError>
     {
-        thread::channel<Work> $ch = thread::channel<Work>(4096);
+        $ch = thread::channel<Work>(4096);
         thread::sender<Work> $tx = $ch->tx();
         thread::receiver<Work> $rx = $ch->rx();
         Batcher $self = $this;
         thread::handle $h = guard thread::spawn(function[$self, mv $rx]() : void {
             $self->loop($rx);
         }) else ($e) {
-            return .error($e->message());
+            return .error(.thread($e->message()));
         };
         $this->tx = $tx;
         $this->worker = $h;
@@ -82,11 +82,7 @@ public class Batcher
 
     public function tick() : void
     {
-        thread::sender<Work>? $tx = $this->tx;
-        if ($tx != null) {
-            thread::sender<Work> $s = guard $tx;
-            $s->send(.tick);
-        }
+        $this->tx?->send(.tick);
     }
 
     /**
@@ -94,17 +90,9 @@ public class Batcher
      */
     public function stop() : void
     {
-        thread::sender<Work>? $tx = $this->tx;
-        if ($tx != null) {
-            thread::sender<Work> $s = guard $tx;
-            $s->close();
-        }
+        $this->tx?->close();
         $this->tx = null;
-        thread::handle? $w = $this->worker;
-        if ($w != null) {
-            thread::handle $h = guard $w;
-            $h->join();
-        }
+        $this->worker?->join();
         $this->worker = null;
     }
 
@@ -171,15 +159,20 @@ public class Batcher
         if (!$this->buffers->has($service) || $this->buffers->at($service)->events->empty()) {
             return;
         }
-        Buffer $b = $this->buffers->take($service);
-        $this->buffers[$service] = Buffer();
+        // emptied in place, never taken out and put back: `add` holds a borrow of this entry
+        // across the cut, and a removal and insert would leave it dangling
+        Buffer& $b = $this->buffers->at($service);
+        array<Event> $events = [];
+        $events->take_from($b->events);
+        int64 $bytes = $b->bytes;
+        $b->bytes = 0;
+        $b->opened = time::instant::now();
         uint64 $ordinal = 1;
         if ($this->ordinals->has($service)) {
             $ordinal = $this->ordinals->get($service) + 1;
         }
         $this->ordinals[$service] = $ordinal;
-        int64 $bytes = $b->bytes;
-        Job $job = Job($service, $ordinal, mv $b->events, $bytes);
+        $job = Job($service, $ordinal, mv $events, $bytes);
         usize $i = $this->turn % $this->encoders->count();
         $this->turn++;
         $this->encoders[$i]->send(mv $job);

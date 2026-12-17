@@ -22,8 +22,11 @@ public class CreateService : nexus::Action
         if ($this->directory->named($in->value->name) != null) {
             return .error(.conflict("there is a service {$in->value->name} already"));
         }
-        Service $s = guard $this->directory->ensure($in->value->name) else ($e) {
-            return .error(.invalid([nexus::FieldError('name', 'name', "{$e}")]));
+        $s = guard $this->directory->ensure($in->value->name) else ($e) {
+            return match ($e) {
+                .catalog($c) => .error($c),
+                else => .error(.invalid([nexus::FieldError('name', 'name', "{$e}")])),
+            };
         };
         return .ok(nexus::Response(json: $s->toJson(), status: 201));
     }
@@ -46,7 +49,7 @@ public class UpdateService : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
     {
-        Service $s = guard $this->directory->named($name) else {
+        $s = guard $this->directory->named($name) else {
             return .error(.notFound("service {$name}"));
         };
         if ($in->value->retentionDays != null) {
@@ -67,14 +70,12 @@ public class UpdateService : nexus::Action
             json::Value $rules = guard $in->value->redact;
             string $text = json::dump($rules);
             guard Redactor::compile($text) else ($why) {
-                return .error(.invalid([nexus::FieldError('redact', 'pattern', $why)]));
+                return .error(.invalid([nexus::FieldError('redact', 'pattern', "{$why}")]));
             };
             $s->redact = $text;
         }
-        guard $this->directory->update($s) else ($e) {
-            return .error(.server($e));
-        };
-        Service $now = guard $this->directory->byId($s->id) else {
+        try $this->directory->update($s);
+        $now = guard $this->directory->byId($s->id) else {
             return .error(.server('the service did not read back'));
         };
         return .ok(nexus::Response(json: $now->toJson()));

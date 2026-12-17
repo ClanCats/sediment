@@ -41,9 +41,10 @@ public class UserCreate : nexus::Command
         array<int64> $services = [];
         Directory $directory = $payload->get<Directory>();
         foreach ($in->list('scope') as const &$name) {
-            Service $s = guard $directory->ensure($name) else ($e) {
+            // like the admin API: a typo must not make a service
+            $s = guard $directory->named($name) else {
                 nexus::Kernel::finish($payload);
-                io::eprintln("{$e}");
+                io::eprintln("there is no service {$name}");
                 return 1;
             };
             $services[] = $s->id;

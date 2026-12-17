@@ -5,6 +5,7 @@
  */
 
 use ecotest::expect;
+use Sediment::Catalog::Catalog;
 use Sediment::Services::{Keys, Role, User, Users};
 
 /**
@@ -18,7 +19,7 @@ internal function reader(World $w) : string
     $w->app->api()->bearer($web)->post('/api/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200);
     Users $users = $w->app->kernel->services->get<Users>();
     array<int64> $scope = [$w->service('web')];
-    User $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
+    $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
         die('no reader');
     };
     string $token = guard $users->token($u->id, 'test') else {
@@ -39,7 +40,7 @@ internal function tool(ecotest::http::Api $api, const string& $name, const strin
 #[group: "integration"]
 test redaction_rules_mask_events_before_they_are_stored
 {
-    World $w = World();
+    $w = World();
     $w->api->patch('/api/admin/services/billing', json: '{"redact":[{"pattern":"card=[0-9]+","replace":"card=***"}]}')->status(200);
     $w->api->patch('/api/admin/services/billing', json: '{"redact":[{"pattern":"(("}]}')->status(422);
     int64 $last = $w->send('{"events":[{"msg":"paid with card=4111111111111111","attrs":{"note":"card=5500000000000004 ok"}}]}')->get('last_seq')?->asInt() ?? 0;
@@ -53,7 +54,7 @@ test redaction_rules_mask_events_before_they_are_stored
 #[group: "integration"]
 test a_reader_sees_only_the_services_they_are_limited_to
 {
-    World $w = World();
+    $w = World();
     int64 $last = $w->send('{"events":[{"msg":"billing event"}]}')->get('last_seq')?->asInt() ?? 0;
     string $token = reader($w);
     expect($w->settle('billing', $last))->yes();
@@ -73,9 +74,23 @@ test a_reader_sees_only_the_services_they_are_limited_to
 }
 
 #[group: "integration"]
+test a_reader_whose_limits_cannot_be_read_is_refused_not_let_through
+{
+    $w = World();
+    string $token = reader($w);
+    // the limits are gone from under the reader; empty limits mean every service
+    array<sqlite::Value> $none = [];
+    guard $w->app->kernel->services->get<Catalog>()->write('DROP TABLE user_services', $none);
+    ecotest::http::Api $r = $w->app->api()->bearer($token);
+    $r->get('/api/services')->status(500);
+    $r->get('/api/events')->status(500);
+    $w->stop();
+}
+
+#[group: "integration"]
 test admin_routes_refuse_readers_and_ingest_tokens
 {
-    World $w = World();
+    $w = World();
     string $token = reader($w);
     $w->app->api()->bearer($token)->get('/api/admin/users')->status(403);
     $w->ingest->get('/api/admin/users')->status(403);
@@ -89,7 +104,7 @@ test admin_routes_refuse_readers_and_ingest_tokens
 #[group: "integration"]
 test admins_manage_users_and_ingest_tokens
 {
-    World $w = World();
+    $w = World();
     $w->api->post('/api/admin/users', json: '{"email":"new@example.com","password":"a long enough password","role":"reader","services":["billing"]}')->status(201)->json('role', 'reader');
     json::Value $users = $w->api->get('/api/admin/users')->status(200)->document();
     string $listed = json::dump($users);
@@ -115,7 +130,7 @@ test admins_manage_users_and_ingest_tokens
 #[group: "integration"]
 test mcp_tools_answer_from_storage_and_from_the_tail
 {
-    World $w = World();
+    $w = World();
     int64 $last = $w->send('{"events":[{"msg":"charge failed","level":"error","req":"r7","attrs":{"user":42}},{"msg":"fine","req":"r8"}]}')->get('last_seq')?->asInt() ?? 0;
     // the tail has them at once, before any block is published
     json::Value $recent = tool($w->api, 'tail_recent', '{"sev":"error"}');

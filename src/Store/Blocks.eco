@@ -10,27 +10,27 @@ use Sediment::Native::{File, Zstd};
  */
 public struct Blocks
 {
-    public static function events(const File& $file, int64 $offset, int64 $length) : result<array<Event>, string>
+    public static function events(const File& $file, int64 $offset, int64 $length) : result<array<Event>, StoreError>
     {
-        Block $b = try SegmentReader::block($file, $offset, $length);
+        $b = try SegmentReader::block($file, $offset, $length);
         return Blocks::decode($b);
     }
 
-    public static function decode(const Block& $b) : result<array<Event>, string>
+    public static function decode(const Block& $b) : result<array<Event>, StoreError>
     {
         string $raw = '';
         if ($b->header->codec == 0) {
             $raw = $b->payload;
         } else if ($b->header->codec == RawBlock::CODEC) {
             string $unpacked = guard Zstd::decompress($b->payload, $b->header->rawLen as usize) else ($e) {
-                return .error("block {$b->header->id}: {$e}");
+                return .error(.zstd($b->header->id, $e));
             };
             $raw = $unpacked;
         } else {
-            return .error("block {$b->header->id} has codec {$b->header->codec}, which this sediment does not know");
+            return .error(.unknownCodec($b->header->id, $b->header->codec));
         }
         array<Event> $events = guard RawBlock::decode($raw, $b->header->count) else {
-            return .error("block {$b->header->id} does not decode");
+            return .error(.undecodable($b->header->id));
         };
         return .ok($events);
     }

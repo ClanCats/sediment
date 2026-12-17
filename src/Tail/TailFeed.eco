@@ -1,9 +1,10 @@
 namespace Sediment::Tail;
 
+use std::thread;
 use Sediment::Codec::Event;
 use Sediment::Journal::Record;
 use Sediment::Query::{Hit, Query, Render};
-use Sediment::Services::{Directory, Service};
+use Sediment::Services::Directory;
 
 /**
  * What one tail subscriber wants: the services it may see (and asked for), and the query's
@@ -143,7 +144,7 @@ public class TailFeed
     /**
      * How many tails are open.
      */
-    public function count() : int64
+    public const function count() : int64
     {
         return $this->state->count();
     }
@@ -175,8 +176,8 @@ internal class TailState
 {
     private Directory $directory;
     private int64 $limit;
-    private std::thread::mutex<Ring> $ring = std::thread::mutex<Ring>(Ring());
-    private std::thread::mutex<array<Subscriber>> $subs = std::thread::mutex<array<Subscriber>>(array<Subscriber>());
+    private thread::mutex<Ring> $ring = thread::mutex<Ring>(Ring());
+    private thread::mutex<array<Subscriber>> $subs = thread::mutex<array<Subscriber>>(array<Subscriber>());
     private nexus::Spools $spools = nexus::Spools(512);
     private map<int64, string> $names = map<int64, string>();
 
@@ -190,26 +191,26 @@ internal class TailState
     {
         $this->reap();
         match ($job) {
-            TailJob::group($entries) => {
+            .group($entries) => {
                 $this->publish($entries);
             },
-            TailJob::join($s, $filter, $after, $backlog) => {
+            .join($s, $filter, $after, $backlog) => {
                 $this->join($s, $filter, $after, $backlog);
             },
-            TailJob::leave($id) => {
+            .leave($id) => {
                 $this->drop($id);
                 $this->spools->forget($id);
             },
-            TailJob::floor($seq) => {
-                std::thread::locked<Ring> $held = $this->ring->lock();
+            .floor($seq) => {
+                $held = $this->ring->lock();
                 if ($seq > $held->value->floor) {
                     $held->value->floor = $seq;
                 }
             },
-            TailJob::closeAll => {
+            .closeAll => {
                 array<Subscriber> $all = [];
                 {
-                    std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+                    $held = $this->subs->lock();
                     $all = $held->value;
                     $held->value = array<Subscriber>();
                 }
@@ -224,7 +225,7 @@ internal class TailState
     {
         string $needle = $filter->query->needle();
         array<Hit> $out = [];
-        std::thread::locked<Ring> $held = $this->ring->lock();
+        $held = $this->ring->lock();
         const Ring& $r = &$held->value;
         usize $i = $r->entries->count();
         while ($i > $r->head && ($out->count() as int64) < $limit) {
@@ -237,9 +238,9 @@ internal class TailState
         return $out;
     }
 
-    public function count() : int64
+    public const function count() : int64
     {
-        std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+        $held = $this->subs->lock();
         return $held->value->count() as int64;
     }
 
@@ -252,14 +253,14 @@ internal class TailState
     private function publish(const array<Entry>& $entries) : void
     {
         {
-            std::thread::locked<Ring> $held = $this->ring->lock();
+            $held = $this->ring->lock();
             foreach ($entries as const &$e) {
                 $held->value->push($e, $this->limit);
             }
         }
         array<Subscriber> $subs = [];
         {
-            std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+            $held = $this->subs->lock();
             $subs = $held->value;
         }
         foreach ($subs as const &$sub) {
@@ -282,7 +283,7 @@ internal class TailState
         array<nexus::ServerEvent> $out = [];
         array<nexus::ServerEvent> $older = [];
         {
-            std::thread::locked<Ring> $held = $this->ring->lock();
+            $held = $this->ring->lock();
             const Ring& $r = &$held->value;
             uint64 $newest = $r->floor;
             if ($r->entries->count() > $r->head) {
@@ -319,7 +320,7 @@ internal class TailState
             $out[] = $older[$k];
         }
         {
-            std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+            $held = $this->subs->lock();
             $held->value->push(Subscriber($s, $filter, $needle));
         }
         $this->offer($s, mv $out);
@@ -327,14 +328,9 @@ internal class TailState
 
     private function event(int64 $service, const Event& $e) : nexus::ServerEvent
     {
+        // kept here as well: this runs for every event on the journal thread, without a lock
         if (!$this->names->has($service)) {
-            string $name = "{$service}";
-            Service? $found = $this->directory->byId($service);
-            if ($found != null) {
-                Service $sv = guard $found;
-                $name = $sv->name;
-            }
-            $this->names[$service] = $name;
+            $this->names[$service] = $this->directory->nameOf($service);
         }
         string $id = "{$e->seq}";
         return nexus::ServerEvent(json: Render::event(Hit($service, $e), $this->names->get($service)), $event: 'log', $id: $id);
@@ -373,7 +369,7 @@ internal class TailState
 
     private function drop(int64 $id) : void
     {
-        std::thread::locked<array<Subscriber>> $held = $this->subs->lock();
+        $held = $this->subs->lock();
         usize $i = 0;
         while ($i < $held->value->count()) {
             if ($held->value[$i]->stream->id() == $id) {

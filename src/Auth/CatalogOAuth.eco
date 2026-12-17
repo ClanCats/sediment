@@ -5,8 +5,9 @@ use Sediment::Catalog::Catalog;
 
 /**
  * nexus-oauth's store. Clients and grants are kept in the catalog's `oauth_clients` and
- * `oauth_grants`, so a connected assistant stays connected across restarts and deploys. Pending consent requests (ten minutes) and codes (one minute) live in
- * memory: a restart costs at most one retry of a connection under way.
+ * `oauth_grants`, so a connected assistant stays connected across restarts and deploys.
+ * Pending consent requests (ten minutes) and codes (one minute) live in memory: a restart costs
+ * at most one retry of a connection under way.
  */
 #[atomic]
 public class CatalogOAuth : nexus::oauth::OAuthStore
@@ -24,23 +25,19 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     public function client(const string& $id) : result<nexus::oauth::Client?, nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($id)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT doc, created_at, used_at FROM oauth_clients WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        bool $row = guard Catalog::next($st) else ($e) {
-            return .error(.server($e));
-        };
+        $st = try $this->catalog->select('SELECT doc, created_at, used_at FROM oauth_clients WHERE id = ?', $args);
+        bool $row = try Catalog::next($st);
         if (!$row) {
             return .ok(null);
         }
-        json::Value $doc = guard json::parse($st->text(0) ?? '{}') else {
+        $doc = guard json::parse($st->text(0) ?? '{}') else {
             return .ok(null);
         };
         array<string> $redirects = [];
         foreach (($doc->get('redirects')?->asArray() ?? array<json::Value>()) as const &$r) {
             $redirects[] = $r->asStr() ?? '';
         }
-        nexus::oauth::Client $c = nexus::oauth::Client($id: $id, $name: ($doc->get('name')?->asStr() ?? ''), $redirects: $redirects);
+        $c = nexus::oauth::Client($id: $id, $name: ($doc->get('name')?->asStr() ?? ''), $redirects: $redirects);
         $c->createdAt = time::timestamp::from_unix_millis($st->int(1) ?? 0);
         int64? $used = $st->int(2);
         if ($used != null) {
@@ -60,30 +57,22 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
         }
         $doc['redirects'] = $redirects;
         array<sqlite::Value> $args = [.text($c->id), .text(json::dump($doc)), .int($c->createdAt->unix_millis())];
-        guard $this->catalog->write('INSERT INTO oauth_clients (id, doc, created_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('INSERT INTO oauth_clients (id, doc, created_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc', $args);
         return .ok;
     }
 
     public function touch(const string& $id, time::timestamp $at) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.int($at->unix_millis()), .text($id)];
-        guard $this->catalog->write('UPDATE oauth_clients SET used_at = ? WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('UPDATE oauth_clients SET used_at = ? WHERE id = ?', $args);
         return .ok;
     }
 
     public function clients() : result<uint64, nexus::Problem>
     {
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT COUNT(*) FROM oauth_clients', $none) else ($e) {
-            return .error(.server($e));
-        };
-        bool $row = guard Catalog::next($st) else ($e) {
-            return .error(.server($e));
-        };
+        $st = try $this->catalog->select('SELECT COUNT(*) FROM oauth_clients', $none);
+        bool $row = try Catalog::next($st);
         if (!$row) {
             return .ok(0);
         }
@@ -93,9 +82,7 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     public function sweep(time::timestamp $before) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.int($before->unix_millis())];
-        guard $this->catalog->write('DELETE FROM oauth_clients WHERE used_at IS NULL AND created_at < ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM oauth_clients WHERE used_at IS NULL AND created_at < ?', $args);
         return .ok;
     }
 
@@ -131,12 +118,8 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     public function grant(const string& $id) : result<nexus::oauth::Grant?, nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($id)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT doc FROM oauth_grants WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        bool $row = guard Catalog::next($st) else ($e) {
-            return .error(.server($e));
-        };
+        $st = try $this->catalog->select('SELECT doc FROM oauth_grants WHERE id = ?', $args);
+        bool $row = try Catalog::next($st);
         if (!$row) {
             return .ok(null);
         }
@@ -147,10 +130,10 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     {
         array<sqlite::Value> $args = [.text($g->id), .text($g->subject), .text($g->refreshHash), .int($g->refreshExpiresAt->unix_millis()), .text(CatalogOAuth::docOf($g))];
         guard $this->catalog->write('INSERT INTO oauth_grants (id, subject, refresh_hash, refresh_expires, doc) VALUES (?, ?, ?, ?, ?)', $args) else ($e) {
-            if ($e->contains('UNIQUE')) {
+            if ($e->unique()) {
                 return .error(.conflict('a grant with this id exists'));
             }
-            return .error(.server($e));
+            return .error($e);
         };
         return .ok;
     }
@@ -159,9 +142,7 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     {
         // one statement under the write gate, so two refreshes of the same grant never both win
         array<sqlite::Value> $args = [.text($g->refreshHash), .int($g->refreshExpiresAt->unix_millis()), .text(CatalogOAuth::docOf($g)), .text($g->id), .text($was)];
-        int64 $n = guard $this->catalog->changed('UPDATE oauth_grants SET refresh_hash = ?, refresh_expires = ?, doc = ? WHERE id = ? AND refresh_hash = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        int64 $n = try $this->catalog->changed('UPDATE oauth_grants SET refresh_hash = ?, refresh_expires = ?, doc = ? WHERE id = ? AND refresh_hash = ?', $args);
         if ($n > 0) {
             return .ok(.won);
         }
@@ -171,38 +152,21 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     public function drop(const string& $id) : status<nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($id)];
-        guard $this->catalog->write('DELETE FROM oauth_grants WHERE id = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
+        try $this->catalog->write('DELETE FROM oauth_grants WHERE id = ?', $args);
         return .ok;
     }
 
     public function dropAll(const string& $subject) : result<uint64, nexus::Problem>
     {
-        array<nexus::oauth::Grant> $all = try $this->grants($subject);
         array<sqlite::Value> $args = [.text($subject)];
-        guard $this->catalog->write('DELETE FROM oauth_grants WHERE subject = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        return .ok($all->count() as uint64);
+        int64 $gone = try $this->catalog->changed('DELETE FROM oauth_grants WHERE subject = ?', $args);
+        return .ok($gone as uint64);
     }
 
     public function grants(const string& $subject) : result<array<nexus::oauth::Grant>, nexus::Problem>
     {
         array<sqlite::Value> $args = [.text($subject)];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT doc FROM oauth_grants WHERE subject = ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        array<nexus::oauth::Grant> $out = [];
-        while (true) {
-            bool $row = guard Catalog::next($st) else ($e) {
-                return .error(.server($e));
-            };
-            if (!$row) {
-                break;
-            }
-            $out[] = CatalogOAuth::grantOf($st->text(0) ?? '{}');
-        }
+        array<nexus::oauth::Grant> $out = try $this->catalog->rows<nexus::oauth::Grant>('SELECT doc FROM oauth_grants WHERE subject = ?', $args, (const sqlite::Statement& $st) => CatalogOAuth::grantOf($st->text(0) ?? '{}'));
         return .ok($out);
     }
 
@@ -210,10 +174,8 @@ public class CatalogOAuth : nexus::oauth::OAuthStore
     {
         uint64 $brief = try $this->brief->prune($now);
         array<sqlite::Value> $args = [.int($now->unix_millis())];
-        guard $this->catalog->write('DELETE FROM oauth_grants WHERE refresh_expires < ?', $args) else ($e) {
-            return .error(.server($e));
-        };
-        return .ok($brief);
+        int64 $grants = try $this->catalog->changed('DELETE FROM oauth_grants WHERE refresh_expires < ?', $args);
+        return .ok($brief + ($grants as uint64));
     }
 
     private static function docOf(const nexus::oauth::Grant& $g) : string

@@ -14,7 +14,7 @@ public struct RawBlock
      */
     public static function encode(const array<Event>& $events) : string
     {
-        Out $out = Out();
+        $out = Out();
         $out->bytes->reserve($events->count() * 64);
         int64 $t = 0;
         int64 $ingest = 0;
@@ -38,7 +38,7 @@ public struct RawBlock
             return null;
         }
         array<Event> $out = arr::room<Event>($count as usize);
-        In $in = In($raw);
+        $in = In($raw);
         int64 $t = 0;
         int64 $ingest = 0;
         uint64 $seq = 0;

@@ -22,8 +22,8 @@ public class ListServicesTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, NoArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        json::Value $out = try ListServices::list($this->directory, $this->catalog, $c);
+        $c = try $payload->state<Caller>();
+        $out = try ListServices::list($this->directory, $this->catalog, $c);
         return .ok(nexus::Response(json: json::object(['services' => $out])));
     }
 }

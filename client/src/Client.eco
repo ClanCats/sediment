@@ -1,0 +1,613 @@
+namespace Sediment::Client;
+
+use std::fs;
+use std::thread;
+use std::time;
+
+/**
+ * What a full spool does with one more batch.
+ */
+public enum Overflow
+{
+    /**
+     * Drops the oldest batches to make room, counted in `Stats::dropped`.
+     */
+    case dropOldest;
+
+    /**
+     * Makes `push` wait until there is room again.
+     */
+    case block;
+}
+
+/**
+ * Why `flush` came back before the server had everything.
+ */
+public enum FlushError
+{
+    /**
+     * The wait ran out first; what is left stays queued, and on disk with a spool folder.
+     */
+    case timedOut;
+
+    /**
+     * The client is closed and events were left; a spool folder keeps them for the next run.
+     */
+    case stopped;
+}
+
+/**
+ * How a client sends.
+ */
+public struct Options
+{
+    /**
+     * The server's base URL, `http://logs:3290`; a path on it (`https://host/logs`) is kept.
+     */
+    public string $url;
+
+    /**
+     * An ingest token of the service the events belong to.
+     */
+    public string $token;
+
+    /**
+     * A folder for batches waiting to be sent, which outlive the process; null keeps them in memory only.
+     */
+    public fs::path? $spool = null;
+
+    /**
+     * The most bytes of batches waiting before `overflow` applies.
+     */
+    public int64 $maxBytes = 67108864;
+
+    /**
+     * What a full spool does with one more batch.
+     */
+    public Overflow $overflow = Overflow::dropOldest;
+
+    /**
+     * A batch is cut at this many bytes.
+     */
+    public int64 $batchBytes = 524288;
+
+    /**
+     * A batch is cut at this many events.
+     */
+    public int64 $batchCount = 2000;
+
+    /**
+     * A batch is cut when its oldest event waited this long.
+     */
+    public time::duration $flushAfter = .secs(1);
+
+    /**
+     * Keys whose values are replaced besides the built-in secret words.
+     */
+    public array<string> $redact = [];
+
+    /**
+     * The instance (host, pod) events carry when they name none.
+     */
+    public string $instance = '';
+
+    /**
+     * How long one try of a batch may take, answer included.
+     */
+    public time::duration $timeout = .secs(15);
+
+    /**
+     * The longest wait between two tries of a batch.
+     */
+    public time::duration $maxBackoff = .secs(30);
+
+    /**
+     * Batches wait in memory only.
+     */
+    public constructor(const string& $url, const string& $token)
+    {
+        $this->url = $url;
+        $this->token = $token;
+    }
+
+    /**
+     * Batches wait in folder `$spool` and outlive the process.
+     */
+    public constructor(const string& $url, const string& $token, spool: const fs::path& $spool)
+    {
+        $this->url = $url;
+        $this->token = $token;
+        $this->spool = $spool;
+    }
+}
+
+/**
+ * What a client did so far.
+ */
+public struct Stats
+{
+    /**
+     * Events the server acknowledged.
+     */
+    public int64 $sent = 0;
+
+    /**
+     * Events dropped because the spool was full (`Overflow::dropOldest`).
+     */
+    public int64 $dropped = 0;
+
+    /**
+     * Events in batches the server refused as malformed or too big (400, 413, 422).
+     */
+    public int64 $refused = 0;
+
+    /**
+     * Tries of a batch that failed and will be tried again.
+     */
+    public int64 $retries = 0;
+
+    /**
+     * Batches waiting to be sent.
+     */
+    public int64 $queued = 0;
+
+    /**
+     * The bytes of the batches waiting to be sent.
+     */
+    public int64 $queuedBytes = 0;
+
+    /**
+     * Why the last try failed, or the last spool disk failure; empty while nothing failed.
+     */
+    public string $lastError = '';
+}
+
+/**
+ * Events pushed and not cut into a batch yet.
+ */
+internal struct Pending
+{
+    /**
+     * The events, encoded, in the order they were pushed.
+     */
+    public array<string> $lines = [];
+
+    /**
+     * Their bytes, a newline each included.
+     */
+    public int64 $bytes = 0;
+
+    /**
+     * When the oldest of them was pushed.
+     */
+    public time::instant $since = .now();
+
+    /**
+     * A `flush` asked for them to be cut now, whatever their size and age.
+     */
+    public bool $flush = false;
+
+    /**
+     * The client is closed: pushes are ignored and the sender ends.
+     */
+    public bool $stop = false;
+}
+
+/**
+ * How one try of a batch went.
+ */
+internal enum Outcome
+{
+    /**
+     * The server stored it, or knew it already.
+     */
+    case sent;
+
+    /**
+     * The server refused the batch itself; sending it again would not help.
+     */
+    case refused(string $why);
+
+    /**
+     * It did not go through; try again, not before `$after` (zero when the server named no time).
+     */
+    case retry(string $why, time::duration $after);
+}
+
+/**
+ * Ships events to sediment.
+ * `push` never waits on the network (with `Overflow::block` it waits for room in the spool).
+ * A thread of the client's own cuts batches and sends them, oldest first, retrying each with the same number until the server takes it.
+ * Safe to share between threads.
+ * The thread holds the client, so a client lives until `close` is called.
+ *
+ * Where `pending` and `spool` are both held, `pending` is taken first; nothing takes them the other way round.
+ * The sender polls: the standard library's `condition` has no timed wait, and the sender must also wake for a batch's age and a retry's time.
+ */
+#[atomic]
+public class Client
+{
+    /**
+     * This producer's id, as the server's dedup knows it.
+     */
+    public const string $producer;
+
+    private Options $options;
+    private Redactor $redact;
+    private thread::mutex<Pending> $pending = thread::mutex<Pending>(Pending());
+    private thread::mutex<Spool> $spool;
+    private thread::mutex<Stats> $stats = thread::mutex<Stats>(Stats());
+    private thread::mutex<thread::handle?> $worker = thread::mutex<thread::handle?>(null);
+
+    public constructor(construct Options $options)
+    {
+        $this->options = $options;
+        $this->redact = Redactor($options->redact);
+        Spool $spool = Client::open($options->spool);
+        $this->producer = $spool->producer;
+        string $problem = $spool->problem;
+        $spool->problem = '';
+        $this->spool = thread::mutex<Spool>(mv $spool);
+        $this->trouble($problem);
+        Client $self = $this;
+        // no thread means nothing could ever be sent: a broken process, not a state to carry on in
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            $self->run();
+        }) else ($e) {
+            die("sediment client: no sender thread: {$e->message()}");
+        };
+        $held = $this->worker->lock();
+        $held->value = $h;
+    }
+
+    /**
+     * Queues `$e` for the next batch.
+     */
+    public function push(const Event& $e) : void
+    {
+        int64 $now = 0;
+        if ($e->t == 0) {
+            $now = time::timestamp::now()->unix_nanos();
+        }
+        string $line = $e->json($this->redact, $now, $this->options->instance);
+        if ($this->options->overflow == Overflow::block) {
+            while ($this->full()) {
+                thread::sleep(10);
+            }
+        }
+        $held = $this->pending->lock();
+        if ($held->value->stop) {
+            return;
+        }
+        if ($held->value->lines->empty()) {
+            $held->value->since = time::instant::now();
+        }
+        $held->value->bytes = $held->value->bytes + ($line->size() as int64) + 1;
+        $held->value->lines->push(mv $line);
+    }
+
+    /**
+     * Sends everything pushed so far, waiting at most `$wait` for the server to have it all.
+     */
+    public function flush(time::duration $wait = .secs(5)) : status<FlushError>
+    {
+        bool $stopped = false;
+        {
+            $held = $this->pending->lock();
+            $stopped = $held->value->stop;
+            $held->value->flush = !$stopped;
+        }
+        // idle takes the pending lock itself, so ask it only once that lock is let go
+        if ($stopped && !$this->idle()) {
+            return .error(.stopped);
+        }
+        time::instant $until = time::instant::now() + $wait;
+        while (!$this->idle()) {
+            if (time::instant::now() >= $until) {
+                return .error(.timedOut);
+            }
+            thread::sleep(10);
+        }
+        return .ok;
+    }
+
+    /**
+     * Flushes for up to `$wait`, then stops the sender. Pushes after it are ignored.
+     */
+    public function close(time::duration $wait = .secs(5)) : void
+    {
+        // a flush that ran out leaves the rest in the spool folder, or it goes with the process
+        $this->flush($wait);
+        {
+            $held = $this->pending->lock();
+            $held->value->stop = true;
+        }
+        // whoever takes the handle joins it; a second close finds none
+        thread::handle? $taken = null;
+        {
+            $held = $this->worker->lock();
+            $taken = $held->value;
+            $held->value = null;
+        }
+        thread::handle $h = guard $taken else {
+            return;
+        };
+        $h->join();
+    }
+
+    /**
+     * What the client did so far, and what is waiting now.
+     */
+    public function stats() : Stats
+    {
+        Stats $out = Stats();
+        {
+            $held = $this->stats->lock();
+            $out = $held->value;
+        }
+        $s = $this->spool->lock();
+        $out->queued = $s->value->count() as int64;
+        $out->queuedBytes = $s->value->bytes;
+        return $out;
+    }
+
+    /**
+     * The sender thread: cuts what is due, sends the oldest batch, and backs off when the server does not take it.
+     */
+    private function run() : void
+    {
+        $http = curl::Client();
+        $http->timeout($this->options->timeout->as_millis() as int32);
+        $http->connectTimeout(5000);
+        $http->header('Authorization', "Bearer {$this->options->token}");
+        $http->userAgent('sediment-client/0.1');
+        $http->baseUrl = $this->options->url;
+        int64 $attempt = 0;
+        time::instant $nextTry = time::instant::now();
+        while (true) {
+            if ($this->cut()) {
+                return;
+            }
+            if (time::instant::now() < $nextTry) {
+                thread::sleep(20);
+                continue;
+            }
+            Batch? $next = null;
+            {
+                $s = $this->spool->lock();
+                if (!$s->value->empty()) {
+                    $next = $s->value->first();
+                    $s->value->sending = $s->value->first()->seq;
+                }
+            }
+            Batch $b = guard $next else {
+                thread::sleep(20);
+                continue;
+            };
+            Outcome $out = Client::send($http, $b->body);
+            bool $done = false;
+            match ($out) {
+                .sent => {
+                    $done = true;
+                    $attempt = 0;
+                    $nextTry = time::instant::now();
+                    $st = $this->stats->lock();
+                    $st->value->sent = $st->value->sent + $b->count;
+                },
+                .refused($why) => {
+                    $done = true;
+                    $st = $this->stats->lock();
+                    $st->value->refused = $st->value->refused + $b->count;
+                    $st->value->lastError = $why;
+                },
+                .retry($why, $after) => {
+                    $attempt++;
+                    time::duration $delay = Client::backoff($attempt, $this->options->maxBackoff);
+                    if ($after > $delay) {
+                        $delay = $after;
+                    }
+                    $nextTry = time::instant::now() + $delay;
+                    $st = $this->stats->lock();
+                    $st->value->retries = $st->value->retries + 1;
+                    $st->value->lastError = $why;
+                },
+            }
+            string $problem = '';
+            {
+                // a full spool never drops the batch being sent, so it is still first
+                $s = $this->spool->lock();
+                $s->value->sending = 0;
+                if ($done && !$s->value->empty() && $s->value->first()->seq == $b->seq) {
+                    $s->value->shift();
+                }
+                $problem = $s->value->problem;
+                $s->value->problem = '';
+            }
+            $this->trouble($problem);
+        }
+    }
+
+    /**
+     * Moves pending events into new batches when they are due; answers whether the client stops.
+     * The events reach the spool before `pending` is let go, so `idle` never sees them in neither.
+     */
+    private function cut() : bool
+    {
+        bool $stop = false;
+        int64 $dropped = 0;
+        string $problem = '';
+        {
+            $held = $this->pending->lock();
+            Pending& $p = &$held->value;
+            $stop = $p->stop;
+            if ($p->lines->empty()) {
+                $p->flush = false;
+                return $stop;
+            }
+            bool $bigEnough = $p->bytes >= $this->options->batchBytes;
+            bool $manyEnough = ($p->lines->count() as int64) >= $this->options->batchCount;
+            bool $oldEnough = time::instant::now() - $p->since >= $this->options->flushAfter;
+            if (!$p->flush && !$stop && !$bigEnough && !$manyEnough && !$oldEnough) {
+                return $stop;
+            }
+            array<string> $lines = [];
+            $lines->take_from($p->lines);
+            $p->bytes = 0;
+            array<array<string>> $chunks = $this->chunk($lines);
+            $s = $this->spool->lock();
+            foreach ($chunks as const &$c) {
+                $s->value->cut($c);
+            }
+            if ($this->options->overflow == Overflow::dropOldest) {
+                while ($s->value->bytes > $this->options->maxBytes && $s->value->count() > 1) {
+                    $dropped = $dropped + $s->value->drop();
+                }
+            }
+            $problem = $s->value->problem;
+            $s->value->problem = '';
+        }
+        $this->trouble($problem);
+        if ($dropped > 0) {
+            $st = $this->stats->lock();
+            $st->value->dropped = $st->value->dropped + $dropped;
+        }
+        return $stop;
+    }
+
+    /**
+     * Splits a burst of `$lines` into batches, none over the count or byte limit.
+     */
+    private const function chunk(const array<string>& $lines) : array<array<string>>
+    {
+        array<array<string>> $chunks = [];
+        array<string> $chunk = [];
+        int64 $size = 0;
+        foreach ($lines as const &$l) {
+            int64 $n = ($l->size() as int64) + 1;
+            bool $over = ($chunk->count() as int64) >= $this->options->batchCount || $size + $n > $this->options->batchBytes;
+            if (!$chunk->empty() && $over) {
+                $chunks->push(mv $chunk);
+                $chunk = [];
+                $size = 0;
+            }
+            $chunk->push($l);
+            $size = $size + $n;
+        }
+        $chunks->push(mv $chunk);
+        return $chunks;
+    }
+
+    /**
+     * Records a spool disk failure as the last error; nothing when `$problem` is empty.
+     */
+    private function trouble(const string& $problem) : void
+    {
+        if ($problem->empty()) {
+            return;
+        }
+        $st = $this->stats->lock();
+        $st->value->lastError = $problem;
+    }
+
+    /**
+     * Whether the spool and the pending events together reached `maxBytes`; never once the client is closed.
+     */
+    private function full() : bool
+    {
+        int64 $waiting = 0;
+        {
+            $held = $this->pending->lock();
+            if ($held->value->stop) {
+                return false;
+            }
+            $waiting = $held->value->bytes;
+        }
+        $s = $this->spool->lock();
+        return $s->value->bytes + $waiting >= $this->options->maxBytes;
+    }
+
+    /**
+     * Whether nothing is pending and no batch waits: the server has everything pushed.
+     */
+    private function idle() : bool
+    {
+        {
+            $held = $this->pending->lock();
+            if (!$held->value->lines->empty()) {
+                return false;
+            }
+        }
+        $s = $this->spool->lock();
+        return $s->value->empty();
+    }
+
+    /**
+     * The spool `$folder` names, or one in memory.
+     */
+    private static function open(const fs::path? $folder) : Spool
+    {
+        fs::path $dir = guard $folder else {
+            return Spool();
+        };
+        return Spool($dir);
+    }
+
+    /**
+     * The wait before try `$attempt + 1`: 500 ms doubled per try, at most `$most`.
+     * Then a random point in its upper half, so producers that failed together do not retry together.
+     */
+    internal static function backoff(int64 $attempt, time::duration $most) : time::duration
+    {
+        int64 $maxMs = $most->as_millis();
+        int64 $d = 500;
+        int64 $i = 1;
+        while ($i < $attempt && $d < $maxMs) {
+            $d = $d * 2;
+            $i++;
+        }
+        if ($d > $maxMs) {
+            $d = $maxMs;
+        }
+        int64 $half = $d / 2;
+        if ($half <= 0) {
+            return .millis($d);
+        }
+        int64 $noise = (time::timestamp::now()->unix_nanos() / 1000) % $half;
+        if ($noise < 0) {
+            $noise = 0 - $noise;
+        }
+        return .millis($half + $noise);
+    }
+
+    /**
+     * One try of `$body`. 2xx is sent; 400, 413 and 422 refuse the batch itself, so it is dropped.
+     * Anything else (no answer, 401/403 while a token is being fixed, 429, 5xx) is tried again, after `Retry-After` when the server says.
+     */
+    private static function send(curl::Client $http, const string& $body) : Outcome
+    {
+        // relative, so a path on the base URL (`https://host/logs`) is kept
+        $req = curl::Request::postJson('api/ingest', $body);
+        curl::Response $r = guard $http->send($req) else ($e) {
+            return .retry("no answer: {$e->message()}", .zero());
+        };
+        if ($r->status >= 200 && $r->status < 300) {
+            return .sent;
+        }
+        string $why = "{$r->status}: {$r->body}";
+        if ($r->status == 400 || $r->status == 413 || $r->status == 422) {
+            return .refused($why);
+        }
+        string $retryAfter = $r->headers->get('Retry-After') ?? '';
+        return .retry($why, .secs(str::int(string(str::trim($retryAfter))) ?? 0));
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Client::FlushError& $e) : string
+{
+    return match ($e) {
+        .timedOut => 'the wait ran out before the server had every event',
+        .stopped => 'the client is closed and events were left',
+    };
+}

@@ -12,21 +12,30 @@ public enum Subject
 
     public static function parse(const string& $text) : Subject
     {
-        if ($text->size() < 3 || $text->byte(1) != 58) {
+        if ($text->size() < 3) {
             return .unknown;
         }
-        int64? $n = str::int(string($text->sub(2, $text->size() - 2)));
-        if ($n == null) {
+        int64 $id = guard str::int(string($text->sub(2, $text->size() - 2))) else {
             return .unknown;
-        }
-        int64 $id = guard $n;
-        if ($text->byte(0) == 117) {
+        };
+        if ($text->starts('u:')) {
             return .user($id);
         }
-        if ($text->byte(0) == 115) {
+        if ($text->starts('s:')) {
             return .service($id);
         }
         return .unknown;
+    }
+
+    /**
+     * The service a producer's subject names; null for a person or anything else.
+     */
+    public const function service() : int64?
+    {
+        return match ($this) {
+            .service($id) => $id,
+            else => null,
+        };
     }
 
     public static function ofUser(int64 $id) : string

@@ -40,6 +40,11 @@ public class IngestService
     private Catalog $catalog;
     private int64 $maxEvent;
 
+    /**
+     * The most bytes one batch may be, as it arrives or once inflated.
+     */
+    public const usize $maxBatch;
+
     public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Catalog $catalog, const SedimentConfig& $config)
     {
         $this->engine = $engine;
@@ -48,11 +53,15 @@ public class IngestService
         $this->redactor = $redactor;
         $this->catalog = $catalog;
         $this->maxEvent = $config->maxEvent;
+        $this->maxBatch = SedimentConfig::BATCH as usize;
+        if ($config->maxBatch > 0) {
+            $this->maxBatch = $config->maxBatch as usize;
+        }
     }
 
-    public function accept(int64 $serviceId, Parsed $batch) : result<Accepted, IngestError>
+    public function accept(int64 $serviceId, mv Parsed $batch) : result<Accepted, IngestError>
     {
-        Service $service = guard $this->directory->byId($serviceId) else {
+        $service = guard $this->directory->byId($serviceId) else {
             return .error(.bad('the token names a service that no longer exists'));
         };
         int64 $i = 0;
@@ -69,28 +78,34 @@ public class IngestService
         if ($batch->producer->empty() != ($batch->batch <= 0)) {
             return .error(.bad('give both a producer and a batch number, or neither'));
         }
-        int64 $producer = guard $this->producers->id($serviceId, $batch->producer) else ($why) {
-            return .error(.bad($why));
+        int64 $producer = guard $this->producers->id($serviceId, $batch->producer) else ($e) {
+            return match ($e) {
+                .tooLong($limit) => .error(.bad("a producer name is at most {$limit} bytes")),
+                .catalog($c) => .error(.failed("the producer could not be stored: {$c}")),
+                .vanished => .error(.failed('the producer did not read back')),
+            };
         };
         array<Event> $events = mv $batch->events;
         int64 $redactions = $this->redactor->apply($serviceId, $service->redact, $events);
         int64 $count = $events->count() as int64;
-        Journal $journal = guard $this->engine->journal() else {
+        $journal = guard $this->engine->journal() else {
             return .error(.down);
         };
-        Record $r = Record($serviceId, $producer, $batch->batch, 0, mv $events);
-        Ack $ack = guard $journal->submit($r) else ($refusal) {
+        $ack = guard $journal->submit(Record($serviceId, $producer, $batch->batch, 0, mv $events)) else ($refusal) {
             return match ($refusal) {
                 .busy => .error(.busy),
                 .down => .error(.down),
+                .stopped => .error(.failed('the journal stopped')),
+                .unwritten($e) => .error(.failed("the journal write failed: {$e}")),
             };
         };
-        if (!$ack->error->empty()) {
-            return .error(.failed($ack->error));
-        }
         if ($redactions > 0) {
             array<sqlite::Value> $args = [.int($serviceId), .text(Clock::day(Clock::now())), .int($redactions)];
-            $this->catalog->write('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args);
+            // the batch is durable already; a lost count only makes the stats low, so it is said, not failed
+            guard $this->catalog->write('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args) else ($e) {
+                nexus::Logger::process()->warn('the redaction count was not stored', ['service' => $serviceId, 'error' => "{$e}"]);
+                return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
+            };
         }
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
     }

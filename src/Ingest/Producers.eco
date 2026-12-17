@@ -2,7 +2,25 @@ namespace Sediment::Ingest;
 
 use std::thread;
 use std::time;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
+
+public enum ProducerError
+{
+    /**
+     * The producer's name is longer than `$limit` bytes.
+     */
+    case tooLong(int64 $limit);
+
+    /**
+     * The catalog could not store or read the producer.
+     */
+    case catalog(CatalogError $e);
+
+    /**
+     * The producer was stored and then not found again.
+     */
+    case vanished;
+}
 
 /**
  * A producer is one sender inside a service (one process, one host), named by itself; its id
@@ -23,30 +41,34 @@ public class Producers
      * The id of producer `$key` of service `$service`, made when it is new; zero when `$key` is
      * empty (no deduplication then).
      */
-    public function id(int64 $service, const string& $key) : result<int64, string>
+    public function id(int64 $service, const string& $key) : result<int64, ProducerError>
     {
         if ($key->empty()) {
             return .ok(0);
         }
         if ($key->size() > 200) {
-            return .error('a producer name is at most 200 bytes');
+            return .error(.tooLong(200));
         }
         string $cacheKey = "{$service}:{$key}";
         {
-            thread::locked<map<string, int64>> $held = $this->ids->lock();
+            $held = $this->ids->lock();
             if ($held->value->has($cacheKey)) {
                 return .ok($held->value->get($cacheKey));
             }
         }
         int64 $now = time::timestamp::now()->unix_secs();
         array<sqlite::Value> $args = [.int($service), .text($key), .int($now)];
-        try $this->catalog->write('INSERT INTO producers (service_id, key, last_seen) VALUES (?, ?, ?) ON CONFLICT (service_id, key) DO UPDATE SET last_seen = excluded.last_seen', $args);
-        array<sqlite::Value> $find = [.int($service), .text($key)];
-        int64? $id = try $this->catalog->scalar('SELECT id FROM producers WHERE service_id = ? AND key = ?', $find);
-        int64 $found = guard $id else {
-            return .error('the producer did not read back');
+        guard $this->catalog->write('INSERT INTO producers (service_id, key, last_seen) VALUES (?, ?, ?) ON CONFLICT (service_id, key) DO UPDATE SET last_seen = excluded.last_seen', $args) else ($e) {
+            return .error(.catalog($e));
         };
-        thread::locked<map<string, int64>> $held = $this->ids->lock();
+        array<sqlite::Value> $find = [.int($service), .text($key)];
+        int64? $id = guard $this->catalog->scalar('SELECT id FROM producers WHERE service_id = ? AND key = ?', $find) else ($e) {
+            return .error(.catalog($e));
+        };
+        int64 $found = guard $id else {
+            return .error(.vanished);
+        };
+        $held = $this->ids->lock();
         $held->value[$cacheKey] = $found;
         return .ok($found);
     }

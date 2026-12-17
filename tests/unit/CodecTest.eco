@@ -4,11 +4,13 @@
  */
 
 use ecotest::expect;
-use Sediment::Codec::{Attr, Event, Frame, In, Out, Severity, Value, unzigzag, zigzag};
+use Sediment::Codec::{Attr, Clock, Event, Frame, In, Out, Severity, Value, unzigzag, zigzag};
+use Sediment::Ingest::Parse;
+use Sediment::Query::Params;
 
 internal function sample(uint64 $seq) : Event
 {
-    Event $e = Event();
+    $e = Event();
     $e->t = 1797400000123456789;
     $e->ingest = 1797400000200000000;
     $e->seq = $seq;
@@ -42,8 +44,8 @@ internal function same(const Event& $a, const Event& $b) : bool
         if ($a->attrs[$i]->key != $b->attrs[$i]->key) {
             return false;
         }
-        Out $x = Out();
-        Out $y = Out();
+        $x = Out();
+        $y = Out();
         Frame::value($x, $a->attrs[$i]->value);
         Frame::value($y, $b->attrs[$i]->value);
         if ($x->bytes != $y->bytes) {
@@ -57,7 +59,7 @@ internal function same(const Event& $a, const Event& $b) : bool
 #[group: "unit"]
 test integers_and_varints_round_trip
 {
-    Out $o = Out();
+    $o = Out();
     $o->u8(200);
     $o->u16(65000);
     $o->u32(4000000000);
@@ -71,7 +73,7 @@ test integers_and_varints_round_trip
     $o->svar(-1);
     $o->svar(-9223372036854775807);
     $o->blob('héllo');
-    In $i = In($o->bytes);
+    $i = In($o->bytes);
     expect($i->u8())->is(200 as uint8);
     expect($i->u16())->is(65000 as uint16);
     expect($i->u32())->is(4000000000 as uint32);
@@ -101,15 +103,15 @@ test zigzag_keeps_small_negatives_small
 test a_frame_brings_every_field_back
 {
     Event $e = sample(1000);
-    Event $plain = Event();
+    $plain = Event();
     $plain->t = 5;
     $plain->seq = 1001;
     $plain->message = '';
     $plain->level = 'NOTICE-ish';
-    Out $o = Out();
+    $o = Out();
     Frame::write($o, $e, 1797400000000000000, 1797400000000000000, 990);
     Frame::write($o, $plain, 1797400000000000000, 1797400000000000000, 990);
-    In $i = In($o->bytes);
+    $i = In($o->bytes);
     Event $back = Frame::read($i, 1797400000000000000, 1797400000000000000, 990);
     Event $back2 = Frame::read($i, 1797400000000000000, 1797400000000000000, 990);
     expect($i->ok() && $i->done())->yes();
@@ -120,11 +122,11 @@ test a_frame_brings_every_field_back
 #[group: "unit"]
 test damaged_frames_make_the_reader_bad_at_every_cut
 {
-    Out $o = Out();
+    $o = Out();
     Frame::write($o, sample(7), 0, 0, 0);
     usize $cut = 0;
     while ($cut < $o->bytes->size()) {
-        In $i = In(string($o->bytes->sub(0, $cut)));
+        $i = In(string($o->bytes->sub(0, $cut)));
         Frame::read($i, 0, 0, 0);
         expect($i->ok())->no();
         $cut++;
@@ -134,10 +136,10 @@ test damaged_frames_make_the_reader_bad_at_every_cut
 #[group: "unit"]
 test a_huge_length_is_refused_without_allocating
 {
-    Out $o = Out();
+    $o = Out();
     $o->uvar(18446744073709551615);
     $o->raw('abc');
-    In $i = In($o->bytes);
+    $i = In($o->bytes);
     expect($i->blob())->is('');
     expect($i->ok())->no();
 }
@@ -150,4 +152,17 @@ test severities_parse_with_aliases
     expect((Severity::parse('critical') ?? Severity::trace) == Severity::fatal)->yes();
     expect(Severity::parse('verbose') == null)->yes();
     expect(Severity::error->bit())->is(16 as uint8);
+}
+
+#[group: "unit"]
+test times_outside_the_nanosecond_range_are_refused_not_wrapped
+{
+    expect(Clock::parse('2262-04-11T23:47:16Z') ?? 0)->is(9223372036000000000);
+    expect(Clock::parse('2300-01-01T00:00:00Z') == null)->yes();
+    expect(Clock::parse('1600-01-01T00:00:00Z') == null)->yes();
+    expect(Clock::format(Clock::parse('1970-01-01T00:00:01.5Z') ?? 0))->is('1970-01-01T00:00:01.500Z');
+    expect(Parse::unix(1797400000) ?? 0)->is(1797400000000000000);
+    expect(Parse::unix(99999999999) == null)->yes();
+    expect(Params::span('15m') ?? 0)->is(900000000000);
+    expect(Params::span('99999999999d') == null)->yes();
 }

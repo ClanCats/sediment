@@ -137,19 +137,19 @@ public struct Event
  */
 public struct Frame
 {
-    const uint8 HAS_LEVEL = 1;
-    const uint8 HAS_INSTANCE = 2;
-    const uint8 HAS_STREAM = 4;
-    const uint8 HAS_TRACE = 8;
-    const uint8 HAS_ATTRS = 16;
+    public const uint8 HAS_LEVEL = 1;
+    public const uint8 HAS_INSTANCE = 2;
+    public const uint8 HAS_STREAM = 4;
+    public const uint8 HAS_TRACE = 8;
+    public const uint8 HAS_ATTRS = 16;
 
-    const uint8 TEXT = 1;
-    const uint8 INT = 2;
-    const uint8 FLOAT = 3;
-    const uint8 BOOL_FALSE = 4;
-    const uint8 BOOL_TRUE = 5;
-    const uint8 NONE = 6;
-    const uint8 JSON = 7;
+    public const uint8 TEXT = 1;
+    public const uint8 INT = 2;
+    public const uint8 FLOAT = 3;
+    public const uint8 BOOL_FALSE = 4;
+    public const uint8 BOOL_TRUE = 5;
+    public const uint8 NONE = 6;
+    public const uint8 JSON = 7;
 
     public static function write(Out& $out, const Event& $e, int64 $baseT, int64 $baseIngest, uint64 $baseSeq) : void
     {
@@ -215,7 +215,7 @@ public struct Frame
      */
     public static function read(In& $in, int64 $baseT, int64 $baseIngest, uint64 $baseSeq) : Event
     {
-        Event $e = Event();
+        $e = Event();
         uint8 $flags = $in->u8();
         Severity? $sev = Severity::from($in->u8());
         if ($sev == null) {

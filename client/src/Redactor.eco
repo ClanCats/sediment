@@ -1,0 +1,102 @@
+namespace Sediment::Client;
+
+/**
+ * Replaces the values of secret-looking keys before an event leaves the process.
+ * A key is secret when, lowercased with `-` read as `_`, it is one of the words below or ends in `_` and one of them (`db_password`, `x_api_key`), or contains `password` or `secret`; or when it is one of the extra keys given.
+ * Objects and arrays are looked into, so `{"headers": {"authorization": ...}}` and `{"items": [{"password": ...}]}` are caught.
+ */
+public struct Redactor
+{
+    /**
+     * What a secret value is replaced with.
+     */
+    public const string MASK = '[redacted]';
+
+    // `password` and `secret` are caught anywhere in a key, `set_cookie` by `_cookie`
+    private array<string> $words = ['passwd', 'pwd', 'token', 'authorization', 'auth', 'cookie', 'api_key', 'apikey', 'private_key', 'session', 'credentials', 'credential'];
+    private array<string> $tails = [];
+    private array<string> $extra = [];
+
+    /**
+     * A redactor that also masks the keys in `$extra`, matched the way the built-in words are.
+     */
+    public constructor(const array<string>& $extra = [])
+    {
+        foreach ($this->words as const &$w) {
+            $this->tails[] = "_{$w}";
+        }
+        foreach ($extra as const &$k) {
+            $this->extra[] = Redactor::norm($k);
+        }
+    }
+
+    /**
+     * Whether the value of `$key` is masked.
+     */
+    public const function secret(const string& $key) : bool
+    {
+        string $k = Redactor::norm($key);
+        if ($k->contains('password') || $k->contains('secret')) {
+            return true;
+        }
+        foreach ($this->extra as const &$x) {
+            if ($k == $x) {
+                return true;
+            }
+        }
+        foreach ($this->words as const &$w) {
+            if ($k == $w) {
+                return true;
+            }
+        }
+        foreach ($this->tails as const &$t) {
+            if ($k->ends($t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * `$value` of key `$key`: the mask when the key is secret, objects and arrays looked into.
+     */
+    public const function value(const string& $key, const json::Value& $value) : json::Value
+    {
+        if ($this->secret($key)) {
+            return .str(self::MASK);
+        }
+        return $this->scan($value);
+    }
+
+    /**
+     * `$value` with the secret keys of every object in it masked, however deep in objects and arrays they sit.
+     */
+    private const function scan(const json::Value& $value) : json::Value
+    {
+        if ($value->isObject()) {
+            json::Value $out = json::object();
+            foreach ($value->keys() as const &$k) {
+                json::Value $v = $value->get($k) ?? .nil();
+                $out[$k] = $this->value($k, $v);
+            }
+            return $out;
+        }
+        if ($value->isArray()) {
+            array<json::Value> $items = $value->asArray() ?? array<json::Value>();
+            array<json::Value> $out = arr::room<json::Value>($items->count());
+            foreach ($items as const &$item) {
+                $out[] = $this->scan($item);
+            }
+            return .array($out);
+        }
+        return $value;
+    }
+
+    /**
+     * `$key` lowercased with `-` read as `_`, the form every key is matched in.
+     */
+    private static function norm(const string& $key) : string
+    {
+        return str::replace(str::lower($key), '-', '_');
+    }
+}

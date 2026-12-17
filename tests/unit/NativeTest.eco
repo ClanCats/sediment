@@ -1,11 +1,11 @@
 /**
- * The C shims: zstd round trips and refuses damage and bombs, crc32c matches the standard vectors,
+ * The C shims: zstd and gzip round trip and refuse damage and bombs, crc32c matches the standard vectors,
  * and files append, read back at an offset, sync and truncate.
  */
 
 use std::fs;
 use ecotest::expect;
-use Sediment::Native::{Crc, File, FileMode, Space, Zstd, ZstdError};
+use Sediment::Native::{Crc, File, FileMode, Gzip, GzipError, Space, Zstd, ZstdError};
 
 internal function repetitive(usize $lines) : string
 {
@@ -81,27 +81,53 @@ test files_append_read_at_offsets_sync_and_truncate
     fs::mkdir($dir, recursive: true);
     fs::path $p = $dir / 'a.bin';
     fs::remove($p);
-    File $w = guard File::open($p, .append) else ($e) {
-        die("{$e}");
-    };
+    $w = guard File::open($p, .append);
     expect($w->write('hello ')->failed())->no();
     expect($w->write('world')->failed())->no();
     expect($w->sync()->failed())->no();
     expect(File::syncDir($dir)->failed())->no();
-    File $r = guard File::open($p, .read) else ($e) {
-        die("{$e}");
-    };
+    $r = guard File::open($p, .read);
     expect($r->read(6, 5)->or(''))->is('world');
     expect($r->read(8, 100)->or(''))->is('rld');
     expect($r->size()->or(0))->is(11 as int64);
-    File $rw = guard File::open($p, .readWrite) else ($e) {
-        die("{$e}");
-    };
+    $rw = guard File::open($p, .readWrite);
     expect($rw->truncate(5)->failed())->no();
     expect($r->read(0, 100)->or(''))->is('hello');
     expect(File::open($dir / 'missing.bin', .read)->failed())->yes();
-    Space $s = guard Space::of($dir) else ($e) {
-        die("{$e}");
-    };
+    $s = guard Space::of($dir);
     expect($s->total > 0 && $s->free > 0)->yes();
+}
+
+#[group: "unit"]
+test gzip_round_trips_and_grows_its_buffer_as_needed
+{
+    // repetitive text packs far more than eight to one, so the first buffer is too small
+    string $raw = repetitive(5000);
+    string $packed = Gzip::deflate($raw, 1)->or('');
+    expect($packed->size() * 8 < $raw->size())->yes();
+    expect(Gzip::inflate($packed, $raw->size())->or('') == $raw)->yes();
+    expect(Gzip::inflate(Gzip::deflate('', 1)->or(''), 10)->or('x'))->is('');
+}
+
+#[group: "unit"]
+test gzip_refuses_a_stream_over_the_limit
+{
+    string $raw = repetitive(5000);
+    string $packed = Gzip::deflate($raw, 6)->or('');
+    bool $tooBig = match (Gzip::inflate($packed, $raw->size() - 1)) {
+        .ok($v) => false,
+        .error($e) => match ($e) {
+            .tooBig($limit) => $limit == ($raw->size() - 1) as uint64,
+            else => false,
+        },
+    };
+    expect($tooBig)->yes();
+}
+
+#[group: "unit"]
+test gzip_refuses_damaged_and_cut_streams
+{
+    string $packed = Gzip::deflate(repetitive(100), 6)->or('');
+    expect(Gzip::inflate('not gzip at all', 1000)->failed())->yes();
+    expect(Gzip::inflate(string($packed->sub(0, $packed->size() / 2)), 100000)->failed())->yes();
 }

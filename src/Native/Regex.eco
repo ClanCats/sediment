@@ -1,12 +1,23 @@
 namespace Sediment::Native;
 
-extern struct RegexT;
+internal extern struct RegexT;
 
 internal extern {
     function sed_regex_compile(ptr<const uint8> $re, ptr<uint8> $err, uint64 $errlen) : ptr<RegexT>;
     function sed_regex_find(ptr<RegexT> $r, ptr<const uint8> $text, uint64 $n, uint64 $from, ptr<uint64> $start, ptr<uint64> $end) : int32;
     function sed_regex_free(ptr<RegexT> $r) : void;
     function strlen as c_strlen(ptr<const uint8> $s) : usize;
+}
+
+/**
+ * Why a pattern is not a POSIX extended regular expression.
+ */
+public enum RegexError
+{
+    /**
+     * The C library refused it; `$reason` is its own text.
+     */
+    case invalid(string $reason);
 }
 
 /**
@@ -31,7 +42,7 @@ public class Regex
     /**
      * `$source` compiled; the reason it is no pattern when it is not.
      */
-    public static function compile(const string& $source) : result<Regex, string>
+    public static function compile(const string& $source) : result<Regex, RegexError>
     {
         string $src = $source->clone();
         string $err = '';
@@ -39,7 +50,7 @@ public class Regex
         ptr<RegexT> $r = sed_regex_compile($src->cstr(), $err->spare(), 256);
         if ($r == null) {
             $err->commit(c_strlen($err->spare()));
-            return .error($err);
+            return .error(.invalid($err));
         }
         return .ok(Regex($r));
     }
@@ -82,4 +93,13 @@ public struct Replaced
 {
     public string $text;
     public int64 $count;
+}
+
+namespace str;
+
+public function from(const Sediment::Native::RegexError& $e) : string
+{
+    return match ($e) {
+        .invalid($reason) => $reason,
+    };
 }

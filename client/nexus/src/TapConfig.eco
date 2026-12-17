@@ -1,0 +1,44 @@
+namespace Sediment::Client::Nexus;
+
+/**
+ * Where the app's logs go. Without `url` and `token` nothing is shipped.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct TapConfig
+{
+    /**
+     * The sediment server, `https://logs.example.com`.
+     */
+    #[nexus::env: 'URL']
+    public string $url = '';
+
+    /**
+     * An ingest token of this app's service (`sediment token:create --service <name>`).
+     */
+    #[nexus::env: 'TOKEN']
+    public string $token = '';
+
+    /**
+     * A folder for batches not sent yet, kept across restarts; empty keeps them in memory.
+     */
+    #[nexus::env: 'SPOOL']
+    public string $spool = '';
+
+    /**
+     * The least level shipped: trace, debug, info, warn or error. The app's own log level applies first.
+     */
+    #[nexus::env: 'LEVEL']
+    public string $level = 'debug';
+
+    /**
+     * What events name as their instance; `HOSTNAME` when empty.
+     */
+    #[nexus::env: 'INSTANCE']
+    public string $instance = '';
+
+    /**
+     * The most bytes of unsent batches kept; the oldest go first when it is full.
+     */
+    #[nexus::env: 'SPOOL_BYTES']
+    public int64 $spoolBytes = 67108864;
+}

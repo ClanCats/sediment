@@ -11,7 +11,8 @@ namespace Sediment::Journal;
 public class Fault
 {
     private string $point;
-    private bool $tripped = false;
+    // set on the journal and coordinator threads, read on request threads
+    private atomic<bool> $tripped = atomic<bool>(false);
 
     public constructor(const string& $point)
     {
@@ -23,11 +24,11 @@ public class Fault
      */
     public function hit(const string& $point) : bool
     {
-        if ($this->tripped) {
+        if ($this->tripped->load()) {
             return true;
         }
         if (!$this->point->empty() && $this->point == $point) {
-            $this->tripped = true;
+            $this->tripped->store(true);
             nexus::Logger::process()->warn('crashing on purpose (SEDIMENT_FAULT)', ['at' => $point]);
             return true;
         }
@@ -39,11 +40,11 @@ public class Fault
      */
     public function trip() : void
     {
-        $this->tripped = true;
+        $this->tripped->store(true);
     }
 
     public const function tripped() : bool
     {
-        return $this->tripped;
+        return $this->tripped->load();
     }
 }

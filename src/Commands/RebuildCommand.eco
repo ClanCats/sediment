@@ -2,7 +2,7 @@ namespace Sediment::Commands;
 
 use std::fs;
 use std::io;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Config::SedimentConfig;
 use Sediment::Native::Lock;
 use Sediment::Store::{Located, Scan, SegmentReader};
@@ -27,8 +27,7 @@ public class RebuildCommand : nexus::Command
 
     public const function options() : array<nexus::CommandOption>
     {
-        array<nexus::CommandOption> $out = [];
-        return $out;
+        return [];
     }
 
     public function run(nexus::Invocation& $in) : int32
@@ -37,13 +36,13 @@ public class RebuildCommand : nexus::Command
             return 1;
         };
         SedimentConfig $config = $kernel->services->get<SedimentConfig>();
-        fs::path $data = fs::path($config->data);
-        Lock $lock = guard Lock::take($data / 'LOCK') else {
+        $data = fs::path($config->data);
+        $lock = guard Lock::take($data / 'LOCK') else {
             io::eprintln('the server is running on this data folder: stop it first');
             return 1;
         };
         Catalog $catalog = $kernel->services->get<Catalog>();
-        array<string> $paths = [];
+        array<fs::path> $found = [];
         fs::dir $root = guard fs::opendir($data / 'segments') else {
             io::eprintln('there is no segments folder');
             return 1;
@@ -56,25 +55,29 @@ public class RebuildCommand : nexus::Command
                 continue;
             };
             foreach ($inner as const &$f) {
-                string $p = "{$f->path()}";
-                if ($p->ends('.seg')) {
-                    $paths[] = $p;
+                if ($f->path()->string()->ends('.seg')) {
+                    $found[] = $f->path();
                 }
             }
         }
+        // the same folder rebuilds the same way whatever order the file system lists it in
+        $found->sort();
+        // `$paths[$i]` is where `$scans[$i]` came from: a segment left out leaves out its path too
         array<Scan> $scans = [];
-        foreach ($paths as const &$p) {
-            Scan $s = guard SegmentReader::scan(fs::path($p), true) else ($e) {
+        array<string> $paths = [];
+        foreach ($found as const &$p) {
+            $s = guard SegmentReader::scan($p, true) else ($e) {
                 io::eprintln("{$p}: {$e}; left out");
                 continue;
             };
             if ($s->end < $s->size) {
                 io::eprintln("{$p}: {$s->size - $s->end} bytes after its last intact block are left out");
             }
-            $scans[] = $s;
+            $scans[] = mv $s;
+            $paths[] = $p->string();
         }
         // the newest segment of each service is the open one
-        map<int64, uint64> $newest = map<int64, uint64>();
+        $newest = map<int64, uint64>();
         foreach ($scans as const &$s) {
             int64 $svc = $s->header->service as int64;
             if (!$newest->has($svc) || $newest->get($svc) < $s->header->id) {
@@ -82,7 +85,7 @@ public class RebuildCommand : nexus::Command
             }
         }
         int64 $blocks = 0;
-        status<string> $r = $catalog->transaction(function[$catalog, $scans, $paths, $newest]() : status<string> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $scans, $paths, $newest]() : status<CatalogError> {
             array<sqlite::Value> $none = [];
             try $catalog->run('DELETE FROM blocks', $none);
             try $catalog->run('DELETE FROM segments', $none);

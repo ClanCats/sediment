@@ -3,9 +3,10 @@ namespace Sediment::Actions::Admin;
 use std::fs;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
-use Sediment::Journal::Journal;
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
+use Sediment::Query::Render;
+use Sediment::Store::BlockHeader;
 use Sediment::Tail::TailFeed;
 
 /**
@@ -33,36 +34,26 @@ public class Stats : nexus::Action
         json::Value $o = json::object();
         $o['running'] = $this->engine->running();
         $o['fault'] = $this->engine->fault()->tripped();
-        int64 $depth = 0;
-        Journal? $j = $this->engine->journal();
-        if ($j != null) {
-            Journal $jn = guard $j;
-            $depth = $jn->depth();
-        }
-        $o['journal_queue'] = $depth;
+        $o['journal_queue'] = $this->engine->journal()?->depth() ?? 0;
         $o['journal_queue_limit'] = $this->config->journalQueue;
         array<sqlite::Value> $none = [];
-        sqlite::Statement $st = guard $this->catalog->select('SELECT COUNT(*), COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + 96), 0), MAX(last_seq) FROM blocks', $none) else ($e) {
-            return .error(.server($e));
-        };
-        Catalog::next($st);
+        // stored bytes count every block's header too
+        array<sqlite::Value> $header = [.int(BlockHeader::SIZE as int64)];
+        $st = try $this->catalog->select('SELECT COUNT(*), COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes + ?), 0), MAX(last_seq) FROM blocks', $header);
+        try Catalog::next($st);
         int64 $raw = $st->int(2) ?? 0;
         int64 $stored = $st->int(3) ?? 0;
         $o['blocks'] = $st->int(0) ?? 0;
         $o['events'] = $st->int(1) ?? 0;
         $o['raw_bytes'] = $raw;
         $o['stored_bytes'] = $stored;
-        if ($stored > 0) {
-            $o['ratio'] = ($raw as float64) / ($stored as float64);
-        } else {
-            $o['ratio'] = json::Value::nil();
-        }
+        $o['ratio'] = Render::ratio($raw, $stored);
         $o['published_seq'] = $st->int(4) ?? 0;
         int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments', $none)->or(null);
         $o['segments'] = $segments ?? 0;
         int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
         $o['damaged_segments'] = $damaged ?? 0;
-        fs::path $data = fs::path($this->config->data);
+        $data = fs::path($this->config->data);
         match (Space::of($data)) {
             .ok($sp) => {
                 $o['disk_free'] = $sp->free;

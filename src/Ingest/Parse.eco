@@ -16,7 +16,25 @@ public enum ParseError
 {
     case badJson(string $why);
     case notABatch;
-    case badEvent(int64 $index, string $why);
+    case badEvent(int64 $index, EventError $why);
+}
+
+/**
+ * Why one event of a batch is not an event.
+ */
+public enum EventError
+{
+    case notObject;
+
+    /**
+     * A line of NDJSON is not JSON.
+     */
+    case notJson(string $why);
+
+    /**
+     * The time field `$key` is neither RFC 3339 nor a unix number in range.
+     */
+    case badTime(string $key);
 }
 
 /**
@@ -28,45 +46,37 @@ public enum ParseError
  * number of seconds, milliseconds, microseconds or nanoseconds since 1970 told apart by size;
  * missing means now. `level` (`lvl`, `severity`, `sev`), `msg` (`message`), `trace` (`trace_id`,
  * `req`, `request_id`), `instance` (`host`) and `stream` are the known fields; `attrs` is an
- * object of attributes, and every other field becomes an attribute too.
+ * object of attributes, and every other field becomes an attribute too. Monolog's records are read
+ * as they come from its `JsonFormatter`: `datetime`, the level as `level_name` or as Monolog's
+ * number, and `context` and `extra` flattened into attributes.
  */
 public struct Parse
 {
     public static function batch(const string& $body) : result<Parsed, ParseError>
     {
-        json::Value $doc = guard json::parse($body) else ($e) {
+        $doc = guard json::parse($body) else ($e) {
             return .error(.badJson("{$e}"));
         };
-        Parsed $out = Parsed();
+        $out = Parsed();
         json::Value $events = json::arr();
         if ($doc->isArray()) {
             $events = $doc;
         } else if ($doc->isObject()) {
-            json::Value? $list = $doc->get('events');
-            if ($list == null) {
+            $given = guard $doc->get('events') else {
                 return .error(.notABatch);
-            }
-            json::Value $given = guard $list;
+            };
             if (!$given->isArray()) {
                 return .error(.notABatch);
             }
             $events = $given;
-            json::Value? $p = $doc->get('producer');
-            if ($p != null) {
-                json::Value $pv = guard $p;
-                $out->producer = $pv->asStr() ?? '';
-            }
-            json::Value? $b = $doc->get('batch');
-            if ($b != null) {
-                json::Value $bv = guard $b;
-                $out->batch = $bv->asInt() ?? 0;
-            }
+            $out->producer = $doc->get('producer')?->asStr() ?? '';
+            $out->batch = $doc->get('batch')?->asInt() ?? 0;
         } else {
             return .error(.notABatch);
         }
         int64 $i = 0;
         foreach ($events->elements() as const &$item) {
-            Event $e = guard Parse::event($item) else ($why) {
+            $e = guard Parse::event($item) else ($why) {
                 return .error(.badEvent($i, $why));
             };
             $out->events[] = mv $e;
@@ -80,7 +90,7 @@ public struct Parse
      */
     public static function lines(const string& $body) : result<Parsed, ParseError>
     {
-        Parsed $out = Parsed();
+        $out = Parsed();
         int64 $i = 0;
         usize $at = 0;
         while ($at < $body->size()) {
@@ -93,10 +103,10 @@ public struct Parse
             if ($line->empty()) {
                 continue;
             }
-            json::Value $doc = guard json::parse($line) else ($e) {
-                return .error(.badEvent($i, "not JSON: {$e}"));
+            $doc = guard json::parse($line) else ($e) {
+                return .error(.badEvent($i, .notJson("{$e}")));
             };
-            Event $e = guard Parse::event($doc) else ($why) {
+            $e = guard Parse::event($doc) else ($why) {
                 return .error(.badEvent($i, $why));
             };
             $out->events[] = mv $e;
@@ -105,25 +115,26 @@ public struct Parse
         return .ok($out);
     }
 
-    public static function event(const json::Value& $doc) : result<Event, string>
+    public static function event(const json::Value& $doc) : result<Event, EventError>
     {
         if (!$doc->isObject()) {
-            return .error('an event is a JSON object');
+            return .error(.notObject);
         }
-        Event $e = Event();
+        $e = Event();
+        // a Monolog record says its level twice: the name wins over the number
+        bool $named = false;
+        int64 $number = -1;
         foreach ($doc->members() as $key => const &$v) {
-            if ($key == 't' || $key == 'time' || $key == 'timestamp' || $key == 'ts') {
+            if ($key == 't' || $key == 'time' || $key == 'timestamp' || $key == 'ts' || $key == 'datetime') {
                 int64 $t = guard Parse::time($v) else {
-                    return .error("'{$key}' is not a time: give RFC 3339 or a unix number");
+                    return .error(.badTime($key));
                 };
                 $e->t = $t;
-            } else if ($key == 'level' || $key == 'lvl' || $key == 'severity' || $key == 'sev') {
-                string $level = Parse::text($v);
-                Severity? $s = Severity::parse($level);
-                if ($s == null) {
-                    $e->level = $level;
-                }
-                $e->severity = $s ?? Severity::info;
+            } else if ($key == 'level' && $v->isInt()) {
+                $number = $v->asInt() ?? -1;
+            } else if ($key == 'level' || $key == 'lvl' || $key == 'severity' || $key == 'sev' || $key == 'level_name') {
+                Parse::level($e, Parse::text($v));
+                $named = $named || $key == 'level_name';
             } else if ($key == 'msg' || $key == 'message') {
                 $e->message = Parse::text($v);
             } else if ($key == 'trace' || $key == 'trace_id' || $key == 'req' || $key == 'request_id') {
@@ -136,11 +147,124 @@ public struct Parse
                 foreach ($v->members() as $k => const &$av) {
                     $e->attrs[] = Attr($k, Parse::value($av));
                 }
+            } else if (($key == 'context' || $key == 'extra') && ($v->isObject() || Parse::emptyList($v))) {
+                Parse::flatten($e, $v, $key == 'extra');
             } else {
                 $e->attrs[] = Attr($key, Parse::value($v));
             }
         }
+        if ($number >= 0 && !$named) {
+            Parse::level($e, Parse::monolog($number));
+        }
         return .ok($e);
+    }
+
+    /**
+     * One line of a text log: a Monolog `LineFormatter` line (`[2026-12-16T10:00:00+00:00]
+     * app.ERROR: boom {"user":42} []`) gives its time, channel and level, and keeps the rest as
+     * the message, without the empty `[] []` Monolog ends a line with when there is no context or
+     * extra. Any other line is the message of an `info` event.
+     */
+    public static function monologLine(const string& $line) : Event
+    {
+        $e = Event();
+        $e->message = $line;
+        if ($line->size() < 3 || $line->byte(0) != 91) {
+            return $e;
+        }
+        usize $close = 1;
+        while ($close < $line->size() && $line->byte($close) != 93) {
+            $close++;
+        }
+        if ($close >= $line->size() || $close + 1 >= $line->size() || $line->byte($close + 1) != 32) {
+            return $e;
+        }
+        int64 $t = guard Clock::parse(string($line->sub(1, $close - 1))) else {
+            return $e;
+        };
+        // `channel.LEVEL: `, the channel may itself hold dots
+        usize $head = $close + 2;
+        usize $colon = $head;
+        while ($colon + 1 < $line->size() && !($line->byte($colon) == 58 && $line->byte($colon + 1) == 32)) {
+            $colon++;
+        }
+        if ($colon + 1 >= $line->size()) {
+            return $e;
+        }
+        usize $dot = $colon;
+        while ($dot > $head && $line->byte($dot) != 46) {
+            $dot--;
+        }
+        if ($dot == $head || $dot + 1 >= $colon) {
+            return $e;
+        }
+        string $level = string($line->sub($dot + 1, $colon - $dot - 1));
+        if (Severity::parse($level) == null) {
+            return $e;
+        }
+        string $rest = string($line->sub($colon + 2, $line->size() - $colon - 2));
+        if ($rest->ends(' [] []')) {
+            $rest = string($rest->sub(0, $rest->size() - 6));
+        }
+        $e->t = $t;
+        $e->message = $rest;
+        Parse::level($e, $level);
+        $e->attrs[] = Attr('channel', Value::text(string($line->sub($head, $dot - $head))));
+        return $e;
+    }
+
+    /**
+     * A level as a producer wrote it: one of the six severities (aliases included), or kept as it
+     * was beside the nearest of them.
+     */
+    private static function level(Event& $e, const string& $level) : void
+    {
+        Severity? $s = Severity::parse($level);
+        $e->level = '';
+        if ($s == null) {
+            $e->level = $level;
+        }
+        $e->severity = $s ?? Severity::info;
+    }
+
+    /**
+     * Monolog's level numbers (RFC 5424 ordered) as their names.
+     */
+    private static function monolog(int64 $n) : string
+    {
+        if ($n <= 100) { return 'debug'; }
+        if ($n < 250) { return 'info'; }
+        if ($n < 300) { return 'notice'; }
+        if ($n < 400) { return 'warning'; }
+        if ($n < 500) { return 'error'; }
+        if ($n < 550) { return 'critical'; }
+        if ($n < 600) { return 'alert'; }
+        return 'emergency';
+    }
+
+    /**
+     * A Monolog record's `context` or `extra` as attributes, one per key. A trace under a usual
+     * name (and, in `extra`, the `uid` Monolog's UidProcessor adds) becomes the event's trace when
+     * the event has none yet.
+     */
+    private static function flatten(Event& $e, const json::Value& $v, bool $extra) : void
+    {
+        if (!$v->isObject()) {
+            return;
+        }
+        foreach ($v->members() as $k => const &$av) {
+            bool $traceKey = $k == 'trace' || $k == 'trace_id' || $k == 'request_id' || $k == 'req' || ($extra && $k == 'uid');
+            if ($traceKey && $e->trace->empty() && ($av->isStr() || $av->isInt())) {
+                $e->trace = Parse::text($av);
+                continue;
+            }
+            $e->attrs[] = Attr($k, Parse::value($av));
+        }
+    }
+
+    private static function emptyList(const json::Value& $v) : bool
+    {
+        return $v->isArray() && ($v->asArray()?->empty() ?? false);
     }
 
     /**
@@ -191,8 +315,15 @@ public struct Parse
         }
         if ($v->isFloat()) {
             float64 $f = $v->asFloat() ?? 0.0;
+            // past the int64 range a float converts to nonsense, and seconds past 2262 overflow
+            if ($f >= 9200000000000000000.0 || $f <= -9200000000000000000.0) {
+                return null;
+            }
             if ($f > 100000000000.0) {
                 return Parse::unix($f as int64);
+            }
+            if ($f > 9200000000.0 || $f < -9200000000.0) {
+                return null;
             }
             return ($f * 1000000000.0) as int64;
         }
@@ -201,20 +332,21 @@ public struct Parse
 
     /**
      * A unix number in seconds, milliseconds, microseconds or nanoseconds, told apart by its size
-     * (any of them for a date between 1973 and 5138).
+     * (any of them for a date between 1973 and 5138). Null for a time past what nanoseconds in an
+     * int64 hold (2262), which would otherwise wrap.
      */
-    public static function unix(int64 $n) : int64
+    public static function unix(int64 $n) : int64?
     {
         if ($n > 100000000000000000) {
             return $n;
         }
         if ($n > 100000000000000) {
-            return $n * 1000;
+            return Clock::scaled($n, 1000);
         }
         if ($n > 100000000000) {
-            return $n * 1000000;
+            return Clock::scaled($n, 1000000);
         }
-        return $n * 1000000000;
+        return Clock::scaled($n, 1000000000);
     }
 }
 
@@ -226,5 +358,14 @@ public function from(const Sediment::Ingest::ParseError& $e) : string
         .badJson($why) => "the body is not JSON: {$why}",
         .notABatch => 'the body is neither a batch ({"events": [...]}) nor an array of events',
         .badEvent($i, $why) => "event {$i}: {$why}",
+    };
+}
+
+public function from(const Sediment::Ingest::EventError& $e) : string
+{
+    return match ($e) {
+        .notObject => 'an event is a JSON object',
+        .notJson($why) => "not JSON: {$why}",
+        .badTime($key) => "'{$key}' is not a time: give RFC 3339 or a unix number",
     };
 }

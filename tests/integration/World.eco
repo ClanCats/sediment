@@ -30,9 +30,7 @@ internal class World
         $this->app = nexus::testing::TestApp(Sediment::extensions(), $this->vars);
         Users $users = $this->app->kernel->services->get<Users>();
         array<int64> $none = [];
-        User $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none) else ($p) {
-            die('no admin');
-        };
+        $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none);
         string $user = guard $users->token($admin->id, 'test') else {
             die('no user token');
         };
@@ -95,7 +93,7 @@ internal class World
 
     public function service(const string& $name) : int64
     {
-        Service $s = guard $this->app->kernel->services->get<Directory>()->named($name) else {
+        $s = guard $this->app->kernel->services->get<Directory>()->named($name) else {
             die("no service {$name}");
         };
         return $s->id;

@@ -1,0 +1,106 @@
+/**
+ * What producers send, read into events: Monolog's JSON records (level number and name, its
+ * `datetime`, context and extra as attributes, the UidProcessor's uid as trace) and its text lines.
+ */
+
+use ecotest::expect;
+use Sediment::Codec::{Attr, Clock, Event, Severity, Value};
+use Sediment::Ingest::Parse;
+
+internal function record(const string& $json) : Event
+{
+    $doc = guard json::parse($json) else ($e) {
+        die("not JSON: {$e}");
+    };
+    $e = guard Parse::event($doc) else ($why) {
+        die("not an event: {$why}");
+    };
+    return $e;
+}
+
+internal function attrs(const Event& $e) : string
+{
+    string $out = '';
+    foreach ($e->attrs as const &$a) {
+        string $v = match ($a->value) {
+            .text($s) => $s,
+            .int($n) => "{$n}",
+            .float($f) => "{$f}",
+            .bool($b) => "{$b}",
+            .none => 'null',
+            .json($raw) => $raw,
+        };
+        $out->append("{$a->key}={$v};");
+    }
+    return $out;
+}
+
+#[group: "unit"]
+test a_monolog_json_record_reads_as_an_event
+{
+    Event $e = record('{"message":"payment declined","context":{"user":42,"code":"card_declined"},"level":400,"level_name":"ERROR","channel":"shop","datetime":"2026-12-16T10:00:00.123456+01:00","extra":{"uid":"a1b2c3d","ip":"10.0.0.1"}}');
+    expect($e->message)->is('payment declined');
+    expect($e->severity == Severity::error)->yes();
+    expect($e->level)->is('');
+    expect($e->t)->is(Clock::parse('2026-12-16T09:00:00.123456Z') ?? 0);
+    expect($e->trace)->is('a1b2c3d');
+    expect(attrs($e))->is('user=42;code=card_declined;channel=shop;ip=10.0.0.1;');
+}
+
+#[group: "unit"]
+test monolog_level_numbers_map_without_a_name
+{
+    expect(record('{"message":"x","level":100}')->severity == Severity::debug)->yes();
+    expect(record('{"message":"x","level":200}')->severity == Severity::info)->yes();
+    expect(record('{"message":"x","level":250}')->severity == Severity::info)->yes();
+    expect(record('{"message":"x","level":300}')->severity == Severity::warn)->yes();
+    expect(record('{"message":"x","level":400}')->severity == Severity::error)->yes();
+    expect(record('{"message":"x","level":500}')->severity == Severity::fatal)->yes();
+    expect(record('{"message":"x","level":600}')->severity == Severity::fatal)->yes();
+}
+
+#[group: "unit"]
+test the_level_name_wins_over_the_number_in_either_order
+{
+    expect(record('{"level_name":"WARNING","level":400}')->severity == Severity::warn)->yes();
+    expect(record('{"level":400,"level_name":"WARNING"}')->severity == Severity::warn)->yes();
+}
+
+#[group: "unit"]
+test empty_context_and_extra_add_nothing
+{
+    expect(attrs(record('{"message":"x","context":{},"extra":[]}')))->is('');
+    expect(attrs(record('{"message":"x","context":[1,2]}')))->is('context=[1,2];');
+}
+
+#[group: "unit"]
+test a_trace_already_given_is_kept
+{
+    Event $e = record('{"message":"x","trace":"t-1","extra":{"uid":"u-1"}}');
+    expect($e->trace)->is('t-1');
+    expect(attrs($e))->is('uid=u-1;');
+    expect(record('{"message":"x","context":{"request_id":"r-9"}}')->trace)->is('r-9');
+}
+
+#[group: "unit"]
+test a_monolog_text_line_gives_time_channel_and_level
+{
+    Event $e = Parse::monologLine('[2026-12-16T10:00:00+00:00] app.http.ERROR: boom {"user":42} []');
+    expect($e->t)->is(Clock::parse('2026-12-16T10:00:00Z') ?? 0);
+    expect($e->severity == Severity::error)->yes();
+    expect($e->message)->is('boom {"user":42} []');
+    expect(attrs($e))->is('channel=app.http;');
+    expect(Parse::monologLine('[2026-12-16T10:00:00+00:00] app.NOTICE: quiet [] []')->message)->is('quiet');
+}
+
+#[group: "unit"]
+test any_other_line_is_an_info_message
+{
+    foreach (['plain text', '[not a date] app.ERROR: x', '[2026-12-16T10:00:00Z] no level here', '[2026-12-16T10:00:00Z] app.WHATEVER: x', '['] as const &$line) {
+        Event $e = Parse::monologLine($line);
+        expect($e->message)->is($line);
+        expect($e->severity == Severity::info)->yes();
+        expect($e->t)->is(0 as int64);
+        expect($e->attrs->empty())->yes();
+    }
+}

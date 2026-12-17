@@ -22,7 +22,7 @@ public class ListTokens : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
+        $c = try $payload->state<Caller>();
         string $me = Subject::ofUser($c->user->id);
         array<nexus::auth::StoredToken> $all = try $this->tokens->list();
         json::Value $out = json::arr();
@@ -51,7 +51,7 @@ public class CreateToken : nexus::Action
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewToken> $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
+        $c = try $payload->state<Caller>();
         string $token = try $this->users->token($c->user->id, $in->value->name);
         return .ok(nexus::Response(json: json::object(['token' => $token, 'name' => $in->value->name]), status: 201));
     }
@@ -72,8 +72,8 @@ public class RevokeToken : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        nexus::auth::StoredToken $t = guard $this->tokens->find($id)->or(null) else {
+        $c = try $payload->state<Caller>();
+        $t = guard $this->tokens->find($id)->or(null) else {
             return .error(.notFound("token {$id}"));
         };
         if ($t->subject != Subject::ofUser($c->user->id)) {

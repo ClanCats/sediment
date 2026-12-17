@@ -1,0 +1,80 @@
+namespace Sediment::Client::Nexus;
+
+use Sediment::Client::{Client, Event};
+
+/**
+ * A log sink that turns every entry into a sediment event and hands it to the client.
+ * The client batches and sends on its own thread, so writing a log line never waits on the network.
+ */
+#[atomic]
+public class Tap : nexus::log::Sink
+{
+    private Client $client;
+    private nexus::log::Level $least;
+
+    /**
+     * A sink handing `$client` every entry at `$least` or above.
+     */
+    public constructor(Client $client, nexus::log::Level $least)
+    {
+        $this->client = $client;
+        $this->least = $least;
+    }
+
+    /**
+     * Queues entry `$e` as an event, unless it is below the least level.
+     */
+    public function write(const nexus::log::Entry& $e) : void
+    {
+        if ($e->level->value() < $this->least->value()) {
+            return;
+        }
+        $this->client->push(Tap::event($e));
+    }
+
+    /**
+     * Gives the client up to two seconds to send what is queued.
+     */
+    public function flush() : void
+    {
+        // a sink's flush has no way to fail: what is left stays queued and goes out later
+        $this->client->flush(.secs(2));
+    }
+
+    /**
+     * Entry `$e` as an event: `req` becomes the trace, the span an attribute, every other field an attribute of its own type.
+     */
+    public static function event(const nexus::log::Entry& $e) : Event
+    {
+        $out = Event($e->level->name(), $e->message, t: $e->at->unix_nanos());
+        string $span = $e->span();
+        if (!$span->empty()) {
+            $out->with('span', $span);
+        }
+        foreach ($e->all()->items as const &$f) {
+            if ($f->key == 'req') {
+                $out->trace = $f->value->text();
+                continue;
+            }
+            $out->with($f->key, Tap::value($f->value));
+        }
+        return $out;
+    }
+
+    /**
+     * Field value `$v` as JSON of its own type; durations and times as the text nexus writes for them, raw JSON parsed (kept as a string when it does not parse).
+     */
+    public static function value(const nexus::log::Value& $v) : json::Value
+    {
+        return match ($v) {
+            .str($s) => .str($s),
+            .int($n) => .int($n),
+            .uint($n) => .int($n as int64),
+            .float($n) => .float($n),
+            .bool($b) => .bool($b),
+            .duration($d) => .str($v->text()),
+            .time($at) => .str($v->text()),
+            .raw($j) => json::parse($j)->or(.str($j)),
+        };
+    }
+}

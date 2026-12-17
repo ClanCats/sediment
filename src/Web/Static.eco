@@ -16,7 +16,7 @@ public struct Static
         if ($path->contains('..')) {
             return $payload->fail(.notFound($payload->request->path));
         }
-        Asset $a = guard Assets::find($path) else {
+        $a = guard Assets::find($path) else {
             return $payload->fail(.notFound($payload->request->path));
         };
         if (($payload->request->header('If-None-Match') ?? '') == $a->etag) {

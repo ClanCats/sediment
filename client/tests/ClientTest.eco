@@ -1,0 +1,174 @@
+/**
+ * The client without a server: what it masks, how an event is written, how the spool numbers and
+ * keeps batches across restarts, how retries back off, and that a full spool drops the oldest.
+ */
+
+use std::fs;
+use std::thread;
+use ecotest::expect;
+use Sediment::Client::{Client, Event, Options, Overflow, Redactor, Spool};
+
+test secret_looking_keys_are_masked_and_others_kept
+{
+    $r = Redactor(['customer_ssn']);
+    expect($r->secret('password'))->yes();
+    expect($r->secret('DB_PASSWORD'))->yes();
+    expect($r->secret('x-api-key'))->yes();
+    expect($r->secret('Authorization'))->yes();
+    expect($r->secret('refresh_token'))->yes();
+    expect($r->secret('client_secret_v2'))->yes();
+    expect($r->secret('customer-ssn'))->yes();
+    expect($r->secret('token_count'))->no();
+    expect($r->secret('user'))->no();
+    expect($r->secret('path'))->no();
+    json::Value $headers = json::parse('{"authorization":"Bearer x","accept":"*/*"}')->or(json::object());
+    expect(json::dump($r->value('headers', $headers)))->is('{"authorization":"[redacted]","accept":"*/*"}');
+}
+
+test an_event_is_written_as_the_ingest_api_takes_it
+{
+    $e = Event('warn', "slow\nquery", trace: 'r1', t: 1797415200000000000);
+    $e->with('ms', 812);
+    $e->with('token', 'abc');
+    $e->with('ratio', 0.5);
+    $e->with('cached', false);
+    expect($e->json(Redactor(), 5, 'web-1'))->is('{"t":1797415200000000000,"level":"warn","msg":"slow\\nquery","trace":"r1","instance":"web-1","attrs":{"ms":812,"token":"[redacted]","ratio":0.5,"cached":false}}');
+    $now = Event('info', 'x');
+    expect($now->json(Redactor(), 42, ''))->is('{"t":42,"level":"info","msg":"x"}');
+}
+
+test the_spool_numbers_batches_and_keeps_them_across_restarts
+{
+    fs::path $dir = guard fs::tempdir() else {
+        die('no temp folder');
+    };
+    fs::path $folder = $dir / 'spool';
+    array<string> $two = ['{"msg":"a"}', '{"msg":"b"}'];
+    array<string> $one = ['{"msg":"c"}'];
+    $s = Spool($folder);
+    string $producer = $s->producer;
+    expect($producer->empty())->no();
+    $s->cut($two);
+    $s->cut($one);
+    expect($s->count())->is(2 as usize);
+    expect($s->first()->body)->is("{\"producer\":\"{$producer}\",\"batch\":1,\"events\":[{\"msg\":\"a\"},{\"msg\":\"b\"}]}");
+    expect($s->shift())->is(2 as int64);
+
+    $again = Spool($folder);
+    expect($again->producer)->is($producer);
+    expect($again->count())->is(1 as usize);
+    expect($again->first()->seq)->is(2 as int64);
+    expect($again->first()->count)->is(1 as int64);
+    expect($again->next)->is(3 as int64);
+    expect($again->bytes)->is($again->first()->body->size() as int64);
+
+    // in memory: a fresh producer each time
+    $mem = Spool();
+    expect($mem->producer == $producer)->no();
+}
+
+test retries_back_off_up_to_the_limit_with_jitter
+{
+    int64 $first = Client::backoff(1, .secs(4))->as_millis();
+    expect($first >= 250 && $first <= 500)->yes();
+    int64 $third = Client::backoff(3, .secs(4))->as_millis();
+    expect($third >= 1000 && $third <= 2000)->yes();
+    int64 $late = Client::backoff(20, .secs(4))->as_millis();
+    expect($late >= 2000 && $late <= 4000)->yes();
+}
+
+test a_full_spool_drops_the_oldest_batches_and_counts_them
+{
+    $o = Options('http://127.0.0.1:1', 'sed_x');
+    $o->maxBytes = 2000;
+    $o->batchCount = 10;
+    $o->flushAfter = .millis(10);
+    $o->timeout = .millis(200);
+    $o->overflow = Overflow::dropOldest;
+    $c = Client($o);
+    int32 $i = 0;
+    while ($i < 200) {
+        $c->push(Event('info', "event number {$i} with some padding to fill the spool"));
+        $i++;
+    }
+    thread::sleep(300);
+    $s = $c->stats();
+    expect($s->dropped > 0)->yes();
+    expect($s->queuedBytes <= 2000)->yes();
+    expect($s->sent)->is(0 as int64);
+    $c->close(.zero());
+}
+
+test secrets_inside_arrays_are_masked
+{
+    $r = Redactor();
+    json::Value $items = guard json::parse('[{"password":"x","sku":"a"},[{"api_key":"k"}],3]');
+    expect(json::dump($r->value('items', $items)))->is('[{"password":"[redacted]","sku":"a"},[{"api_key":"[redacted]"}],3]');
+}
+
+test a_spool_folder_that_cannot_be_made_keeps_batches_in_memory_and_says_why
+{
+    $s = Spool('/dev/null/spool');
+    expect($s->problem->empty())->no();
+    array<string> $one = ['{"msg":"a"}'];
+    $s->cut($one);
+    expect($s->count())->is(1 as usize);
+    expect($s->first()->file == null)->yes();
+
+    $c = Client('http://127.0.0.1:1', 'sed_x', spool: '/dev/null/spool');
+    expect($c->stats()->lastError->contains('spool folder'))->yes();
+    $c->close(.zero());
+}
+
+test a_full_spool_never_drops_the_batch_being_sent
+{
+    $s = Spool();
+    array<string> $one = ['{"msg":"a"}'];
+    array<string> $two = ['{"msg":"b"}', '{"msg":"c"}'];
+    $s->cut($one);
+    $s->cut($two);
+    $s->cut($one);
+    $s->sending = $s->first()->seq;
+    expect($s->drop())->is(2 as int64);
+    expect($s->first()->seq)->is(1 as int64);
+    expect($s->count())->is(2 as usize);
+    $s->sending = 0;
+    expect($s->drop())->is(1 as int64);
+    expect($s->first()->seq)->is(3 as int64);
+}
+
+test a_flush_that_times_out_leaves_every_event_queued
+{
+    $o = Options('http://127.0.0.1:1', 'sed_x');
+    $o->timeout = .millis(200);
+    $c = Client($o);
+    $c->push(Event('info', 'one'));
+    $c->push(Event('info', 'two'));
+    expect($c->flush(.millis(300))->failed())->yes();
+    expect($c->stats()->queued)->is(1 as int64);
+    expect($c->stats()->sent)->is(0 as int64);
+    $c->close(.zero());
+    expect($c->flush(.zero())->failed())->yes();
+}
+
+test closing_from_two_threads_at_once_is_safe
+{
+    $o = Options('http://127.0.0.1:1', 'sed_x');
+    $o->timeout = .millis(200);
+    $c = Client($o);
+    $c->push(Event('info', 'x'));
+    thread::handle $other = guard thread::spawn(function[$c]() : void {
+        $c->close(.zero());
+    });
+    $c->close(.zero());
+    $other->join();
+    $c->close(.zero());
+}
+
+test the_constructor_takes_the_options_arguments_and_names_the_producer
+{
+    $c = Client('http://127.0.0.1:1', 'sed_x');
+    expect($c->producer->empty())->no();
+    expect($c->stats()->queued)->is(0 as int64);
+    $c->close(.zero());
+}

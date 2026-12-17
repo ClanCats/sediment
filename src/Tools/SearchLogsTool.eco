@@ -22,8 +22,8 @@ public class SearchLogsTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, SearchArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        Caller $c = try $payload->state<Caller>();
-        nexus::Query $p = nexus::Query();
+        $c = try $payload->state<Caller>();
+        $p = nexus::Query();
         SearchLogsTool::put($p, 'service', $in->service);
         SearchLogsTool::put($p, 'from', $in->from);
         SearchLogsTool::put($p, 'to', $in->to);
@@ -46,24 +46,18 @@ public class SearchLogsTool : nexus::mcp::Tool
                 $p->add("attr.{$k}", $text);
             }
         }
-        int64 $limit = SearchLogsTool::clamp($in->limit, 500);
+        int64 $limit = Params::clamp($in->limit, 1, 500);
         $p->add('limit', "{$limit}");
         return SearchLogsTool::run($p, $this->search, $this->directory, $c);
     }
 
     public static function run(const nexus::Query& $p, Search $search, Directory $directory, const Caller& $c) : result<nexus::Response, nexus::Problem>
     {
-        Query $q = guard Params::query($p, $directory) else ($why) {
-            return .error(.badRequest($why));
-        };
-        foreach ($q->services as $s) {
-            if (!$c->sees($s)) {
-                return .error(.forbidden('you may not read one of these services'));
-            }
+        $q = try Params::query($p, $directory);
+        if (!$c->seesAll($q->services)) {
+            return .error(.forbidden('you may not read one of these services'));
         }
-        Page $page = guard $search->run($q, $c->visible) else ($why) {
-            return .error(.server($why));
-        };
+        $page = try $search->run($q, $c->visible);
         return .ok(nexus::Response(json: Events::page($page, $directory)));
     }
 
@@ -72,16 +66,5 @@ public class SearchLogsTool : nexus::mcp::Tool
         if (!$value->empty()) {
             $p->add($name, $value);
         }
-    }
-
-    public static function clamp(int64 $n, int64 $most) : int64
-    {
-        if ($n < 1) {
-            return 1;
-        }
-        if ($n > $most) {
-            return $most;
-        }
-        return $n;
     }
 }

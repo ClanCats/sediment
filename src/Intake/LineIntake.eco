@@ -1,0 +1,549 @@
+namespace Sediment::Intake;
+
+use std::thread;
+use std::time;
+use Sediment::Codec::{Clock, Event};
+use Sediment::Ingest::{Accepted, IngestService, Parse, Parsed};
+use Sediment::Services::Keys;
+
+/**
+ * What the intake did since it started, for the log and the admin statistics.
+ */
+public struct IntakeStats
+{
+    public int64 $connections;
+    public int64 $open;
+    public int64 $lines;
+    public int64 $stored;
+    public int64 $badToken;
+    public int64 $tooLong;
+    public int64 $failed;
+    public int64 $refused;
+}
+
+/**
+ * One producer's connection, on the reader thread only.
+ */
+internal class Conn
+{
+    public tcp::Stream $stream;
+
+    /**
+     * What arrived after the last whole line.
+     */
+    public string $buf = '';
+
+    /**
+     * The tokens this connection used, each checked once; 0 for one that is not valid.
+     */
+    public map<string, int64> $tokens = map<string, int64>();
+
+    public int32 $bad = 0;
+
+    /**
+     * Dropping the rest of a line that grew past the limit, up to its end.
+     */
+    public bool $skipping = false;
+
+    public constructor(tcp::Stream $stream)
+    {
+        $this->stream = $stream;
+    }
+}
+
+/**
+ * Events of one service waiting to be committed together, from any connection.
+ */
+internal struct Pending
+{
+    public array<Event> $events = [];
+    public usize $bytes = 0;
+    public int64 $since = 0;
+}
+
+internal struct Job
+{
+    public int64 $service;
+    public array<Event> $events;
+}
+
+/**
+ * The line intake: producers that cannot speak HTTP well, Monolog's stock `LogEntriesHandler`
+ * first, keep a TCP connection open and write one line per event, `<ingest token> <event>\n`. The
+ * event is a JSON object (`JsonFormatter`) or a text line (`LineFormatter`). There is no answer
+ * on the connection: lines are journaled like any batch, merged per service across connections
+ * and committed at 1000 events, 1 MiB or 200 ms, whichever comes first. A commit that waits for
+ * the journal stops the reading, so a producer that writes faster than the disk syncs feels it
+ * as TCP backpressure.
+ *
+ * One thread waits on every connection at once and parses; a second commits. A line with a token
+ * that is not a valid ingest token, or longer than `SEDIMENT_MAX_EVENT`, is dropped and counted;
+ * after 100 bad tokens the connection is closed. Stopping reads every connection until it has
+ * been quiet for 200 ms (at most 5 s), commits what is left and closes them, so a producer that
+ * notices the close and reconnects loses nothing. TLS is the reverse proxy's job.
+ */
+#[atomic]
+public class LineIntake
+{
+    const usize LINES = 1000;
+    const usize BYTES = 1048576;
+    const int64 AGE = 200000000;
+    const int64 QUIET = 200000000;
+    const int64 DRAIN = 5000000000;
+    const int32 BAD = 100;
+    const uint64 LISTENER = 0;
+
+    private IngestService $ingest;
+    private Keys $keys;
+    private nexus::Logger $log;
+    private usize $maxLine;
+    private int64 $maxConns;
+
+    private tcp::Listener? $listener = null;
+    private tcp::Poller? $poller = null;
+    private thread::handle? $reader = null;
+    private thread::handle? $committer = null;
+
+    private atomic<bool> $stopping = atomic<bool>(false);
+    private atomic<int64> $connections = atomic<int64>(0);
+    private atomic<int64> $open = atomic<int64>(0);
+    private atomic<int64> $lines = atomic<int64>(0);
+    private atomic<int64> $stored = atomic<int64>(0);
+    private atomic<int64> $badToken = atomic<int64>(0);
+    private atomic<int64> $tooLong = atomic<int64>(0);
+    private atomic<int64> $failed = atomic<int64>(0);
+    private atomic<int64> $refused = atomic<int64>(0);
+
+    public constructor(IngestService $ingest, Keys $keys, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
+    {
+        $this->ingest = $ingest;
+        $this->keys = $keys;
+        $this->log = $log;
+        // the token, a space and a little slack beside the event itself
+        $this->maxLine = ($maxEvent as usize) + 1024;
+        $this->maxConns = $maxConns;
+    }
+
+    /**
+     * Listen on `$at` (`127.0.0.1:3291`, `[::]:3291`; port 0 lets the system pick one) and start
+     * the reader and the committer.
+     */
+    public function start(const string& $at) : status<string>
+    {
+        tcp::Address $address = guard tcp::Address::parse($at) else ($e) {
+            return .error("SEDIMENT_INTAKE '{$at}': {$e}");
+        };
+        tcp::Listener $listener = guard tcp::Listener::bind($address) else ($e) {
+            return .error("the line intake cannot listen on {$at}: {$e}");
+        };
+        tcp::Poller $poller = guard tcp::Poller::open() else ($e) {
+            return .error("the line intake has no poller: {$e}");
+        };
+        guard $poller->add($listener, LineIntake::LISTENER, .read) else ($e) {
+            return .error("the line intake cannot watch its listener: {$e}");
+        };
+        thread::channel<Job> $ch = thread::channel<Job>(64);
+        thread::sender<Job> $tx = $ch->tx();
+        thread::receiver<Job> $rx = $ch->rx();
+        LineIntake $self = $this;
+        thread::handle $c = guard thread::spawn(function[$self, mv $rx]() : void {
+            $self->commit($rx);
+        }) else ($e) {
+            return .error($e->message());
+        };
+        thread::handle $r = guard thread::spawn(function[$self, $listener, $poller, mv $tx]() : void {
+            $self->read($listener, $poller, $tx);
+        }) else ($e) {
+            return .error($e->message());
+        };
+        $this->listener = $listener;
+        $this->poller = $poller;
+        $this->committer = $c;
+        $this->reader = $r;
+        $this->log->info('sediment: line intake listening', ['address' => "{$listener->local}"]);
+        return .ok;
+    }
+
+    /**
+     * Where it listens, once started: the port the system picked for port 0, too.
+     */
+    public function address() : tcp::Address?
+    {
+        tcp::Listener $l = guard $this->listener else {
+            return null;
+        };
+        return $l->local;
+    }
+
+    /**
+     * Stop listening, read what the open connections still send, commit everything, close them,
+     * and join both threads. Safe to call when it never started.
+     */
+    public function stop() : void
+    {
+        $this->stopping->store(true);
+        tcp::Poller? $p = $this->poller;
+        if ($p != null) {
+            tcp::Poller $poller = guard $p;
+            $poller->wake();
+        }
+        thread::handle? $r = $this->reader;
+        if ($r != null) {
+            thread::handle $h = guard $r;
+            $h->join();
+        }
+        thread::handle? $c = $this->committer;
+        if ($c != null) {
+            thread::handle $h = guard $c;
+            $h->join();
+            IntakeStats $s = $this->stats();
+            $this->log->info('sediment: line intake stopped', [
+                'connections' => "{$s->connections}",
+                'lines' => "{$s->lines}",
+                'stored' => "{$s->stored}",
+                'bad_token' => "{$s->badToken}",
+                'too_long' => "{$s->tooLong}",
+                'failed' => "{$s->failed}",
+                'refused' => "{$s->refused}",
+            ]);
+        }
+        $this->reader = null;
+        $this->committer = null;
+        $this->poller = null;
+        $this->listener = null;
+    }
+
+    public function stats() : IntakeStats
+    {
+        return IntakeStats($this->connections->load(), $this->open->load(), $this->lines->load(), $this->stored->load(), $this->badToken->load(), $this->tooLong->load(), $this->failed->load(), $this->refused->load());
+    }
+
+    /**
+     * The reader thread: accepts, reads every connection that has bytes, cuts them into lines and
+     * hands full or old batches to the committer.
+     */
+    internal function read(tcp::Listener $listener, tcp::Poller $poller, thread::sender<Job> $tx) : void
+    {
+        map<uint64, Conn> $conns = map<uint64, Conn>();
+        map<int64, Pending> $pending = map<int64, Pending>();
+        array<tcp::Event> $ready = array<tcp::Event>();
+        uint64 $next = 1;
+        bool $listening = true;
+        int64 $stopAt = 0;
+        int64 $heard = 0;
+        while (true) {
+            if ($listening && $this->stopping->load()) {
+                $poller->remove($listener);
+                $listener->close();
+                $listening = false;
+                $stopAt = Clock::now();
+                $heard = $stopAt;
+            }
+            guard $poller->wait($ready, tcp::Deadline::from(time::duration::millis(50))) else ($e) {
+                $this->log->error('sediment: line intake cannot wait for its connections', ['error' => "{$e}"]);
+                break;
+            };
+            foreach ($ready as const &$ev) {
+                if ($ev->woken()) {
+                    continue;
+                }
+                if ($ev->token == LineIntake::LISTENER) {
+                    if ($listening) {
+                        $next = $this->welcome($listener, $poller, $conns, $next);
+                    }
+                    continue;
+                }
+                if (!$conns->has($ev->token)) {
+                    continue;
+                }
+                Conn $c = $conns->get($ev->token);
+                Pump $p = $this->pump($c, $pending, $tx);
+                if ($p->got) {
+                    $heard = Clock::now();
+                }
+                if (!$p->open) {
+                    $this->farewell($c, $poller, $pending, $tx);
+                    $conns->remove($ev->token);
+                }
+            }
+            $this->due($pending, $tx, false);
+            if (!$listening) {
+                int64 $now = Clock::now();
+                if ($now - $heard >= LineIntake::QUIET || $now - $stopAt >= LineIntake::DRAIN) {
+                    break;
+                }
+            }
+        }
+        foreach ($conns->keys() as $k) {
+            Conn $c = $conns->get($k);
+            $this->farewell($c, $poller, $pending, $tx);
+        }
+        $conns->clear();
+        $this->due($pending, $tx, true);
+        // the last sender goes with this thread, which ends the committer once it caught up
+    }
+
+    /**
+     * Takes every connection waiting at the listener; the next free key.
+     */
+    private function welcome(tcp::Listener $listener, tcp::Poller $poller, map<uint64, Conn>& $conns, uint64 $next) : uint64
+    {
+        uint64 $key = $next;
+        while (true) {
+            tcp::Stream? $got = guard $listener->tryAccept() else ($e) {
+                // too many open files: leave the rest in the backlog for the next round
+                $this->log->warn('sediment: line intake cannot accept', ['error' => "{$e}"]);
+                return $key;
+            };
+            tcp::Stream $s = guard $got else {
+                return $key;
+            };
+            $this->connections->add(1);
+            if (($conns->count() as int64) >= $this->maxConns) {
+                $this->refused->add(1);
+                $s->close();
+                continue;
+            }
+            guard $poller->add($s, $key, .read) else ($e) {
+                $this->log->warn('sediment: line intake cannot watch a connection', ['error' => "{$e}"]);
+                $s->close();
+                continue;
+            };
+            $conns[$key] = Conn($s);
+            $this->open->add(1);
+            $key++;
+        }
+        return $key;
+    }
+
+    /**
+     * A connection that ended: its last line counts even without a newline.
+     */
+    private function farewell(Conn $c, tcp::Poller $poller, map<int64, Pending>& $pending, thread::sender<Job>& $tx) : void
+    {
+        if (!$c->skipping && !$c->buf->empty()) {
+            string $last = $c->buf;
+            $c->buf = '';
+            $this->line($c, $last, $pending, $tx);
+        }
+        $poller->remove($c->stream);
+        $c->stream->close();
+        $this->open->add(-1);
+    }
+
+    /**
+     * Reads what connection `$c` has without waiting and takes every whole line.
+     */
+    private function pump(Conn $c, map<int64, Pending>& $pending, thread::sender<Job>& $tx) : Pump
+    {
+        Pump $p = Pump(true, false);
+        // at most 1 MiB per turn, so one busy sender cannot keep the others waiting; the level
+        // poll reports the rest at once
+        int32 $reads = 0;
+        while ($reads < 16) {
+            $reads++;
+            usize $before = $c->buf->size();
+            result<usize?, tcp::Error> $r = $c->stream->tryRead($c->buf, 65536);
+            if (!$r->has_value()) {
+                $p->open = false;
+                break;
+            }
+            usize? $n = $r->unwrap();
+            if ($n == null) {
+                break;
+            }
+            $p->got = true;
+            if (!$this->cut($c, $before, $pending, $tx)) {
+                $p->open = false;
+                break;
+            }
+        }
+        return $p;
+    }
+
+    /**
+     * Takes every whole line in `$c->buf` (a newline at or after `$from`) and keeps the rest; false
+     * when the connection should be closed.
+     */
+    private function cut(Conn $c, usize $from, map<int64, Pending>& $pending, thread::sender<Job>& $tx) : bool
+    {
+        usize $start = 0;
+        usize $at = $from;
+        bool $keep = true;
+        while ($at < $c->buf->size()) {
+            if ($c->buf->byte($at) != 10) {
+                $at++;
+                continue;
+            }
+            if ($c->skipping) {
+                $c->skipping = false;
+            } else if ($keep) {
+                string $line = string($c->buf->sub($start, $at - $start));
+                $keep = $this->line($c, $line, $pending, $tx);
+            }
+            $at++;
+            $start = $at;
+        }
+        if ($start > 0) {
+            $c->buf = string($c->buf->sub($start, $c->buf->size() - $start));
+        }
+        if ($c->buf->size() > $this->maxLine) {
+            if (!$c->skipping) {
+                $this->tooLong->add(1);
+            }
+            $c->skipping = true;
+            $c->buf = '';
+        }
+        return $keep;
+    }
+
+    /**
+     * One line, `<token> <event>`; false when the connection sent too many bad tokens.
+     */
+    private function line(Conn $c, const string& $raw, map<int64, Pending>& $pending, thread::sender<Job>& $tx) : bool
+    {
+        usize $end = $raw->size();
+        if ($end > 0 && $raw->byte($end - 1) == 13) {
+            $end--;
+        }
+        usize $space = 0;
+        while ($space < $end && $raw->byte($space) != 32) {
+            $space++;
+        }
+        if ($end == 0) {
+            return true;
+        }
+        $this->lines->add(1);
+        string $token = string($raw->sub(0, $space));
+        int64 $service = 0;
+        if ($c->tokens->has($token)) {
+            $service = $c->tokens->get($token);
+        } else {
+            $service = $this->keys->producerService($token);
+            // a few tokens per connection at most; a sender trying many is not cached
+            if ($c->tokens->count() < 16) {
+                $c->tokens[$token] = $service;
+            }
+        }
+        if ($service == 0) {
+            $this->badToken->add(1);
+            $c->bad++;
+            return $c->bad < LineIntake::BAD;
+        }
+        string $body = '';
+        if ($space + 1 < $end) {
+            $body = string(str::trim($raw->sub($space + 1, $end - $space - 1)));
+        }
+        if ($body->empty()) {
+            return true;
+        }
+        Event $e = LineIntake::event($body);
+        usize $weight = $e->weight();
+        if ($weight + 1024 > $this->maxLine) {
+            $this->tooLong->add(1);
+            return true;
+        }
+        if (!$pending->has($service)) {
+            $pending[$service] = Pending();
+        }
+        Pending& $p = $pending->at($service);
+        if ($p->events->empty()) {
+            $p->since = Clock::now();
+        }
+        $p->events[] = mv $e;
+        $p->bytes = $p->bytes + $weight;
+        if ($p->events->count() >= LineIntake::LINES || $p->bytes >= LineIntake::BYTES) {
+            Pending $full = $pending->take($service);
+            $tx->send(Job($service, mv $full->events));
+        }
+        return true;
+    }
+
+    /**
+     * A JSON object as an event, else the line as text (a Monolog text line keeps its time,
+     * channel and level).
+     */
+    public static function event(const string& $body) : Event
+    {
+        if ($body->byte(0) != 123) {
+            return Parse::monologLine($body);
+        }
+        json::Value $doc = guard json::parse($body) else {
+            return Parse::monologLine($body);
+        };
+        Event $e = guard Parse::event($doc) else {
+            return Parse::monologLine($body);
+        };
+        return $e;
+    }
+
+    /**
+     * Hands every batch that waited long enough (every one, with `$all`) to the committer.
+     */
+    private function due(map<int64, Pending>& $pending, thread::sender<Job>& $tx, bool $all) : void
+    {
+        int64 $now = Clock::now();
+        foreach ($pending->keys() as $service) {
+            const Pending& $p = $pending->at($service);
+            if (!$all && $now - $p->since < LineIntake::AGE) {
+                continue;
+            }
+            Pending $due = $pending->take($service);
+            $tx->send(Job($service, mv $due->events));
+        }
+    }
+
+    /**
+     * The committer thread: each batch into the journal, waiting while it is busy.
+     */
+    internal function commit(thread::receiver<Job> $rx) : void
+    {
+        while (true) {
+            Job $j = guard $rx->recv() else {
+                break;
+            };
+            int64 $count = $j->events->count() as int64;
+            int32 $tries = 0;
+            while (true) {
+                Parsed $batch = Parsed();
+                $batch->events = $j->events;
+                result<Accepted, Sediment::Ingest::IngestError> $r = $this->ingest->accept($j->service, mv $batch);
+                if ($r->has_value()) {
+                    $this->stored->add($count);
+                    break;
+                }
+                bool $again = match ($r->failure()) {
+                    .busy => true,
+                    .down => true,
+                    else => false,
+                };
+                $tries++;
+                // busy: keep the batch and hold the reader back; down for long: give up
+                if ($again && $tries < 600) {
+                    thread::sleep(50);
+                    continue;
+                }
+                $this->failed->add($count);
+                $this->log->warn('sediment: line intake dropped a batch', ['service' => "{$j->service}", 'events' => "{$count}", 'error' => LineIntake::why($r->failure())]);
+                break;
+            }
+        }
+    }
+
+    private static function why(const Sediment::Ingest::IngestError& $e) : string
+    {
+        return match ($e) {
+            .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
+            .bad($why) => $why,
+            .busy => 'busy',
+            .down => 'ingestion is not running',
+            .failed($why) => $why,
+        };
+    }
+}
+
+internal struct Pump
+{
+    public bool $open;
+    public bool $got;
+}

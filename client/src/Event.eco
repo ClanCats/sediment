@@ -1,0 +1,146 @@
+namespace Sediment::Client;
+
+/**
+ * One attribute of an event: a key and any JSON value.
+ */
+public struct Attr
+{
+    /**
+     * The attribute's name; a secret-looking one has its value masked.
+     */
+    public string $key;
+
+    /**
+     * The attribute's value, of any JSON type.
+     */
+    public json::Value $value;
+}
+
+/**
+ * One log event as a producer sends it.
+ */
+public struct Event
+{
+    /**
+     * Trace, debug, info, warn, error or fatal, or any other word, which the server keeps beside the nearest severity.
+     */
+    public string $level;
+
+    /**
+     * What happened, in one line or several.
+     */
+    public string $message;
+
+    /**
+     * Groups the events of one request, job or build; empty for none.
+     */
+    public string $trace = '';
+
+    /**
+     * The event time in unix nanoseconds; zero takes the time it was pushed.
+     */
+    public int64 $t = 0;
+
+    /**
+     * The machine, pod or process it came from; empty takes the client's `Options::instance`.
+     */
+    public string $instance = '';
+
+    /**
+     * The output it came from: `stdout`, `stderr`, `app` or any other word; empty for none.
+     */
+    public string $stream = '';
+
+    /**
+     * Its attributes, in the order they were added.
+     */
+    public array<Attr> $attrs = [];
+
+    /**
+     * An event of `$level` saying `$message`, of trace `$trace`, at `$t` (zero: when it is pushed).
+     */
+
+    public constructor(const string& $level, const string& $message, trace: const string& $trace = '', t: int64 $t = 0)
+    {
+        $this->level = $level;
+        $this->message = $message;
+        $this->trace = $trace;
+        $this->t = $t;
+    }
+
+    /**
+     * Adds attribute `$key` with a JSON value, for objects, arrays and null.
+     */
+    public function with(const string& $key, const json::Value& $value) : void
+    {
+        $this->attrs[] = Attr($key, $value);
+    }
+
+    /**
+     * Adds attribute `$key` with a string.
+     */
+    public function with(const string& $key, const string& $value) : void
+    {
+        $this->attrs[] = Attr($key, .str($value));
+    }
+
+    /**
+     * Adds attribute `$key` with an integer.
+     */
+    public function with(const string& $key, int64 $value) : void
+    {
+        $this->attrs[] = Attr($key, .int($value));
+    }
+
+    /**
+     * Adds attribute `$key` with a number.
+     */
+    public function with(const string& $key, float64 $value) : void
+    {
+        $this->attrs[] = Attr($key, .float($value));
+    }
+
+    /**
+     * Adds attribute `$key` with true or false.
+     */
+    public function with(const string& $key, bool $value) : void
+    {
+        $this->attrs[] = Attr($key, .bool($value));
+    }
+
+    /**
+     * The event as the ingest API takes it, one JSON object, with the values of secret-looking keys replaced by `[redacted]`.
+     */
+    public const function json(const Redactor& $redact, int64 $now, const string& $instance) : string
+    {
+        json::Value $o = json::object();
+        int64 $t = $this->t;
+        if ($t == 0) {
+            $t = $now;
+        }
+        $o['t'] = $t;
+        $o['level'] = $this->level;
+        $o['msg'] = $this->message;
+        if (!$this->trace->empty()) {
+            $o['trace'] = $this->trace;
+        }
+        string $inst = $this->instance;
+        if ($inst->empty()) {
+            $inst = $instance;
+        }
+        if (!$inst->empty()) {
+            $o['instance'] = $inst;
+        }
+        if (!$this->stream->empty()) {
+            $o['stream'] = $this->stream;
+        }
+        if (!$this->attrs->empty()) {
+            json::Value $attrs = json::object();
+            foreach ($this->attrs as const &$a) {
+                $attrs[$a->key] = $redact->value($a->key, $a->value);
+            }
+            $o['attrs'] = $attrs;
+        }
+        return json::dump($o);
+    }
+}

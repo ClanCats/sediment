@@ -1,0 +1,48 @@
+// sediment-send: pushes `count` events to a sediment server, in batches, and waits until they are
+// acknowledged. For trying the client and for checks:
+//
+//   sediment-send <url> <token> <count> [spool folder] [run id] [wait ms]
+
+use Sediment::Client::{Client, Event, FlushError, Options};
+
+internal function arg(int32 $n, const string& $otherwise) : string
+{
+    if (std::env::argc() > $n) {
+        return string(std::env::arg($n));
+    }
+    return $otherwise;
+}
+
+if (std::env::argc() < 4) {
+    echo 'usage: sediment-send <url> <token> <count> [spool folder] [run id] [wait ms]';
+    std::env::exit(2);
+}
+string $url = arg(1, '');
+string $token = arg(2, '');
+int64 $count = str::int(arg(3, '')) ?? 10;
+string $spool = arg(4, '');
+string $run = arg(5, 'run');
+int64 $wait = str::int(arg(6, '')) ?? 60000;
+$o = Options($url, $token);
+if (!$spool->empty()) {
+    $o->spool = std::fs::path($spool);
+}
+$o->instance = 'sediment-send';
+$o->flushAfter = .millis(200);
+$c = Client($o);
+int64 $i = 0;
+while ($i < $count) {
+    $e = Event('info', "event {$i} of {$run}", trace: $run);
+    $e->with('i', $i);
+    $e->with('password', 'hunter2');
+    $c->push($e);
+    $i++;
+}
+status<FlushError> $flushed = $c->flush(.millis($wait));
+$all = !$flushed->failed();
+$s = $c->stats();
+echo "sent={$s->sent} dropped={$s->dropped} refused={$s->refused} retries={$s->retries} queued={$s->queued} all={$all} producer={$c->producer}";
+if (!$s->lastError->empty()) {
+    echo "last error: {$s->lastError}";
+}
+$c->close(.secs(1));

@@ -1,0 +1,78 @@
+namespace Sediment::Pipeline;
+
+use Sediment::Catalog::CatalogError;
+use Sediment::Journal::JournalError;
+use Sediment::Native::FileError;
+use Sediment::Store::StoreError;
+
+/**
+ * Why the pipeline did not start, or did not bring the data folder back to a consistent state.
+ * `try` turns the catalog's, the store's, the journal's and a file call's own errors into one.
+ */
+public enum PipelineError
+{
+    /**
+     * The data folder `$data` could not be made.
+     */
+    case folder(string $data, string $why);
+
+    /**
+     * Another sediment holds the lock on the data folder `$data`.
+     */
+    case locked(string $data, FileError $e);
+
+    /**
+     * The folder `$path` could not be read.
+     */
+    case unreadable(string $path, string $why);
+
+    case catalog(CatalogError $e);
+    case store(StoreError $e);
+    case journal(JournalError $e);
+    case io(FileError $e);
+
+    /**
+     * A pipeline thread did not start.
+     */
+    case thread(string $why);
+
+    #[implicit]
+    public static function from(CatalogError $e) : PipelineError
+    {
+        return .catalog($e);
+    }
+
+    #[implicit]
+    public static function from(StoreError $e) : PipelineError
+    {
+        return .store($e);
+    }
+
+    #[implicit]
+    public static function from(JournalError $e) : PipelineError
+    {
+        return .journal($e);
+    }
+
+    #[implicit]
+    public static function from(FileError $e) : PipelineError
+    {
+        return .io($e);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Pipeline::PipelineError& $e) : string
+{
+    return match ($e) {
+        .folder($data, $why) => "cannot create {$data}: {$why}",
+        .locked($data, $f) => "another sediment is using {$data} ({$f})",
+        .unreadable($path, $why) => "cannot read {$path}: {$why}",
+        .catalog($c) => "{$c}",
+        .store($s) => "{$s}",
+        .journal($j) => "{$j}",
+        .io($f) => "{$f}",
+        .thread($why) => "a pipeline thread did not start: {$why}",
+    };
+}

@@ -3,10 +3,10 @@ namespace Sediment::Query;
 use std::fs;
 use std::thread;
 use std::time;
-use Sediment::Catalog::Catalog;
+use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Event;
 use Sediment::Native::File;
-use Sediment::Store::Blocks;
+use Sediment::Store::{Blocks, StoreError};
 
 /**
  * A block a query may have to open.
@@ -52,10 +52,30 @@ public struct Page
     }
 }
 
+/**
+ * Why a query did not run. A block that does not read is no such reason: the page says so in
+ * `errors` and goes on without it.
+ */
+public enum SearchError
+{
+    case catalog(CatalogError $e);
+
+    /**
+     * A reader thread did not start.
+     */
+    case thread(string $why);
+
+    #[implicit]
+    public static function from(CatalogError $e) : SearchError
+    {
+        return .catalog($e);
+    }
+}
+
 internal struct Found
 {
     public array<Hit> $hits = [];
-    public string $error = '';
+    public StoreError? $error = null;
 }
 
 /**
@@ -92,7 +112,7 @@ public class Search
     /**
      * Runs `$q` over the services in `$visible` (the reader's; empty means none).
      */
-    public function run(const Query& $q, const array<int64>& $visible) : result<Page, string>
+    public function run(const Query& $q, const array<int64>& $visible) : result<Page, SearchError>
     {
         array<int64> $services = [];
         if ($q->services->empty()) {
@@ -111,17 +131,15 @@ public class Search
             return .ok(Page());
         }
         $this->enter();
-        result<Page, string> $r = $this->scan($q, $services);
+        result<Page, SearchError> $r = $this->scan($q, $services);
         $this->leave();
         return $r;
     }
 
-    private function scan(const Query& $q, const array<int64>& $services) : result<Page, string>
+    private function scan(const Query& $q, const array<int64>& $services) : result<Page, SearchError>
     {
         time::instant $deadline = time::instant::now() + $this->timeout;
-        int64 $limit = $q->limit;
-        if ($limit < 1) { $limit = 1; }
-        if ($limit > 5000) { $limit = 5000; }
+        int64 $limit = Params::clamp($q->limit, 1, 5000);
 
         string $sql = 'SELECT b.id, b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id IN (';
         array<sqlite::Value> $args = [];
@@ -158,9 +176,9 @@ public class Search
         } else {
             $sql->append(' ORDER BY b.min_t ASC, b.id ASC');
         }
-        sqlite::Statement $st = try $this->catalog->select($sql, $args);
+        $st = try $this->catalog->select($sql, $args);
 
-        Page $page = Page();
+        $page = Page();
         string $needle = $q->needle();
         array<Hit> $pool = [];
         bool $more = true;
@@ -173,38 +191,35 @@ public class Search
                     $more = false;
                     break;
                 }
-                Candidate $c = Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, $st->int(7) ?? 0);
+                $c = Candidate($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, $st->int(7) ?? 0);
                 $page->candidates++;
                 // a full page with nothing in this block that could beat its worst event: done
                 if ($pool->count() as int64 >= $limit && !Search::helps($q, $c, $pool[($limit - 1) as usize])) {
                     $more = false;
                     break;
                 }
-                $wave[] = $c;
+                $wave[] = mv $c;
             }
             if ($wave->empty()) {
                 break;
             }
             array<thread::task<Found>> $tasks = [];
             foreach ($wave as const &$c) {
-                Candidate $one = $c;
-                Query $qq = $q;
-                string $nd = $needle;
-                thread::task<Found> $t = guard thread::spawn(function[$one, $qq, $nd]() : Found {
-                    return Search::read($one, $qq, $nd);
+                // the capture list copies each into the task
+                thread::task<Found> $t = guard thread::spawn(function[$c, $q, $needle]() : Found {
+                    return Search::read($c, $q, $needle);
                 }) else ($e) {
-                    return .error($e->message());
+                    return .error(.thread($e->message()));
                 };
                 $tasks[] = mv $t;
             }
             foreach ($tasks as &$t) {
                 Found $f = $t->wait();
-                if (!$f->error->empty()) {
-                    $page->errors[] = $f->error;
+                if ($f->error != null) {
+                    StoreError $failed = guard $f->error;
+                    $page->errors[] = "{$failed}";
                 }
-                foreach ($f->hits as const &$h) {
-                    $pool[] = $h;
-                }
+                $pool->take_from($f->hits);
             }
             foreach ($wave as const &$c) {
                 $page->opened++;
@@ -246,9 +261,9 @@ public class Search
 
     internal static function read(const Candidate& $c, const Query& $q, const string& $needle) : Found
     {
-        Found $out = Found();
-        File $f = guard File::open(fs::path($c->path), .read) else ($e) {
-            $out->error = "block {$c->id}: {$e}";
+        $out = Found();
+        $f = guard File::open(fs::path($c->path), .read) else ($e) {
+            $out->error = .io($e);
             return $out;
         };
         array<Event> $events = guard Blocks::events($f, $c->offset, $c->length) else ($e) {
@@ -287,7 +302,7 @@ public class Search
 
     private function enter() : void
     {
-        thread::locked<int64> $g = $this->active->lock();
+        $g = $this->active->lock();
         while ($g->value >= $this->workers) {
             $this->free->wait($g);
         }
@@ -297,9 +312,33 @@ public class Search
     private function leave() : void
     {
         {
-            thread::locked<int64> $g = $this->active->lock();
+            $g = $this->active->lock();
             $g->value = $g->value - 1;
         }
         $this->free->notify();
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Query::SearchError& $e) : string
+{
+    return match ($e) {
+        .catalog($c) => "{$c}",
+        .thread($why) => "a query thread did not start: {$why}",
+    };
+}
+
+namespace nexus;
+
+extension Problem
+{
+    #[implicit]
+    public static function from(Sediment::Query::SearchError $e) : Problem
+    {
+        return match ($e) {
+            .catalog($c) => Problem::from($c),
+            .thread($why) => .server("a query thread did not start: {$why}"),
+        };
     }
 }

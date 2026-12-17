@@ -29,32 +29,30 @@ public class Catalog
         $this->db = $db;
     }
 
-    public static function open(const fs::path& $file) : result<Catalog, string>
+    public static function open(const fs::path& $file) : result<Catalog, CatalogError>
     {
         guard fs::mkdir($file->dirname(), recursive: true) else ($e) {
-            return .error("{$file} could not be made: {$e}");
+            return .error(.open("{$file}", "its folder could not be made: {$e}"));
         };
-        sqlite::Database $db = guard sqlite::Database::open($file) else ($e) {
-            return .error("{$file} did not open: {$e}");
+        $db = guard sqlite::Database::open($file) else ($e) {
+            return .error(.open("{$file}", "{$e}"));
         };
         $db->busyTimeout(std::time::duration::secs(10));
         return Catalog::made($db);
     }
 
-    public static function memory() : result<Catalog, string>
+    public static function memory() : result<Catalog, CatalogError>
     {
-        sqlite::Database $db = guard sqlite::Database::memory() else ($e) {
-            return .error("{$e}");
+        $db = guard sqlite::Database::memory() else ($e) {
+            return .error(.open(':memory:', "{$e}"));
         };
         return Catalog::made($db);
     }
 
-    private static function made(sqlite::Database $db) : result<Catalog, string>
+    private static function made(sqlite::Database $db) : result<Catalog, CatalogError>
     {
-        guard $db->exec(Catalog::SCHEMA) else ($e) {
-            return .error("the catalog schema did not apply: {$e}");
-        };
-        Catalog $c = Catalog($db);
+        try $db->exec(Catalog::SCHEMA);
+        $c = Catalog($db);
         string? $v = $c->meta('schema');
         if ($v == null) {
             try $c->setMeta('schema', '1');
@@ -120,40 +118,34 @@ public class Catalog
     /**
      * Runs `$sql` with `$args` for what it does; the statement is prepared once and kept.
      */
-    public function run(const string& $sql, const array<sqlite::Value>& $args) : status<string>
+    public function run(const string& $sql, const array<sqlite::Value>& $args) : status<CatalogError>
     {
-        thread::locked<map<string, sqlite::Statement>> $held = $this->prepared->lock();
+        $held = $this->prepared->lock();
         if (!$held->value->has($sql)) {
-            sqlite::Statement $made = guard $this->db->prepare($sql) else ($e) {
-                return .error("{$e}");
-            };
+            $made = try $this->db->prepare($sql);
             $held->value[$sql] = $made;
         }
         sqlite::Statement $st = $held->value[$sql];
-        guard $st->bind($args) else ($e) {
-            return .error("{$e}");
-        };
-        guard $st->run() else ($e) {
-            return .error("{$e}");
-        };
+        try $st->bind($args);
+        try $st->run();
         return .ok;
     }
 
     /**
      * Runs one writing statement outside any transaction, behind the gate.
      */
-    public function write(const string& $sql, const array<sqlite::Value>& $args) : status<string>
+    public function write(const string& $sql, const array<sqlite::Value>& $args) : status<CatalogError>
     {
-        thread::locked<int32> $held = $this->gate->lock();
+        $held = $this->gate->lock();
         return $this->run($sql, $args);
     }
 
     /**
      * Like `write`, and answers how many rows the statement changed, read under the same gate.
      */
-    public function changed(const string& $sql, const array<sqlite::Value>& $args) : result<int64, string>
+    public function changed(const string& $sql, const array<sqlite::Value>& $args) : result<int64, CatalogError>
     {
-        thread::locked<int32> $held = $this->gate->lock();
+        $held = $this->gate->lock();
         try $this->run($sql, $args);
         return .ok($this->db->changes() as int64);
     }
@@ -161,31 +153,45 @@ public class Catalog
     /**
      * `$sql` prepared with `$args` bound, ready to step on this thread.
      */
-    public function select(const string& $sql, const array<sqlite::Value>& $args) : result<sqlite::Statement, string>
+    public function select(const string& $sql, const array<sqlite::Value>& $args) : result<sqlite::Statement, CatalogError>
     {
-        sqlite::Statement $st = guard $this->db->prepare($sql) else ($e) {
-            return .error("{$e}");
-        };
-        guard $st->bind($args) else ($e) {
-            return .error("{$e}");
-        };
+        $st = try $this->db->prepare($sql);
+        try $st->bind($args);
         return .ok($st);
     }
 
-    public static function next(sqlite::Statement& $st) : result<bool, string>
+    /**
+     * Steps `$st` to its next row; false once there is none.
+     */
+    public static function next(sqlite::Statement& $st) : result<bool, CatalogError>
     {
-        bool $more = guard $st->step() else ($e) {
-            return .error("{$e}");
-        };
+        bool $more = try $st->step();
         return .ok($more);
+    }
+
+    /**
+     * Every row of `$sql`, each turned into a `T` by `$read`.
+     */
+    public function rows<T>(const string& $sql, const array<sqlite::Value>& $args, function<T(const sqlite::Statement&)> $read) : result<array<T>, CatalogError>
+    {
+        $st = try $this->select($sql, $args);
+        array<T> $out = [];
+        while (true) {
+            bool $row = try Catalog::next($st);
+            if (!$row) {
+                break;
+            }
+            $out[] = $read($st);
+        }
+        return .ok($out);
     }
 
     /**
      * The first column of the first row of `$sql`, as an integer; null for no row or a null.
      */
-    public function scalar(const string& $sql, const array<sqlite::Value>& $args) : result<int64?, string>
+    public function scalar(const string& $sql, const array<sqlite::Value>& $args) : result<int64?, CatalogError>
     {
-        sqlite::Statement $st = try $this->select($sql, $args);
+        $st = try $this->select($sql, $args);
         bool $row = try Catalog::next($st);
         if (!$row) {
             return .ok(null);
@@ -193,48 +199,51 @@ public class Catalog
         return .ok($st->int(0));
     }
 
-    public function lastId() : int64
+    public const function lastId() : int64
     {
         return $this->db->lastInsertId();
-    }
-
-    public function changes() : int64
-    {
-        return $this->db->changes() as int64;
     }
 
     /**
      * Runs `$work` inside one transaction (BEGIN IMMEDIATE ... COMMIT), rolled back when it
      * fails. Transactions never nest and never interleave.
      */
-    public function transaction(function<status<string>()> $work) : status<string>
+    public function transaction(function<status<CatalogError>()> $work) : status<CatalogError>
     {
-        thread::locked<int32> $held = $this->gate->lock();
-        guard $this->db->exec('BEGIN IMMEDIATE') else ($e) {
-            return .error("{$e}");
-        };
-        status<string> $r = $work();
+        $held = $this->gate->lock();
+        try $this->db->exec('BEGIN IMMEDIATE');
+        status<CatalogError> $r = $work();
         if ($r->failed()) {
-            $this->db->exec('ROLLBACK');
+            $this->rollback();
             return $r;
         }
         guard $this->db->exec('COMMIT') else ($e) {
-            $this->db->exec('ROLLBACK');
-            return .error("{$e}");
+            $this->rollback();
+            return .error(.sql($e));
         };
         return .ok;
     }
 
     /**
+     * Ends a failed transaction. One left open would make every later `BEGIN` on this connection
+     * fail, so a rollback that fails is said loudly.
+     */
+    private function rollback() : void
+    {
+        guard $this->db->exec('ROLLBACK') else ($e) {
+            nexus::Logger::process()->error('a catalog transaction could not be rolled back', ['error' => "{$e}"]);
+            return;
+        };
+    }
+
+    /**
      * A consistent copy of the catalog at `$file`, while it is in use.
      */
-    public function backup(const fs::path& $file) : status<string>
+    public function backup(const fs::path& $file) : status<CatalogError>
     {
         array<sqlite::Value> $args = [.text("{$file}")];
-        sqlite::Statement $st = try $this->select('VACUUM INTO ?', $args);
-        guard $st->run() else ($e) {
-            return .error("{$e}");
-        };
+        $st = try $this->select('VACUUM INTO ?', $args);
+        try $st->run();
         return .ok;
     }
 
@@ -243,7 +252,7 @@ public class Catalog
     public function meta(const string& $key) : string?
     {
         array<sqlite::Value> $args = [.text($key)];
-        sqlite::Statement $st = guard $this->select('SELECT value FROM meta WHERE key = ?', $args) else {
+        $st = guard $this->select('SELECT value FROM meta WHERE key = ?', $args) else {
             return null;
         };
         bool $row = guard Catalog::next($st) else {
@@ -255,7 +264,7 @@ public class Catalog
         return $st->text(0);
     }
 
-    public function setMeta(const string& $key, const string& $value) : status<string>
+    public function setMeta(const string& $key, const string& $value) : status<CatalogError>
     {
         array<sqlite::Value> $args = [.text($key), .text($value)];
         return $this->write('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', $args);

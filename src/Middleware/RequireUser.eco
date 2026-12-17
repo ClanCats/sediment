@@ -25,6 +25,19 @@ public struct Caller
         return false;
     }
 
+    /**
+     * Whether this user may read every service in `$services`.
+     */
+    public const function seesAll(const array<int64>& $services) : bool
+    {
+        foreach ($services as $s) {
+            if (!$this->sees($s)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public const function admin() : bool
     {
         return $this->user->admin();
@@ -54,7 +67,10 @@ public class RequireUser : nexus::Middleware
         $id = guard $this->guards->demand($payload) else ($r) {
             return $r;
         };
-        User $u = guard $this->users->bySubject($id->subject) else {
+        User? $found = guard $this->users->bySubject($id->subject) else ($p) {
+            return $payload->fail($p);
+        };
+        User $u = guard $found else {
             return nexus::Response(json: json::object(['error' => 'this token does not belong to a user']), status: 403);
         };
         array<int64> $visible = [];
@@ -76,7 +92,7 @@ public class RequireAdmin : nexus::Middleware
 {
     public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
     {
-        Caller $c = guard $payload->state<Caller>() else {
+        $c = guard $payload->state<Caller>() else {
             return nexus::Response(json: json::object(['error' => 'sign in first']), status: 401);
         };
         if (!$c->admin()) {

@@ -1,0 +1,33 @@
+/*
+ * sediment-client-nexus: a nexus app's logs, shipped to sediment. One line in `Extensions.eco`:
+ *
+ *   Sediment::Client::Nexus::Extension(),
+ *
+ * and three settings (env or .env): SEDIMENT_URL, SEDIMENT_TOKEN (an ingest token of the app's
+ * service) and optionally SEDIMENT_SPOOL (a folder that keeps unsent batches across restarts).
+ * Without URL and token it does nothing. Every entry the app's loggers write goes out as one
+ * event: the message, the level, `req` as the trace, the span and every other field as typed
+ * attributes.
+ */
+
+#[module: "sediment-client-nexus"]
+#[version: "0.1.0"]
+#[epm::echoc: ">=0.18.0"]
+#[epm::license: "MIT"]
+#[epm::description: "Ship a nexus app's logs to sediment"]
+
+#[depends: ".."]
+#[requires: "echopack/nexus" { version: "^0.1.4" }]
+#[requires: "echolang/libjson" { version: "^0.3.0" }]
+
+#[hook: before_build { run: "nexus", args: ["gen"] }]
+
+#[sources: "src/*.eco"]
+#[if: !NEXUS_NOGEN]
+#[sources: ".nexus/*.eco"]
+#[end]
+
+#[target: test] {
+    #[sources: "tests/*.eco"]
+    #[requires: "echolang/ecotest" { version: "^0.3.4" }]
+}
