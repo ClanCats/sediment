@@ -36,8 +36,9 @@ public class Stats : nexus::Action
         $o['journal_queue'] = $this->engine->journal()?->depth() ?? 0;
         $o['journal_queue_limit'] = $this->config->journalQueue;
         array<sqlite::Value> $none = [];
-        // a block's length is all of it on disk: header, payload and Bloom filter
-        $st = try $this->catalog->select('SELECT COUNT(*), COALESCE(SUM(count), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(length), 0), MAX(last_seq) FROM blocks', $none);
+        // the running totals the publishing keeps, not a pass over every block; stored bytes are
+        // whole blocks on disk: header, payload and Bloom filter
+        $st = try $this->catalog->select('SELECT COALESCE(SUM(blocks), 0), COALESCE(SUM(events), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes), 0), MAX(last_seq) FROM service_totals', $none);
         try Catalog::next($st);
         int64 $raw = $st->int(2) ?? 0;
         int64 $stored = $st->int(3) ?? 0;

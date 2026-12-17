@@ -39,7 +39,6 @@ public class IngestService
     private Directory $directory;
     private Producers $producers;
     private Redactor $redactor;
-    private Catalog $catalog;
     private int64 $maxEvent;
 
     /**
@@ -47,13 +46,12 @@ public class IngestService
      */
     public const usize $maxBatch;
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, Catalog $catalog, const SedimentConfig& $config)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Redactor $redactor, const SedimentConfig& $config)
     {
         $this->engine = $engine;
         $this->directory = $directory;
         $this->producers = $producers;
         $this->redactor = $redactor;
-        $this->catalog = $catalog;
         $this->maxEvent = $config->maxEvent;
         $this->maxBatch = SedimentConfig::BATCH as usize;
         if ($config->maxBatch > 0) {
@@ -120,13 +118,9 @@ public class IngestService
                 .unwritten($e) => .error(.failed("the journal write failed: {$e}")),
             };
         };
-        if ($redactions > 0) {
-            array<sqlite::Value> $args = [.int($serviceId), .text(Clock::day(Clock::now())), .int($redactions)];
-            // the batch is durable already; a lost count only makes the stats low, so it is said, not failed
-            guard $this->catalog->write('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args) else ($e) {
-                nexus::Logger::process()->warn('the redaction count was not stored', ['service' => $serviceId, 'error' => "{$e}"]);
-                return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
-            };
+        // a retry the journal already had was counted the first time
+        if (!$ack->duplicate) {
+            $this->engine->tally()->add($serviceId, Clock::day(Clock::now()), $redactions);
         }
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions));
     }

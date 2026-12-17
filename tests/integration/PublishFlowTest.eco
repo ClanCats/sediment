@@ -1,0 +1,121 @@
+/**
+ * Publishing in rounds: many small blocks of several services go out together, every event comes
+ * back once, the running totals equal the blocks, a crash in the middle of a round republishes
+ * from the journal once, and redaction counts reach the statistics without counting a retry.
+ */
+
+use ecotest::expect;
+use Sediment::Catalog::Catalog;
+use Sediment::Services::Keys;
+
+internal struct Publish
+{
+    /**
+     * A batch of `$n` events for whichever service `$api`'s token sends as.
+     */
+    public static function batch(int64 $n, const string& $word, int64 $number = 0) : string
+    {
+        string $body = '{';
+        if ($number > 0) {
+            $body->append("\"producer\":\"host-1\",\"batch\":{$number},");
+        }
+        $body->append('"events":[');
+        int64 $i = 0;
+        while ($i < $n) {
+            if ($i > 0) {
+                $body->append(',');
+            }
+            $body->append("{\"msg\":\"{$word} {$i}\",\"attrs\":{\"token\":\"secret-{$i}\"}}");
+            $i++;
+        }
+        $body->append(']}');
+        return $body;
+    }
+
+    /**
+     * `service_totals` and the same sums over `blocks`, one line a service each.
+     */
+    public static function totals(World $w) : array<string>
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        array<string> $out = [];
+        foreach (['SELECT service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq FROM service_totals ORDER BY service_id', 'SELECT service_id, COUNT(*), SUM(count), SUM(raw_bytes), SUM(length), MAX(max_t), MAX(last_seq) FROM blocks GROUP BY service_id ORDER BY service_id'] as const &$sql) {
+            $st = guard $catalog->select($sql, $none);
+            string $lines = '';
+            while (true) {
+                bool $row = guard Catalog::next($st);
+                if (!$row) {
+                    break;
+                }
+                $lines->append("{$st->int(0) ?? 0} {$st->int(1) ?? 0} {$st->int(2) ?? 0} {$st->int(3) ?? 0} {$st->int(4) ?? 0} {$st->int(5) ?? 0} {$st->int(6) ?? 0}\n");
+            }
+            $out[] = $lines;
+        }
+        return $out;
+    }
+
+    public static function redactions(World $w) : int64
+    {
+        $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
+        array<sqlite::Value> $none = [];
+        int64? $n = $catalog->scalar('SELECT COALESCE(SUM(redactions), 0) FROM stats_daily', $none)->or(null);
+        return $n ?? -1;
+    }
+}
+
+#[group: "integration"]
+test many_small_blocks_of_two_services_are_published_once_and_the_totals_match_them
+{
+    // a block of about two events, so a batch makes dozens of blocks
+    map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '256'];
+    $w = World($small);
+    string $audit = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+        die('no audit token');
+    };
+    $other = $w->app->api()->bearer($audit);
+    int64 $billing = $w->send(Publish::batch(120, 'bill'))->get('last_seq')?->asInt() ?? 0;
+    int64 $audited = $other->post('/api/ingest', json: Publish::batch(80, 'audit'))->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $billing))->yes();
+    expect($w->settle('audit', $audited))->yes();
+    expect($w->events()->asArray()?->count() ?? 0)->is(120 as usize);
+    array<string> $t = Publish::totals($w);
+    expect($t[0])->is($t[1]);
+    expect($t[0]->empty())->no();
+    // the admin statistics read the totals
+    json::Value $stats = $w->api->get('/api/admin/stats')->status(200)->document();
+    expect($stats->get('events')?->asInt() ?? 0)->is(200 as int64);
+    expect(($stats->get('blocks')?->asInt() ?? 0) > 20)->yes();
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_crash_after_a_round_of_segment_writes_republishes_every_block_once
+{
+    map<string, string> $fault = ['SEDIMENT_FAULT' => 'after-segment', 'SEDIMENT_BLOCK_BYTES' => '256'];
+    $w = World($fault);
+    $w->send(Publish::batch(60, 'crash'));
+    expect($w->crashed())->yes();
+    $w->stop();
+    map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '256'];
+    $again = World(reboot: $w, $small);
+    int64 $last = $again->send(Publish::batch(1, 'after'))->get('last_seq')?->asInt() ?? 0;
+    expect($again->settle('billing', $last))->yes();
+    expect($again->events()->asArray()?->count() ?? 0)->is(61 as usize);
+    array<string> $t = Publish::totals($again);
+    expect($t[0])->is($t[1]);
+    $again->stop();
+}
+
+#[group: "integration"]
+test redactions_are_counted_once_and_a_retry_adds_none
+{
+    $w = World();
+    string $body = Publish::batch(3, 'masked', 41);
+    int64 $last = $w->send($body)->get('last_seq')?->asInt() ?? 0;
+    expect($w->send($body)->get('duplicate')?->asBool() ?? false)->yes();
+    expect($w->settle('billing', $last))->yes();
+    // stopping stores what the last round did not take
+    $w->stop();
+    expect(Publish::redactions($w))->is(3 as int64);
+}

@@ -77,6 +77,7 @@ public class RebuildCommand : nexus::Command
             try $catalog->run('DELETE FROM blocks', $none);
             try $catalog->run('DELETE FROM segments', $none);
             try $catalog->run('DELETE FROM progress', $none);
+            try $catalog->run('DELETE FROM service_totals', $none);
             usize $i = 0;
             while ($i < $scans->count()) {
                 const Scan& $s = &$scans[$i];
@@ -98,6 +99,7 @@ public class RebuildCommand : nexus::Command
                 }
                 $i++;
             }
+            try $catalog->run(Catalog::TOTALS, $none);
             return .ok;
         });
         guard $r else ($e) {

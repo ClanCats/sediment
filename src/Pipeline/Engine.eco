@@ -54,6 +54,8 @@ public class Engine
     private array<function<void(const array<Record>&)>> $listeners = [];
     private uint64 $began = 0;
 
+    private Tally $tally = Tally();
+
     public constructor(const SedimentConfig& $config)
     {
         $this->config = $config;
@@ -68,6 +70,14 @@ public class Engine
     public function listen(function<void(const array<Record>&)> $listener) : void
     {
         $this->listeners[] = $listener;
+    }
+
+    /**
+     * Redaction counts on their way to the catalog, which the coordinator stores as it publishes.
+     */
+    public function tally() : Tally
+    {
+        return $this->tally;
     }
 
     public const function running() : bool
@@ -138,7 +148,7 @@ public class Engine
         int32 $level = $this->config->level as int32;
 
         $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes);
-        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64);
+        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally);
         $coordinator->resume($r->progress, $r->open, $r->nextBlock, $r->nextSegment);
 
         $done = thread::channel<Encoded>(256);

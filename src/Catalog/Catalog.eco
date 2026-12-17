@@ -55,13 +55,25 @@ public class Catalog
         $c = Catalog($db);
         string? $v = $c->meta('schema');
         if ($v == null) {
-            try $c->setMeta('schema', '2');
+            try $c->setMeta('schema', '3');
             return .ok($c);
         }
+        string $version = $v ?? '';
         // 2: each service has a filter level
-        if (($v ?? '') == '1') {
+        if ($version == '1') {
             try $db->exec('ALTER TABLE services ADD COLUMN filter TEXT NOT NULL DEFAULT \'quick\'');
             try $c->setMeta('schema', '2');
+            $version = '2';
+        }
+        // 3: running totals per service, counted once from the blocks there are
+        if ($version == '2') {
+            try $c->transaction(function[$c]() : status<CatalogError> {
+                array<sqlite::Value> $none = [];
+                try $c->run('DELETE FROM service_totals', $none);
+                try $c->run(Catalog::TOTALS, $none);
+                try $c->run('INSERT INTO meta (key, value) VALUES (\'schema\', \'3\') ON CONFLICT (key) DO UPDATE SET value = excluded.value', $none);
+                return .ok;
+            });
         }
         return .ok($c);
     }
@@ -113,12 +125,23 @@ public class Catalog
         CREATE INDEX IF NOT EXISTS blocks_service_seq ON blocks (service_id, last_seq);
         CREATE INDEX IF NOT EXISTS blocks_segment ON blocks (segment_id);
         CREATE TABLE IF NOT EXISTS progress (service_id INTEGER PRIMARY KEY, published_seq INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS service_totals (
+            service_id INTEGER PRIMARY KEY, blocks INTEGER NOT NULL DEFAULT 0, events INTEGER NOT NULL DEFAULT 0,
+            raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
+            max_t INTEGER, last_seq INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS stats_daily (
             service_id INTEGER NOT NULL, day TEXT NOT NULL, events INTEGER NOT NULL DEFAULT 0,
             raw_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
             rejected INTEGER NOT NULL DEFAULT 0, redactions INTEGER NOT NULL DEFAULT 0,
             expired_bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (service_id, day));
     ';
+
+    /**
+     * Fills `service_totals` from `blocks`, which it must equal. Publishing keeps it so in the
+     * transaction that adds blocks; whatever removes or rewrites blocks (retention, compaction)
+     * must change it in the same transaction, and `rebuild-catalog` counts it again with this.
+     */
+    public const string TOTALS = 'INSERT INTO service_totals (service_id, blocks, events, raw_bytes, stored_bytes, max_t, last_seq) SELECT service_id, COUNT(*), SUM(count), SUM(raw_bytes), SUM(length), MAX(max_t), MAX(last_seq) FROM blocks GROUP BY service_id';
 
     // ---- plumbing --------------------------------------------------------------------------------
 

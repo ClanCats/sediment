@@ -59,7 +59,7 @@ public class App : nexus::Extension
             $tail->take($rs);
         });
         $s->bind<TailFeed>(put: $tail);
-        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), $catalog, $config);
+        $ingest = IngestService($engine, $directory, Producers($catalog), Redactor(), $config);
         $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();

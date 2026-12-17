@@ -2445,11 +2445,14 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Pipeline::Buffer>('Sediment::Pipeline::Buffer');
     $g->name<Sediment::Pipeline::Batcher>('Sediment::Pipeline::Batcher');
     $g->name<Sediment::Pipeline::Coordinator>('Sediment::Pipeline::Coordinator');
+    $g->name<Sediment::Pipeline::Round>('Sediment::Pipeline::Round');
     $g->name<Sediment::Pipeline::Encoded>('Sediment::Pipeline::Encoded');
     $g->name<Sediment::Pipeline::Encoder>('Sediment::Pipeline::Encoder');
     $g->name<Sediment::Pipeline::Recovered>('Sediment::Pipeline::Recovered');
     $g->name<Sediment::Pipeline::Engine>('Sediment::Pipeline::Engine');
     $g->name<Sediment::Pipeline::Ticker>('Sediment::Pipeline::Ticker');
+    $g->name<Sediment::Pipeline::Redacted>('Sediment::Pipeline::Redacted');
+    $g->name<Sediment::Pipeline::Tally>('Sediment::Pipeline::Tally');
     $g->name<Sediment::Providers::AdminProvider>('Sediment::Providers::AdminProvider');
     $g->name<Sediment::Providers::IngestProvider>('Sediment::Providers::IngestProvider');
     $g->name<Sediment::Providers::McpProvider>('Sediment::Providers::McpProvider');

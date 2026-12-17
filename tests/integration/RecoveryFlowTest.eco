@@ -132,4 +132,8 @@ test a_rebuild_records_each_segment_under_its_own_path_when_others_are_left_out
     bool $one = guard Catalog::next($blooms);
     expect($one)->yes();
     expect(($blooms->int(0) ?? 0) > 0)->yes();
+    // and the running totals are counted again from the blocks
+    array<string> $t = Publish::totals($w);
+    expect($t[0])->is($t[1]);
+    expect($t[0]->empty())->no();
 }

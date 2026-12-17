@@ -1,0 +1,75 @@
+namespace Sediment::Pipeline;
+
+use std::thread;
+
+/**
+ * Secrets masked in one service on one day, not yet in `stats_daily`.
+ */
+public struct Redacted
+{
+    public int64 $service;
+    public string $day;
+    public int64 $count;
+}
+
+/**
+ * Redaction counts on their way to `stats_daily`. Ingestion adds to them on request threads; the
+ * coordinator takes them into the transaction it publishes blocks in, so counting a batch costs
+ * no catalog write of its own. Counts not yet taken are lost in a crash, which only makes the
+ * statistics low.
+ */
+#[atomic]
+public class Tally
+{
+    private thread::mutex<map<string, Redacted>> $pending = thread::mutex<map<string, Redacted>>(map<string, Redacted>());
+
+    /**
+     * Counts `$n` secrets masked in service `$service` on `$day` (`YYYY-MM-DD`).
+     */
+    public function add(int64 $service, const string& $day, int64 $n) : void
+    {
+        if ($n <= 0) {
+            return;
+        }
+        string $key = "{$service}:{$day}";
+        $held = $this->pending->lock();
+        if ($held->value->has($key)) {
+            $held->value->at($key)->count = $held->value->at($key)->count + $n;
+            return;
+        }
+        $held->value[$key] = Redacted($service, $day, $n);
+    }
+
+    /**
+     * Everything counted so far, which is then forgotten here.
+     */
+    public function take() : array<Redacted>
+    {
+        map<string, Redacted> $all = map<string, Redacted>();
+        {
+            $held = $this->pending->lock();
+            if ($held->value->empty()) {
+                return [];
+            }
+            $all = $held->value;
+            $held->value = map<string, Redacted>();
+        }
+        array<Redacted> $out = [];
+        foreach ($all as $k => const &$r) {
+            $out[] = $r;
+        }
+        return $out;
+    }
+
+    /**
+     * Adds `$counts` to `stats_daily`, inside the caller's transaction.
+     */
+    public static function store(Sediment::Catalog::Catalog $catalog, const array<Redacted>& $counts) : status<Sediment::Catalog::CatalogError>
+    {
+        foreach ($counts as const &$r) {
+            array<sqlite::Value> $args = [.int($r->service), .text($r->day), .int($r->count)];
+            try $catalog->run('INSERT INTO stats_daily (service_id, day, redactions) VALUES (?, ?, ?) ON CONFLICT (service_id, day) DO UPDATE SET redactions = redactions + excluded.redactions', $args);
+        }
+        return .ok;
+    }
+}
