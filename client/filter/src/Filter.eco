@@ -360,8 +360,14 @@ public class Filter
         $out[] = Filter::pattern("(^|[^[:alnum:]_\"])({$name})(:protected|:private)?[]]?[[:space:]]*(=>|:|=)[[:space:]]*([^[:space:],;&\"'<>)(\\\\]+)", 6, ['token', 'secret', 'pass', 'pwd', 'key', 'credential', 'signature']);
         // "key": "value" in JSON, and \"key\":\"value\" in JSON written into a string
         $out[] = Filter::pattern("[\\\\]*\"([[:alnum:]_.-]*(token|secret|password|passwd|pwd|api_?key|apikey|authorization|cookie|credential|signature)s?)[\\\\]*\"[[:space:]]*:[[:space:]]*[\\\\]*\"([^\"\\\\]*)[\\\\]*\"", 3, ['token', 'secret', 'pass', 'pwd', 'key', 'authorization', 'cookie', 'credential', 'signature']);
-        // credentials in an Authorization header or written after one
-        $out[] = Filter::pattern('(bearer|basic|digest|token)[[:space:]]+([A-Za-z0-9._~+/=-]{8,})', 2, ['bearer', 'basic', 'digest', 'token']);
+        // credentials in an Authorization header or written after one: a word of its own, and
+        // the value must look like one, so `Basic configuration` and `token refreshed` stay
+        string $bearer = Filter::anyCase('bearer');
+        string $basic = Filter::anyCase('basic');
+        string $digest = Filter::anyCase('digest');
+        string $token = Filter::anyCase('token');
+        string $value = Filter::credential();
+        $out[] = Filter::pattern("(^|[^[:alnum:]_-])({$bearer}|{$basic}|{$digest}|{$token})[[:space:]]+({$value})", 3, ['bearer', 'basic', 'digest', 'token'], icase: false);
         // the password of user:password@host in a URL
         $out[] = Filter::pattern('[a-z][a-z0-9+.-]*://[^/[:space:]:@"]+:([^/[:space:]@"]+)@', 1, ['://']);
         // JSON web tokens
@@ -369,15 +375,63 @@ public class Filter
         // private keys
         $out[] = Filter::pattern('-----BEGIN[A-Z ]*PRIVATE KEY-----[^-]*-----END[A-Z ]*PRIVATE KEY-----', 0, ['private key'], Filter::FAR);
         // well-known token shapes: AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic, sediment
-        $out[] = Filter::pattern('(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{20,}|sed_[A-Za-z0-9_-]{16,})', 0, ['akia', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'xox', 'k_live_', 'k_test_', 'aiza', 'sk-', 'sed_']);
+        // (a word of their own: `disk-usage-...` holds no `sk-` token, `parsed_response_...` no `sed_` one)
+        $out[] = Filter::pattern('(^|[^[:alnum:]_-])(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{20,}|sed_[A-Za-z0-9_-]{16,})', 2, ['akia', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'xox', 'k_live_', 'k_test_', 'aiza', 'sk-', 'sed_']);
         // Slack webhook paths
         $out[] = Filter::pattern('hooks[.]slack[.]com/services/([A-Za-z0-9/]+)', 1, ['hooks.slack.com']);
         return $out;
     }
 
-    private static function pattern(const string& $source, uint32 $group, const array<string>& $triggers, usize $reach = Filter::NEAR) : Pattern
+    /**
+     * `$word` (lowercase ASCII letters) in any case, for a pattern compiled with case kept:
+     * `bearer` is `[Bb][Ee][Aa][Rr][Ee][Rr]`.
+     */
+    private static function anyCase(const string& $word) : string
     {
-        Regex $re = guard Regex::compile($source, icase: true) else ($e) {
+        string $out = '';
+        usize $i = 0;
+        while ($i < $word->size()) {
+            uint8 $c = $word->byte($i);
+            $out->append('[');
+            $out->push(($c - 32) as uint8);
+            $out->push($c);
+            $out->append(']');
+            $i++;
+        }
+        return $out;
+    }
+
+    /**
+     * A credential after `Bearer` and the like: 8 or more token characters, one of which is a
+     * digit, an upper-case letter, `+`, `/` or `=`. POSIX patterns have no lookahead, so the
+     * alternatives place that character at each of the first eight places, or later.
+     */
+    private static function credential() : string
+    {
+        string $x = '[A-Za-z0-9._~+/=-]';
+        string $c = '[A-Z0-9+/=]';
+        string $out = '';
+        int64 $before = 0;
+        while ($before < 7) {
+            $out->append($x);
+            $out->append("\{{$before}}");
+            $out->append($c);
+            $out->append($x);
+            int64 $after = 7 - $before;
+            $out->append("\{{$after},}|");
+            $before++;
+        }
+        $out->append($x);
+        $out->append('{7,}');
+        $out->append($c);
+        $out->append($x);
+        $out->append('*');
+        return $out;
+    }
+
+    private static function pattern(const string& $source, uint32 $group, const array<string>& $triggers, usize $reach = Filter::NEAR, icase: bool $icase = true) : Pattern
+    {
+        Regex $re = guard Regex::compile($source, icase: $icase) else ($e) {
             die("sediment filter: a heavy pattern does not compile ({$e}): {$source}");
         };
         return Pattern($re, $group, $triggers, $reach);

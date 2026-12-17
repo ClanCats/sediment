@@ -85,7 +85,7 @@ test heavy_masks_print_r_dumps_and_key_value_text
 
 test heavy_masks_bearer_url_credentials_jwts_and_known_tokens
 {
-    assert(heavy('Authorization: Bearer abcdefghijklmnop') == 'Authorization: Bearer [redacted]');
+    assert(heavy('Authorization: Bearer abcDEF123456ghi') == 'Authorization: Bearer [redacted]');
     assert(heavy('dsn mysql://pjas:hunter2@db-01/pjas') == 'dsn mysql://pjas:[redacted]@db-01/pjas');
     assert(heavy('jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz end') == 'jwt [redacted] end');
     assert(heavy('key AKIAABCDEFGHIJKLMNOP here') == 'key [redacted] here');
@@ -106,6 +106,31 @@ test a_mask_is_never_masked_twice
 {
     $r = Filter(.heavy)->text('token=[redacted] and password: [redacted]');
     assert($r->count == 0);
+}
+
+// tests/cases.json: the cases the PHP port (client/php/tests/run.php) runs too, so both mask alike
+test the_shared_cases_mask_secrets_and_leave_ordinary_text_alone
+{
+    string $text = guard std::fs::readfile('tests/cases.json') else ($e) {
+        die("tests/cases.json: {$e}");
+    };
+    json::Value $doc = guard json::parse($text);
+    array<json::Value> $none = [];
+    array<json::Value> $cases = ($doc->get('cases') ?? json::arr())->asArray() ?? $none;
+    assert($cases->count() > 40);
+    int64 $wrong = 0;
+    foreach ($cases as const &$c) {
+        string $level = ($c->get('level') ?? json::str(''))->asStr() ?? '';
+        string $in = ($c->get('in') ?? json::str(''))->asStr() ?? '';
+        string $want = ($c->get('out') ?? json::str(''))->asStr() ?? '';
+        Level $l = Level::parse($level) ?? Level::heavy;
+        string $got = Filter($l)->text($in)->text;
+        if ($got != $want) {
+            std::io::eprintln("{$level}: {$in}\n   want: {$want}\n    got: {$got}");
+            $wrong++;
+        }
+    }
+    assert($wrong == 0);
 }
 
 internal function expect_group(const Regex& $re) : void

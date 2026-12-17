@@ -120,6 +120,11 @@ server uses the producer name, else the sender's address. The clients fill the r
 own: the host name and process (and the file, for the ingester; the SAPI, for PHP). Add what
 tells your deployments apart (`env`, `version`, `region`) as resource members.
 
+Explore offers the instances each service has sent from as its host picker, and `/api/events`,
+`/api/tail` and the MCP tools `search_logs` and `tail_recent` filter by them
+(`instance=web-1,web-2`). An instance filter has no Bloom filter of its own: it narrows what a
+scan keeps, so pair it with a time range.
+
 ### Finding things later
 
 The trace and the attributes are what you filter by (`trace=req-3f9a`, `attr.campaign=58397`).
@@ -138,7 +143,7 @@ Secrets are filtered before anything is written, at a level:
 |---|---|
 | `off` | Nothing. |
 | `quick` (default) | The values of secret-looking attribute keys, in nested objects and arrays too: a key that, with camelCase split, contains `password` or `secret`, or is or ends in `token`, `authorization`, `auth`, `cookie`, `api_key`, `apikey`, `private_key`, `session`, `credential(s)`, `signature`, `passwd`, `pwd` (`db_password`, `X-Api-Key`, `accessToken`). Reads keys only, so it costs next to nothing. |
-| `heavy` | Quick, and the message and every text value are searched for secrets written into the text: `token=`/`access_token=`/`password=`... in URLs and forms, `key: value` and `print_r`'s `[key] => value`, `"password": "..."` in JSON (escaped JSON too), `Bearer`/`Basic` credentials, the password in `user:pass@host`, JWTs, private key blocks, and AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic and sediment token shapes. Only the secret is replaced (`access_token=[redacted]`), so the text stays readable. Costs CPU on long messages: about 5 MB/s on one core for 35 KB PHP error lines. |
+| `heavy` | Quick, and the message and every text value are searched for secrets written into the text: `token=`/`access_token=`/`password=`... in URLs and forms, `key: value` and `print_r`'s `[key] => value`, `"password": "..."` in JSON (escaped JSON too), `Bearer`/`Basic` credentials, the password in `user:pass@host`, JWTs, private key blocks, and AWS, GitHub, Slack, Stripe, Google, OpenAI/Anthropic and sediment token shapes. Only the secret is replaced (`access_token=[redacted]`), so the text stays readable. Ordinary words are left alone: after `Bearer`/`Basic`/`Digest`/`token` only a credential-looking value (8 or more characters with a digit, an upper-case letter, `+`, `/` or `=`) is masked, and a token shape counts only as a word of its own (`disk-usage-...` holds no `sk-` token). Costs CPU on long messages: about 5 MB/s on one core for 35 KB PHP error lines. |
 
 Every client filters before an event leaves the process (`quick` by default), and the server
 filters again at each service's level (Admin → Services, or `PATCH /api/admin/services/{name}`

@@ -1,0 +1,250 @@
+{
+ "about": "Filter cases both ports run: the Echo filter (client/filter/tests/FilterTest.eco) and the PHP one (client/php/tests/run.php). `out` is `in` after Filter(level)->text.",
+ "cases": [
+  {
+   "level": "heavy",
+   "in": "Basic configuration loaded",
+   "out": "Basic configuration loaded"
+  },
+  {
+   "level": "heavy",
+   "in": "basic auth enabled for /admin",
+   "out": "basic auth enabled for /admin"
+  },
+  {
+   "level": "heavy",
+   "in": "Bearer token missing",
+   "out": "Bearer token missing"
+  },
+  {
+   "level": "heavy",
+   "in": "token refreshed for user 42",
+   "out": "token refreshed for user 42"
+  },
+  {
+   "level": "heavy",
+   "in": "disk-usage-monitoring-service-01 is above 90%",
+   "out": "disk-usage-monitoring-service-01 is above 90%"
+  },
+  {
+   "level": "heavy",
+   "in": "task-scheduler-worker-0001 started",
+   "out": "task-scheduler-worker-0001 started"
+  },
+  {
+   "level": "heavy",
+   "in": "parsed_response_body_length=1234",
+   "out": "parsed_response_body_length=1234"
+  },
+  {
+   "level": "heavy",
+   "in": "used_memory_bytes_total_value 812",
+   "out": "used_memory_bytes_total_value 812"
+  },
+  {
+   "level": "heavy",
+   "in": "author=anna&design=dark",
+   "out": "author=anna&design=dark"
+  },
+  {
+   "level": "heavy",
+   "in": "{\"token_count\":5}",
+   "out": "{\"token_count\":5}"
+  },
+  {
+   "level": "heavy",
+   "in": "status code=500 key=campaign",
+   "out": "status code=500 key=campaign"
+  },
+  {
+   "level": "heavy",
+   "in": "git@github.com:org/repo.git",
+   "out": "git@github.com:org/repo.git"
+  },
+  {
+   "level": "heavy",
+   "in": "GET https://api.example.com:8443/v1/jobs/58397",
+   "out": "GET https://api.example.com:8443/v1/jobs/58397"
+  },
+  {
+   "level": "heavy",
+   "in": "eyJhbGciOi is not a whole token",
+   "out": "eyJhbGciOi is not a whole token"
+  },
+  {
+   "level": "heavy",
+   "in": "Pipeline execution failed: Got an empty response while: fetching adform orders from campaign. ID: 4379936",
+   "out": "Pipeline execution failed: Got an empty response while: fetching adform orders from campaign. ID: 4379936"
+  },
+  {
+   "level": "heavy",
+   "in": "[id:protected] => 1587314",
+   "out": "[id:protected] => 1587314"
+  },
+  {
+   "level": "heavy",
+   "in": "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+   "out": "Authorization: Basic [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "Authorization: Bearer abcDEF123456ghi",
+   "out": "Authorization: Bearer [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "Authorization: Digest 9a8b7c6d5e4f",
+   "out": "Authorization: Digest [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "Authorization: token 0123456789abcdef",
+   "out": "Authorization: token [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "GET /x?access_token=abc123&x=1",
+   "out": "GET /x?access_token=[redacted]&x=1"
+  },
+  {
+   "level": "heavy",
+   "in": "POST /login password=hunter2&user=anna",
+   "out": "POST /login password=[redacted]&user=anna"
+  },
+  {
+   "level": "heavy",
+   "in": "url /v1?api_key=k-123456789",
+   "out": "url /v1?api_key=[redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "signed sig=Zm9vYmFy&expires=1",
+   "out": "signed sig=[redacted]&expires=1"
+  },
+  {
+   "level": "heavy",
+   "in": "connecting with password: hunter2, retry",
+   "out": "connecting with password: [redacted], retry"
+  },
+  {
+   "level": "heavy",
+   "in": "Object (     [id:protected] => 1587314     [apiToken:protected] => s3cr3tvalue99 )",
+   "out": "Object (     [id:protected] => 1587314     [apiToken:protected] => [redacted] )"
+  },
+  {
+   "level": "heavy",
+   "in": "payload {\"user\":\"anna\",\"api_key\":\"k-123456789\"} sent",
+   "out": "payload {\"user\":\"anna\",\"api_key\":\"[redacted]\"} sent"
+  },
+  {
+   "level": "heavy",
+   "in": "{\"exception\":\"body {\\\"password\\\":\\\"hunter2\\\"} at x.php:3\"}",
+   "out": "{\"exception\":\"body {\\\"password\\\":\\\"[redacted]\\\"} at x.php:3\"}"
+  },
+  {
+   "level": "heavy",
+   "in": "dsn mysql://pjas:hunter2@db-01/pjas",
+   "out": "dsn mysql://pjas:[redacted]@db-01/pjas"
+  },
+  {
+   "level": "heavy",
+   "in": "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz end",
+   "out": "jwt [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "pem -----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY----- end",
+   "out": "pem [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "pem -----begin rsa private key-----\nmiiepaibaakcaqea\n-----end rsa private key----- end",
+   "out": "pem [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "key AKIAABCDEFGHIJKLMNOP here",
+   "out": "key [redacted] here"
+  },
+  {
+   "level": "heavy",
+   "in": "gh ghp_abcdefghijklmnopqrstuvwxyz0123456789 end",
+   "out": "gh [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "gh github_pat_11ABCDEFG0123456789_abcdefghijklmnop end",
+   "out": "gh [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "slack xoxb-1234567890-abcdefghij end",
+   "out": "slack [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "stripe sk_live_abcdefghijklmnop1234 end",
+   "out": "stripe [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "google AIzaSyA1234567890abcdefghijklmnopqrstuv end",
+   "out": "google [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "openai sk-abcdefghijklmnopqrstuvwx end",
+   "out": "openai [redacted] end"
+  },
+  {
+   "level": "heavy",
+   "in": "token sed_abcdefghijklmnopqrstuv",
+   "out": "token [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "hook https://hooks.slack.com/services/T7N9/B01B/zlkm",
+   "out": "hook https://hooks.slack.com/services/[redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "token=[redacted] and password: [redacted]",
+   "out": "token=[redacted] and password: [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "Bearer abcdefgh1",
+   "out": "Bearer [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "Bearer Abcdefgh",
+   "out": "Bearer [redacted]"
+  },
+  {
+   "level": "heavy",
+   "in": "bearer abcd/efgh rest",
+   "out": "bearer [redacted] rest"
+  },
+  {
+   "level": "heavy",
+   "in": "Bearer Ab1 is too short",
+   "out": "Bearer Ab1 is too short"
+  },
+  {
+   "level": "heavy",
+   "in": "rebasic Zm9vYmFyYmF6 inside a word",
+   "out": "rebasic Zm9vYmFyYmF6 inside a word"
+  },
+  {
+   "level": "quick",
+   "in": "GET /x?access_token=abcdef123456",
+   "out": "GET /x?access_token=abcdef123456"
+  },
+  {
+   "level": "off",
+   "in": "Authorization: Bearer abcDEF123456ghi",
+   "out": "Authorization: Bearer abcDEF123456ghi"
+  }
+ ]
+}
