@@ -17,6 +17,8 @@ You will need:
 - Node 22, only if you change the web UI;
 - PHP 8.1 or newer with Composer, only if you change the PHP client.
 
+`client/php` is a git submodule ([ClanCats/sediment-monolog](https://github.com/ClanCats/sediment-monolog), the Composer package). Clone with `--recurse-submodules`, or fetch it later with `git submodule update --init`.
+
 Then fetch the Echo dependencies. `client/` is a workspace of its own, and its install covers the filter, the ingester and the nexus extension too:
 
 ```bash
@@ -41,7 +43,7 @@ Blocks are written after 200 ms instead of five seconds here, so what you send i
 | Path | What it is |
 |---|---|
 | `src/` | The server: `Journal`, `Pipeline`, `Store`, `Catalog` and `Lifecycle` are the write path and housekeeping, `Query` and `Tail` the read side, `Actions` and `Tools` the HTTP endpoints and MCP tools. |
-| `client/` | The Echo client, with `filter/` (the secret filter), `ingest/` (`sediment-ingest`), `nexus/` (the nexus extension) and `php/` (the Monolog package). |
+| `client/` | The Echo client, with `filter/` (the secret filter), `ingest/` (`sediment-ingest`), `nexus/` (the nexus extension) and `php/` (the Monolog package, a submodule). |
 | `web/` | The web UI, in React. |
 | `c/` | Small C shims for zstd, zlib and file I/O. |
 | `deploy/` | The systemd units and the settings file a release ships. |
@@ -82,7 +84,7 @@ This runs, in order: the unit tests (formats, codecs, the zstd and file shims), 
 - `scripts/ingest-check.sh`: `sediment-ingest` with appends, a new daily file, a stack trace, a stop and restart, and a truncation.
 - `scripts/monolog-check.sh`: real Monolog through the line intake across a server restart, and through `SedimentHandler` up, down and back.
 
-The web UI has its own checks in `web/`: `npm run typecheck` and `npm test`. For the PHP client, `php client/php/tests/run.php` runs its tests on Monolog 3, and `scripts/monolog2-check.sh` on Monolog 2.
+The web UI has its own checks in `web/`: `npm run typecheck` and `npm test`. For the PHP client, `php client/php/tests/run.php` runs its tests on Monolog 3, and `scripts/monolog2-check.sh` on Monolog 2. Commit PHP changes in the submodule and push them to sediment-monolog first, then commit the moved submodule pointer here. A release of the package is a tag in sediment-monolog.
 
 ## The docs
 

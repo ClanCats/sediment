@@ -17,7 +17,7 @@ if [ ! -d "$cache/monolog/src" ]; then
 fi
 cat >"$cache/autoload.php" <<'PHP'
 <?php
-// Monolog 2, psr/log and sediment/monolog, nothing else
+// Monolog 2, psr/log and clancats/sediment-monolog, nothing else
 spl_autoload_register(function (string $class): void {
     $roots = [
         'Monolog\\' => __DIR__ . '/monolog/src/Monolog/',

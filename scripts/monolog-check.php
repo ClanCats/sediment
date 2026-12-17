@@ -9,7 +9,7 @@ declare(strict_types=1);
 // connects to port 80 or 443, so the test points its connection string at the intake's port;
 // nothing else of it is changed. With a pause file it writes half, says so, waits for the go
 // file (the server restarts meanwhile), then writes the rest on the same handler.
-// http: sediment/monolog's SedimentHandler.
+// http: clancats/sediment-monolog's SedimentHandler.
 
 require __DIR__ . '/../client/php/vendor/autoload.php';
 

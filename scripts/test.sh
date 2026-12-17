@@ -32,7 +32,7 @@ if command -v php >/dev/null && [ -f client/php/vendor/autoload.php ]; then
         scripts/monolog2-check.sh
     fi
 else
-    echo "== client/php skipped (needs php and composer install in client/php)"
+    echo "== client/php skipped (needs php, git submodule update --init and composer install in client/php)"
 fi
 [ $all = 1 ] || exit 0
 echo "== client-check"

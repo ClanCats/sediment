@@ -1,12 +1,12 @@
 ---
-description: Ship Monolog 2 and 3 logs to sediment with sediment/monolog. A batched, retried, spooled handler, request ids, scopes, Laravel, Symfony and the TCP intake.
+description: Ship Monolog 2 and 3 logs to sediment with clancats/sediment-monolog. A batched, retried, spooled handler, request ids, scopes, Laravel, Symfony and the TCP intake.
 ---
 
 # PHP and Monolog
 
 ## Introduction
 
-`sediment/monolog` connects Monolog 2 and 3 to sediment. It gives you four things:
+[`clancats/sediment-monolog`](https://github.com/ClanCats/sediment-monolog) connects Monolog 2 and 3 to sediment. It gives you four things:
 
 - **`SedimentHandler`**, which batches records and ships them over HTTPS, retries without doubling, and spools to disk while sediment is away.
 - **`RequestProcessor`**, which puts a request id on every record, so one request's logs show up together.
@@ -17,21 +17,10 @@ It needs PHP 8.1 or newer with the `curl` and `zlib` extensions.
 
 ## Installing
 
-The package lives in the sediment repository under `client/php` and is not on Packagist yet. Until it is, you may install it from a checkout with a Composer path repository:
-
-```json
-{
-    "repositories": [
-        {"type": "path", "url": "../sediment/client/php"}
-    ],
-    "require": {
-        "sediment/monolog": "*@dev"
-    }
-}
-```
+Install it from Packagist:
 
 ```bash
-composer update sediment/monolog
+composer require clancats/sediment-monolog
 ```
 
 ## Basic usage

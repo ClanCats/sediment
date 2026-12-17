@@ -1,0 +1,3 @@
+[submodule "client/php"]
+	path = client/php
+	url = https://github.com/ClanCats/sediment-monolog.git

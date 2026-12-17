@@ -13,7 +13,7 @@ The server knows nothing about any particular logger. Turning a logger's records
 | You have | Use |
 |---|---|
 | Log files, or a program's output | [`sediment-ingest`](./ingest.md): `send`, `follow` or `pipe` |
-| PHP with Monolog 2 or 3 | [`sediment/monolog`](./php.md) |
+| PHP with Monolog 2 or 3 | [`clancats/sediment-monolog`](./php.md) |
 | An Echo program or a nexus app | [`sediment-client`](./echo.md) |
 | A connection you keep open, one line per event | [The TCP line intake](./line-intake.md) |
 | Anything else that makes HTTP requests | This page |

@@ -56,6 +56,8 @@ jobs:
         php: ['8.1', '8.4']
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
 
       - uses: shivammathur/setup-php@v2
         with:

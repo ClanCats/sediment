@@ -62,7 +62,7 @@ Or open `https://logs.example.com` and search in the web UI, or connect Claude t
 ## Sending from your apps
 
 - **Log files and program output:** [`sediment-ingest`](docs/guide/ingest.md) uploads files, follows them as loggers write, or reads stdin. It understands JSON, Monolog and plain text.
-- **PHP with Monolog 2 or 3:** [`sediment/monolog`](docs/guide/php.md), a batched, retried, spooled handler with request ids and scopes.
+- **PHP with Monolog 2 or 3:** [`clancats/sediment-monolog`](docs/guide/php.md), a batched, retried, spooled handler with request ids and scopes.
 - **Echo and nexus:** [`sediment-client`](docs/guide/echo.md), or one line in a nexus app's `Extensions.eco`.
 - **Anything that speaks HTTP:** [the ingest protocol](docs/guide/sending.md) fits on one page.
 
