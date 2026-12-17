@@ -72,6 +72,7 @@ public class Ingest : nexus::Action
                 .bad($why) => Ingest::refuse(400, $why),
                 .busy => Ingest::later(1, 'too many batches are waiting; retry shortly'),
                 .down => Ingest::later(5, 'ingestion is not running'),
+                .full => Ingest::later(30, 'the disk is full; retry later'),
                 .failed($why) => Ingest::refuse(500, $why),
             });
         };

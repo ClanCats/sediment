@@ -517,6 +517,7 @@ public class LineIntake
                 bool $again = match ($r->failure()) {
                     .busy => true,
                     .down => true,
+                    .full => true,
                     else => false,
                 };
                 $tries++;

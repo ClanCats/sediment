@@ -93,6 +93,13 @@ export type ServerStats = {
   expired_30d: Expired[]
   segments: number
   damaged_segments: number
+  /** What the disk guard last saw: ok, expiring (over high water) or full (over critical, ingestion refused). */
+  disk_state: 'ok' | 'expiring' | 'full'
+  disk_used: number
+  disk_limit: number
+  disk_budget: number
+  high_water: number
+  critical: number
   disk_free?: number
   disk_total?: number
   disk_error?: string

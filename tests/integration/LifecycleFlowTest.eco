@@ -217,3 +217,37 @@ test a_retired_segment_left_on_disk_at_a_stop_is_removed_at_the_next_start
     $readers->leave($held);
     $again->stop();
 }
+
+#[group: "integration"]
+test over_the_high_water_mark_the_oldest_sealed_segments_of_any_service_expire_first
+{
+    $w = Life::world();
+    $audit = Life::audit($w);
+    Life::blocks($w, $w->ingest, 'billing', 3);
+    Life::blocks($w, $audit, 'audit', 2);
+    int64 $billing = $w->service('billing');
+    int64 $audited = $w->service('audit');
+    // the two oldest sealed segments are billing's; freeing both brings the disk just under 80%
+    int64 $b1 = Life::count($w, 'SELECT bytes FROM segments WHERE state = \'sealed\' ORDER BY max_ingest, id LIMIT 1');
+    int64 $b2 = Life::count($w, 'SELECT bytes FROM segments WHERE state = \'sealed\' ORDER BY max_ingest, id LIMIT 1 OFFSET 1');
+    int64 $x = $b1 + $b2 - 1;
+    expect(Life::keeper($w)->guard(Sediment::Lifecycle::Usage(17 * $x, 20 * $x)))->is(2 as int64);
+    expect(Life::count($w, "SELECT COUNT(*) FROM expired WHERE reason = 'disk' AND service_id = {$billing}"))->is(2 as int64);
+    expect(Life::count($w, "SELECT COUNT(*) FROM segments WHERE state = 'sealed' AND service_id = {$audited}"))->is(1 as int64);
+    expect(Life::files($w, $billing))->is(1 as int64);
+    // the next measurement under the mark retires nothing
+    expect(Life::keeper($w)->guard(Sediment::Lifecycle::Usage(10, 100)))->is(0 as int64);
+    $w->stop();
+}
+
+#[group: "integration"]
+test at_the_critical_mark_ingestion_answers_503_until_the_disk_is_under_it_again
+{
+    $w = World();
+    Life::keeper($w)->guard(Sediment::Lifecycle::Usage(96, 100));
+    expect($w->ingest->post('/api/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('error')?->asStr() ?? '')->is('the disk is full; retry later');
+    expect($w->api->get('/api/admin/stats')->status(200)->document()->get('disk_state')?->asStr() ?? '')->is('full');
+    Life::keeper($w)->guard(Sediment::Lifecycle::Usage(10, 100));
+    $w->send('{"events":[{"msg":"room again"}]}');
+    $w->stop();
+}

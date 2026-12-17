@@ -84,17 +84,17 @@ public struct Assets
         if ($path == 'assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2') {
             return Asset('assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2'), '', '"c634bd5a48b1b289"');
         }
-        if ($path == 'assets/index-CQgijeLa.js') {
-            return Asset('assets/index-CQgijeLa.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-CQgijeLa.js'), std::embed::bytes('../../web/dist/assets/index-CQgijeLa.js.gz'), '"9ce73509b7084fef"');
+        if ($path == 'assets/index-3_hsyiOE.js') {
+            return Asset('assets/index-3_hsyiOE.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-3_hsyiOE.js'), std::embed::bytes('../../web/dist/assets/index-3_hsyiOE.js.gz'), '"33afe83a6e3747e9"');
         }
-        if ($path == 'assets/index-Dfp_gE-G.css') {
-            return Asset('assets/index-Dfp_gE-G.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-Dfp_gE-G.css'), std::embed::bytes('../../web/dist/assets/index-Dfp_gE-G.css.gz'), '"d2dc09e6e7c4d286"');
+        if ($path == 'assets/index-CEYA_WD-.css') {
+            return Asset('assets/index-CEYA_WD-.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-CEYA_WD-.css'), std::embed::bytes('../../web/dist/assets/index-CEYA_WD-.css.gz'), '"a903f6f4690b8128"');
         }
         if ($path == 'favicon.svg') {
             return Asset('favicon.svg', 'image/svg+xml', std::embed::bytes('../../web/dist/favicon.svg'), std::embed::bytes('../../web/dist/favicon.svg.gz'), '"581dcfc16aeccea1"');
         }
         if ($path == 'index.html') {
-            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"41febd1db7545034"');
+            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"5421b6f975b430d1"');
         }
         return null;
     }

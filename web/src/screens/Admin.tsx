@@ -493,8 +493,7 @@ function ServerTab() {
   if (stats.isLoading) return <Loading what="the server's state" />
   if (stats.isError) return <Failure error={stats.error} retry={() => stats.refetch()} />
   const s = stats.data!
-  const used = s.disk_total && s.disk_free !== undefined ? 1 - s.disk_free / s.disk_total : 0
-  const pct = Math.round(used * 100)
+  const pct = s.disk_limit > 0 ? Math.min(100, Math.round((s.disk_used / s.disk_limit) * 100)) : 0
   return (
     <>
       <SettingRow title="Write path" help="Accepting batches, cutting blocks, writing segments. A fault stops it so nothing is published out of order; ingestion answers 503 until a restart.">
@@ -525,17 +524,24 @@ function ServerTab() {
           </p>
         )}
       </SettingRow>
-      <SettingRow title="Disk" help="The file system of the data folder.">
-        {s.disk_error ? (
+      <SettingRow title="Disk" help={s.disk_budget > 0 ? 'Sediment\'s own files (segments, journal, catalog) against SEDIMENT_DISK_BUDGET.' : 'The file system of the data folder.'}>
+        {s.disk_error && s.disk_limit === 0 ? (
           <p className="text-[12.5px] text-negative">{s.disk_error}</p>
         ) : (
           <div className="max-w-[420px]">
-            <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-              <div className="h-full" style={{ width: `${pct}%`, background: used > 0.9 ? 'var(--negative)' : used > 0.8 ? 'var(--warning)' : 'var(--primary)' }} />
+            <div className="relative mb-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full" style={{ width: `${pct}%`, background: s.disk_state === 'full' ? 'var(--negative)' : s.disk_state === 'expiring' ? 'var(--warning)' : 'var(--primary)' }} />
+              <div className="absolute inset-y-0 w-px bg-warning" style={{ left: `${s.high_water}%` }} title={`high water ${s.high_water}%`} />
+              <div className="absolute inset-y-0 w-px bg-negative" style={{ left: `${s.critical}%` }} title={`critical ${s.critical}%`} />
             </div>
             <p className="font-mono text-[12.5px] text-muted-foreground">
-              {bytes(s.disk_free)} free of {bytes(s.disk_total)} ({pct}% used)
+              {bytes(s.disk_used)} of {bytes(s.disk_limit)} ({pct}%) · high water {s.high_water}% · critical {s.critical}%
             </p>
+            {s.disk_state === 'expiring' && <p className="mt-1 text-[12.5px] text-warning">Over the high-water mark: the oldest segments expire to make room.</p>}
+            {s.disk_state === 'full' && <p className="mt-1 text-[12.5px] text-negative">Over the critical mark: ingestion answers 503 until there is room.</p>}
+            {s.disk_free !== undefined && s.disk_budget > 0 && (
+              <p className="mt-1 font-mono text-[12px] text-faint">file system: {bytes(s.disk_free)} free of {bytes(s.disk_total)}</p>
+            )}
           </div>
         )}
       </SettingRow>

@@ -2436,8 +2436,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Journal::Record>('Sediment::Journal::Record');
     $g->name<Sediment::Journal::JournalRead>('Sediment::Journal::JournalRead');
     $g->name<Sediment::Lifecycle::Keeper>('Sediment::Lifecycle::Keeper');
+    $g->name<Sediment::Lifecycle::Sized>('Sediment::Lifecycle::Sized');
     $g->name<Sediment::Lifecycle::Gone>('Sediment::Lifecycle::Gone');
     $g->name<Sediment::Lifecycle::Held>('Sediment::Lifecycle::Held');
+    $g->name<Sediment::Lifecycle::Usage>('Sediment::Lifecycle::Usage');
+    $g->name<Sediment::Lifecycle::Pressure>('Sediment::Lifecycle::Pressure');
     $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
     $g->name<Sediment::Lifecycle::Retire>('Sediment::Lifecycle::Retire');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');

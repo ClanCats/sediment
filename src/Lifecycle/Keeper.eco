@@ -4,12 +4,15 @@ use std::fs;
 use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
-use Sediment::Native::File;
+use Sediment::Config::SedimentConfig;
+use Sediment::Native::{File, Space};
 use Sediment::Store::Readers;
 
 /**
  * Looks after what is already published, on a thread of its own: once a minute it retires the
- * sealed segments whose service's retention ran out, and once a second it removes the files of
+ * sealed segments whose service's retention ran out; every ten seconds it measures the disk, and
+ * at `HIGH_WATER` retires the oldest sealed segments of any service until it is 5 points under
+ * the mark, while at `CRITICAL` ingestion answers 503; once a second it removes the files of
  * retired segments no running query can still read. It writes on the publishing connection, whose
  * gate keeps its transactions apart from the coordinator's.
  *
@@ -20,15 +23,25 @@ public class Keeper
 {
     private Catalog $catalog;
     private Readers $readers;
+    private Pressure $pressure;
+    private fs::path $data;
     private int64 $retentionDays;
+    private int64 $budget;
+    private int64 $highWater;
+    private int64 $critical;
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
-    public constructor(Catalog $catalog, Readers $readers, int64 $retentionDays)
+    public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const SedimentConfig& $config)
     {
         $this->catalog = $catalog;
         $this->readers = $readers;
-        $this->retentionDays = $retentionDays;
+        $this->pressure = $pressure;
+        $this->data = fs::path($config->data);
+        $this->retentionDays = $config->retentionDays;
+        $this->budget = $config->diskBudget;
+        $this->highWater = $config->highWater;
+        $this->critical = $config->critical;
     }
 
     public function start() : void
@@ -37,6 +50,9 @@ public class Keeper
         thread::handle $h = guard thread::spawn(function[$self]() : void {
             int64 $n = 0;
             while ($self->alive()) {
+                if ($n % 40 == 0) {
+                    $self->watch();
+                }
                 if ($n % 240 == 0) {
                     $self->retain(Clock::now());
                 }
@@ -114,6 +130,103 @@ public class Keeper
     }
 
     /**
+     * Measures the disk and acts on it; a disk that cannot be measured changes nothing.
+     */
+    public function watch() : void
+    {
+        Usage $u = guard $this->measure() else ($why) {
+            nexus::Logger::process()->warn('the disk could not be measured', ['error' => $why]);
+            return;
+        };
+        $this->guard($u);
+    }
+
+    /**
+     * Bytes in use: sediment's own (segments, journal, catalog) against `DISK_BUDGET` when one is
+     * set, else the whole file system's.
+     */
+    public function measure() : result<Usage, string>
+    {
+        if ($this->budget > 0) {
+            array<sqlite::Value> $none = [];
+            int64? $segments = guard $this->catalog->scalar('SELECT COALESCE(SUM(bytes), 0) FROM segments', $none) else ($e) {
+                return .error("{$e}");
+            };
+            int64 $own = ($segments ?? 0) + Keeper::files($this->data / 'journal', '') + Keeper::files($this->data, 'catalog');
+            return .ok(Usage($own, $this->budget));
+        }
+        Space $sp = guard Space::of($this->data) else ($e) {
+            return .error("{$e}");
+        };
+        return .ok(Usage($sp->total - $sp->free, $sp->total));
+    }
+
+    /**
+     * Acts on usage `$u`: at `HIGH_WATER` the oldest sealed segments of every service are retired,
+     * oldest ingest first, until the estimate is 5 points under the mark (their files go at the
+     * sweep right after); at `CRITICAL` ingestion is refused until a later measurement is under it.
+     * Answers how many segments it retired.
+     */
+    public function guard(Usage $u) : int64
+    {
+        int64 $n = 0;
+        if ($u->over($this->highWater)) {
+            int64 $under = $this->highWater - 5;
+            array<sqlite::Value> $none = [];
+            array<Sized> $oldest = guard $this->catalog->rows<Sized>('SELECT id, bytes FROM segments WHERE state = \'sealed\' ORDER BY max_ingest, id', $none, (const sqlite::Statement& $st) => Sized($st->int(0) ?? 0, $st->int(1) ?? 0)) else ($e) {
+                nexus::Logger::process()->warn('the oldest segments could not be listed', ['error' => "{$e}"]);
+                return 0;
+            };
+            usize $i = 0;
+            while ($i < $oldest->count() && $u->over($under)) {
+                Retired? $r = $this->retire($oldest[$i]->id, .disk);
+                if ($r != null) {
+                    $u->used = $u->used - $oldest[$i]->bytes;
+                    $n++;
+                }
+                $i++;
+            }
+            if ($u->over($under)) {
+                nexus::Logger::process()->warn('the disk is over its high-water mark and nothing sealed is left to expire', ['used' => $u->used, 'total' => $u->total]);
+            }
+            $this->sweep();
+        }
+        Fill $f = .ok;
+        if ($u->over($this->critical)) {
+            $f = .full;
+        } else if ($u->over($this->highWater)) {
+            $f = .expiring;
+        }
+        if ($f == Fill::full && !$this->pressure->full()) {
+            nexus::Logger::process()->error('the disk is full: ingestion answers 503 until it is under the critical mark', ['used' => $u->used, 'total' => $u->total, 'critical' => $this->critical]);
+        }
+        $this->pressure->set($f, $u);
+        return $n;
+    }
+
+    /**
+     * The bytes of the files right in `$dir` whose names start with `$prefix`.
+     */
+    private static function files(const fs::path& $dir, const string& $prefix) : int64
+    {
+        int64 $n = 0;
+        fs::dir $d = guard fs::opendir($dir) else {
+            return 0;
+        };
+        foreach ($d as const &$entry) {
+            string $name = "{$entry->name()}";
+            if (!$name->starts($prefix)) {
+                continue;
+            }
+            $f = guard File::open($dir / $name, .read) else {
+                continue;
+            };
+            $n = $n + $f->size()->or(0);
+        }
+        return $n;
+    }
+
+    /**
      * Removes the files of the retired segments that no running query can still read (every
      * query running began after they were retired), then their rows. Answers how many went.
      */
@@ -156,6 +269,15 @@ public class Keeper
         };
         return .ok;
     }
+}
+
+/**
+ * A sealed segment and its size on disk.
+ */
+internal struct Sized
+{
+    public int64 $id;
+    public int64 $bytes;
 }
 
 /**

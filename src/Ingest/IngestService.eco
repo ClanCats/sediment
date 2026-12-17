@@ -22,6 +22,11 @@ public enum IngestError
     case bad(string $why);
     case busy;
     case down;
+
+    /**
+     * The disk is at its critical mark; nothing is taken until it is under it again.
+     */
+    case full;
     case failed(string $why);
 }
 
@@ -110,6 +115,9 @@ public class IngestService
         $journal = guard $this->engine->journal() else {
             return .error(.down);
         };
+        if ($this->engine->pressure()->full()) {
+            return .error(.full);
+        }
         $ack = guard $journal->submit(Record($serviceId, $producer, $batch->batch, 0, mv $events)) else ($refusal) {
             return match ($refusal) {
                 .busy => .error(.busy),
@@ -135,6 +143,7 @@ public function from(const Sediment::Ingest::IngestError& $e) : string
         .bad($why) => $why,
         .busy => 'busy',
         .down => 'ingestion is not running',
+        .full => 'the disk is full',
         .failed($why) => $why,
     };
 }

@@ -1,0 +1,101 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * How full the disk is, as the keeper last measured it, for ingestion to refuse batches by and the
+ * admin page to show.
+ */
+public enum Fill
+{
+    /**
+     * Under the high-water mark.
+     */
+    case ok;
+
+    /**
+     * At or over `HIGH_WATER`: the oldest segments are expiring to make room.
+     */
+    case expiring;
+
+    /**
+     * At or over `CRITICAL`: ingestion answers 503 until the disk is under it again.
+     */
+    case full;
+}
+
+namespace str;
+
+public function from(const Sediment::Lifecycle::Fill& $f) : string
+{
+    return match ($f) {
+        .ok => 'ok',
+        .expiring => 'expiring',
+        .full => 'full',
+    };
+}
+
+namespace Sediment::Lifecycle;
+
+/**
+ * Bytes in use out of a total: the file system's, or sediment's own against `DISK_BUDGET`.
+ */
+public struct Usage
+{
+    public int64 $used;
+    public int64 $total;
+
+    /**
+     * Whether it is at or over `$percent` of the total.
+     */
+    public const function over(int64 $percent) : bool
+    {
+        return $this->total > 0 && $this->used * 100 >= $percent * $this->total;
+    }
+}
+
+/**
+ * The keeper's last word on the disk, shared with every request thread.
+ */
+#[atomic]
+public class Pressure
+{
+    private atomic<int32> $fill = atomic<int32>(0);
+    private atomic<int64> $used = atomic<int64>(0);
+    private atomic<int64> $total = atomic<int64>(0);
+
+    public function set(Fill $f, const Usage& $u) : void
+    {
+        int32 $n = match ($f) {
+            .ok => 0,
+            .expiring => 1,
+            .full => 2,
+        };
+        $this->fill->store($n);
+        $this->used->store($u->used);
+        $this->total->store($u->total);
+    }
+
+    public const function fill() : Fill
+    {
+        int32 $n = $this->fill->load();
+        if ($n == 2) {
+            return .full;
+        }
+        if ($n == 1) {
+            return .expiring;
+        }
+        return .ok;
+    }
+
+    public const function full() : bool
+    {
+        return $this->fill->load() == 2;
+    }
+
+    /**
+     * What the last measurement found.
+     */
+    public const function usage() : Usage
+    {
+        return Usage($this->used->load(), $this->total->load());
+    }
+}

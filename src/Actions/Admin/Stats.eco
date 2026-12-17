@@ -4,6 +4,7 @@ use std::fs;
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
+use Sediment::Lifecycle::Usage;
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
 use Sediment::Query::Render;
@@ -78,6 +79,15 @@ public class Stats : nexus::Action
         $o['segments'] = $segments ?? 0;
         int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
         $o['damaged_segments'] = $damaged ?? 0;
+        // what the disk guard last saw: sediment's own bytes against DISK_BUDGET, or the file
+        // system's, and what it did about it
+        Usage $u = $this->engine->pressure()->usage();
+        $o['disk_state'] = "{$this->engine->pressure()->fill()}";
+        $o['disk_used'] = $u->used;
+        $o['disk_limit'] = $u->total;
+        $o['disk_budget'] = $this->config->diskBudget;
+        $o['high_water'] = $this->config->highWater;
+        $o['critical'] = $this->config->critical;
         $data = fs::path($this->config->data);
         match (Space::of($data)) {
             .ok($sp) => {
