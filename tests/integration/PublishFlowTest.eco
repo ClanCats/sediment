@@ -212,3 +212,97 @@ test auto_picks_columns_for_repetitive_logs
     expect(Codecs::blocks($w, 2) > 0)->yes();
     $w->stop();
 }
+
+internal struct Export
+{
+    /**
+     * A batch of `$n` events `$word 0`, `$word 1`, ... whose times step by `$step` ns from `$start`.
+     */
+    public static function batch(int64 $n, int64 $start, int64 $step, const string& $word) : string
+    {
+        string $body = '{"events":[';
+        int64 $i = 0;
+        while ($i < $n) {
+            if ($i > 0) {
+                $body->append(',');
+            }
+            int64 $t = $start + $i * $step;
+            $body->append("{\"t\":{$t},\"msg\":\"{$word} {$i}\"}");
+            $i++;
+        }
+        $body->append(']}');
+        return $body;
+    }
+
+    /**
+     * How many events the export of `$query` streams; `$ordered` says whether each came after the
+     * one before in (t, seq) order, newest first with `$newest`.
+     */
+    public static function lines(World $w, const ordered_map<string, string>& $query, bool $newest, bool& $ordered) : usize
+    {
+        result<ecotest::http::Response, ecotest::http::TransportError> $answer = $w->api->get('/api/export', query: $query)->status(200)->response;
+        ecotest::http::Response $res = guard $answer else {
+            die('no export answer');
+        };
+        $ordered = true;
+        usize $n = 0;
+        int64 $lastT = 0;
+        int64 $lastSeq = 0;
+        foreach (str::lines($res->body) as const &$line) {
+            json::Value $e = guard json::parse(string($line)) else {
+                die("not JSON: {$line}");
+            };
+            expect($e->get('error') == null)->yes();
+            int64 $t = $e->get('t_ns')?->asInt() ?? 0;
+            int64 $seq = $e->get('seq')?->asInt() ?? 0;
+            if ($n > 0) {
+                bool $after = $t > $lastT || ($t == $lastT && $seq > $lastSeq);
+                if ($newest) {
+                    $after = $t < $lastT || ($t == $lastT && $seq < $lastSeq);
+                }
+                if (!$after) {
+                    $ordered = false;
+                }
+            }
+            $lastT = $t;
+            $lastSeq = $seq;
+            $n++;
+        }
+        return $n;
+    }
+}
+
+#[group: "integration"]
+test an_export_streams_two_interleaved_services_in_order_each_event_once
+{
+    map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '2048'];
+    $w = World($small);
+    string $audit = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+        die('no audit token');
+    };
+    $other = $w->app->api()->bearer($audit);
+    // billing on even microseconds, audit on odd ones, in several batches each, so every block
+    // of one service overlaps blocks of the other
+    int64 $base = 1797400000000000000;
+    int64 $lastB = 0;
+    int64 $lastA = 0;
+    int64 $k = 0;
+    while ($k < 3) {
+        $lastB = $w->send(Export::batch(400, $base + $k * 800000, 2000, 'bill'))->get('last_seq')?->asInt() ?? 0;
+        $lastA = $other->post('/api/ingest', json: Export::batch(400, $base + $k * 800000 + 1000, 2000, 'audit'))->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+        $k++;
+    }
+    expect($w->settle('billing', $lastB))->yes();
+    expect($w->settle('audit', $lastA))->yes();
+    bool $ordered = false;
+    ordered_map<string, string> $asc = ['format' => 'ndjson'];
+    expect(Export::lines($w, $asc, false, $ordered))->is(2400 as usize);
+    expect($ordered)->yes();
+    ordered_map<string, string> $desc = ['format' => 'ndjson', 'order' => 'desc'];
+    expect(Export::lines($w, $desc, true, $ordered))->is(2400 as usize);
+    expect($ordered)->yes();
+    // a needle found only near the end, after many blocks of nothing
+    ordered_map<string, string> $late = ['format' => 'ndjson', 'q' => 'audit 399'];
+    expect(Export::lines($w, $late, false, $ordered))->is(3 as usize);
+    $w->stop();
+}

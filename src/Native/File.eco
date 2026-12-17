@@ -47,6 +47,7 @@ public enum FileMode
  * (no buffer of ours to forget), positioned reads, and a sync that means the disk. Closed when the
  * last reference goes.
  */
+#[atomic]
 public class File
 {
     public const fs::path $path;

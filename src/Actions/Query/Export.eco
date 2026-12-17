@@ -1,13 +1,14 @@
 namespace Sediment::Actions::Query;
 
 use Sediment::Middleware::Caller;
-use Sediment::Query::{Cursor, Hit, Page, Params, Query, Render, Search};
+use Sediment::Query::{Hit, Params, Query, Render, Search, SearchError};
 use Sediment::Services::Directory;
 
 /**
- * `GET /api/export`: every event matching the parameters, streamed page by page, oldest first
- * unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`.
- * Nothing is held in memory beyond one page.
+ * `GET /api/export`: every event matching the parameters, streamed as the blocks are read (each
+ * once), oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line)
+ * or `format=text`. Only the events that could still be overtaken by an unread block wait in
+ * memory. Blocks that could not be read end the stream with an `{"error": ...}` line each.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class Export : nexus::Action
@@ -26,7 +27,6 @@ public class Export : nexus::Action
         $c = try $payload->state<Caller>();
         $q = try Params::query($payload->request->query, $this->directory);
         $q->newest = ($payload->request->query->get('order') ?? 'asc') == 'desc';
-        $q->limit = 1000;
         bool $text = ($payload->request->query->get('format') ?? 'ndjson') == 'text';
         Search $search = $this->search;
         Directory $directory = $this->directory;
@@ -36,30 +36,34 @@ public class Export : nexus::Action
             $type = 'text/plain; charset=utf-8';
         }
         $r = nexus::Response(stream: function[$search, $directory, $visible, $q, $text](nexus::Writer $w) : void {
-            Query $page = $q;
-            while ($w->open()) {
-                $p = guard $search->run($page, $visible) else ($why) {
-                    string $err = json::dump(json::object(['error' => "{$why}"]));
-                    $err->append("\n");
-                    $w->write($err);
-                    return;
-                };
-                foreach ($p->hits as const &$h) {
-                    string $name = $directory->nameOf($h->service);
-                    if ($text) {
-                        $w->write(Render::line($h, $name));
-                    } else {
-                        string $line = json::dump(Render::event($h, $name));
-                        $line->append("\n");
-                        $w->write($line);
-                    }
+            result<array<string>, SearchError> $done = $search->stream($q, $visible, function[$w, $directory, $text](const Hit& $h) : bool {
+                if (!$w->open()) {
+                    return false;
                 }
-                $w->flush();
-                if ($p->next == null) {
-                    return;
+                string $name = $directory->nameOf($h->service);
+                if ($text) {
+                    return $w->write(Render::line($h, $name));
                 }
-                $page->cursor = $p->next;
+                string $line = json::dump(Render::event($h, $name));
+                $line->append("\n");
+                return $w->write($line);
+            });
+            // what could not be read is said at the end, never left out silently
+            array<string> $problems = [];
+            match ($done) {
+                .ok($errors) => {
+                    $problems = $errors;
+                },
+                .error($why) => {
+                    $problems[] = "{$why}";
+                },
+            };
+            foreach ($problems as const &$p) {
+                string $err = json::dump(json::object(['error' => $p]));
+                $err->append("\n");
+                $w->write($err);
             }
+            $w->flush();
         }, type: $type);
         return .ok($r);
     }

@@ -981,7 +981,7 @@ public struct ExportDispatch
      */
     public static function about() : string
     {
-        return '`GET /api/export`: every event matching the parameters, streamed page by page, oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`. Nothing is held in memory beyond one page.';
+        return '`GET /api/export`: every event matching the parameters, streamed as the blocks are read (each once), oldest first unless `order=desc`: `format=ndjson` (the default, one JSON event per line) or `format=text`. Only the events that could still be overtaken by an unread block wait in memory. Blocks that could not be read end the stream with an `{"error": ...}` line each.';
     }
 
     /**
@@ -2477,6 +2477,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Query::Candidate>('Sediment::Query::Candidate');
     $g->name<Sediment::Query::Page>('Sediment::Query::Page');
     $g->name<Sediment::Query::Found>('Sediment::Query::Found');
+    $g->name<Sediment::Query::Probe>('Sediment::Query::Probe');
+    $g->name<Sediment::Query::ReadJob>('Sediment::Query::ReadJob');
     $g->name<Sediment::Query::Search>('Sediment::Query::Search');
     $g->name<Sediment::Services::Service>('Sediment::Services::Service');
     $g->name<Sediment::Services::Directory>('Sediment::Services::Directory');

@@ -102,6 +102,8 @@ public class App : nexus::Extension
         $this->intake = null;
         $kernel->services->get<TailFeed>()->close();
         $kernel->services->get<Engine>()->stop();
+        // the query readers last: nothing reads blocks any more
+        $kernel->services->get<Sediment::Query::Search>()->close();
     }
 
     public function commands(nexus::Commands& $cmds) : void

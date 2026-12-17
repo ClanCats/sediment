@@ -5,7 +5,7 @@ use std::thread;
 use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Event;
-use Sediment::Native::File;
+use Sediment::Native::{Decompressor, File};
 use Sediment::Store::{Blocks, StoreError};
 
 /**
@@ -83,12 +83,41 @@ internal struct Found
 }
 
 /**
+ * What every block of one query is matched against, shared by the reader threads instead of copied
+ * into each job.
+ */
+#[atomic]
+internal class Probe
+{
+    public const Query $q;
+    public const string $needle;
+
+    public constructor(const Query& $q)
+    {
+        $this->q = $q;
+        $this->needle = $q->needle();
+    }
+}
+
+/**
+ * One block for a reader thread: what to read, from which open file, and where to answer.
+ */
+internal struct ReadJob
+{
+    public Candidate $c;
+    public Probe $probe;
+    public File $file;
+    public thread::sender<Found> $reply;
+}
+
+/**
  * Runs queries over the published blocks. The catalog picks the candidate blocks (service, time
  * range, severity mask), and for a trace or attribute filter each block's Bloom filter drops the
- * ones that cannot hold a match; they are read newest first (or oldest first), a wave of them at a time on
- * as many threads as there are workers, decompressed and matched exactly. A query stops as soon as
- * no unread block can hold anything better than the page it has, or when a budget (bytes read,
- * time) runs out, in which case the page says so. Queries beyond `SEDIMENT_WORKERS` at once wait.
+ * ones that cannot hold a match; they are read newest first (or oldest first), a wave of them at
+ * a time on a fixed pool of reader threads (one per worker, each with its zstd context), each
+ * segment file opened once a query, decompressed and matched exactly. A query stops as soon as no
+ * unread block can hold anything better than the page it has, or when a budget (bytes read, time)
+ * runs out, in which case the page says so. Queries beyond `SEDIMENT_WORKERS` at once wait.
  */
 #[atomic]
 public class Search
@@ -99,6 +128,9 @@ public class Search
     private int64 $workers;
     private thread::mutex<int64> $active = thread::mutex<int64>(0);
     private thread::condition $free = thread::condition();
+    private array<thread::sender<ReadJob>> $readers = [];
+    private thread::mutex<array<thread::handle>> $threads = thread::mutex<array<thread::handle>>(array<thread::handle>());
+    private atomic<uint64> $turn = atomic<uint64>(0);
 
     public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers)
     {
@@ -106,6 +138,56 @@ public class Search
         $this->maxBytes = $maxBytes;
         $this->timeout = $timeout;
         $this->workers = $workers;
+        array<thread::handle> $started = [];
+        int64 $i = 0;
+        while ($i < $workers) {
+            $ch = thread::channel<ReadJob>(64);
+            thread::receiver<ReadJob> $rx = $ch->rx();
+            thread::sender<ReadJob> $tx = $ch->tx();
+            thread::handle $h = guard thread::spawn(function[mv $rx]() : void {
+                $zstd = Decompressor();
+                while (true) {
+                    ReadJob $job = guard $rx->recv() else {
+                        break;
+                    };
+                    $job->reply->send(Search::read($job->c, $job->probe, $job->file, $zstd));
+                }
+            }) else ($e) {
+                // fewer readers, or none: blocks are then read on the query's own thread
+                nexus::Logger::process()->warn('a query reader did not start', ['error' => $e->message()]);
+                break;
+            };
+            $this->readers[] = $tx;
+            $started[] = $h;
+            $i++;
+        }
+        $g = $this->threads->lock();
+        $g->value = $started;
+    }
+
+    destructor()
+    {
+        $this->close();
+    }
+
+    /**
+     * Stops the reader threads once they finished what they hold. Queries after this read on their
+     * own threads.
+     */
+    public function close() : void
+    {
+        foreach ($this->readers as &$tx) {
+            $tx->close();
+        }
+        array<thread::handle> $all = [];
+        {
+            $g = $this->threads->lock();
+            $all = $g->value;
+            $g->value = array<thread::handle>();
+        }
+        foreach ($all as &$h) {
+            $h->join();
+        }
     }
 
     /**
@@ -113,19 +195,7 @@ public class Search
      */
     public function run(const Query& $q, const array<int64>& $visible) : result<Page, SearchError>
     {
-        array<int64> $services = [];
-        if ($q->services->empty()) {
-            $services = $visible;
-        } else {
-            foreach ($q->services as $s) {
-                foreach ($visible as $v) {
-                    if ($s == $v) {
-                        $services[] = $s;
-                        break;
-                    }
-                }
-            }
-        }
+        array<int64> $services = Search::within($q, $visible);
         if ($services->empty()) {
             return .ok(Page());
         }
@@ -135,13 +205,142 @@ public class Search
         return $r;
     }
 
-    private function scan(const Query& $q, const array<int64>& $services) : result<Page, SearchError>
+    /**
+     * Every event `$q` matches in `$visible`'s services, handed to `$emit` in the query's order,
+     * reading each candidate block once, without a page limit or budgets; stops early when `$emit`
+     * answers false. The blocks that could not be read, said, are its answer.
+     *
+     * Blocks come sorted by their first event time (last, newest first), so after each wave every
+     * matched event before the next block's first time can no longer be beaten and goes out; the
+     * rest waits for the next wave.
+     */
+    public function stream(const Query& $q, const array<int64>& $visible, function<bool(const Hit&)> $emit) : result<array<string>, SearchError>
     {
-        time::instant $deadline = time::instant::now() + $this->timeout;
-        int64 $limit = Params::clamp($q->limit, 1, 5000);
+        array<int64> $services = Search::within($q, $visible);
+        array<string> $errors = [];
+        if ($services->empty()) {
+            return .ok($errors);
+        }
+        $this->enter();
+        result<array<string>, SearchError> $r = $this->flow($q, $services, $emit);
+        $this->leave();
+        return $r;
+    }
 
-        // a trace or attribute filter asks each block's Bloom filter before the block is opened
+    private function flow(const Query& $q, const array<int64>& $services, function<bool(const Hit&)> $emit) : result<array<string>, SearchError>
+    {
         array<string> $keys = Bloom::keys($q);
+        $st = try $this->candidates($q, $services, $keys);
+        $probe = Probe($q);
+        $files = map<string, File>();
+        array<string> $errors = [];
+        array<Hit> $pool = [];
+        Candidate? $ahead = null;
+        bool $more = true;
+        while (true) {
+            array<Candidate> $wave = [];
+            if ($ahead != null) {
+                Candidate $first = guard $ahead;
+                $wave[] = $first;
+                $ahead = null;
+            }
+            while ($more && $wave->count() < $this->workers as usize) {
+                Candidate? $c = try Search::next($st, $keys);
+                if ($c == null) {
+                    $more = false;
+                    break;
+                }
+                Candidate $got = guard $c;
+                $wave[] = $got;
+            }
+            if ($wave->empty()) {
+                break;
+            }
+            foreach ($this->wave($probe, $wave, $files) as &$f) {
+                if ($f->error != null) {
+                    StoreError $failed = guard $f->error;
+                    $errors[] = "{$failed}";
+                }
+                $pool->take_from($f->hits);
+            }
+            Search::order($pool, $q->newest);
+            if ($more) {
+                Candidate? $peek = try Search::next($st, $keys);
+                $ahead = $peek;
+                if ($ahead == null) {
+                    $more = false;
+                }
+            }
+            // what nothing unread can come before goes out now
+            usize $ready = $pool->count();
+            if ($ahead != null) {
+                Candidate $a = guard $ahead;
+                $ready = 0;
+                while ($ready < $pool->count() && Search::settled($q, $pool[$ready], $a)) {
+                    $ready++;
+                }
+            }
+            usize $k = 0;
+            while ($k < $ready) {
+                if (!$emit($pool[$k])) {
+                    return .ok($errors);
+                }
+                $k++;
+            }
+            if ($ready > 0) {
+                array<Hit> $rest = arr::room<Hit>($pool->count() - $ready);
+                while ($k < $pool->count()) {
+                    $rest[] = $pool[$k];
+                    $k++;
+                }
+                $pool = mv $rest;
+            }
+        }
+        foreach ($pool as const &$h) {
+            if (!$emit($h)) {
+                break;
+            }
+        }
+        return .ok($errors);
+    }
+
+    /**
+     * Whether `$h` sorts before anything block `$next` (the next unread one) can hold.
+     */
+    private static function settled(const Query& $q, const Hit& $h, const Candidate& $next) : bool
+    {
+        if ($q->newest) {
+            return $h->event->t > $next->maxT;
+        }
+        return $h->event->t < $next->minT;
+    }
+
+    /**
+     * The services of `$q` the reader may see: all of `$visible` when it names none.
+     */
+    private static function within(const Query& $q, const array<int64>& $visible) : array<int64>
+    {
+        if ($q->services->empty()) {
+            return $visible;
+        }
+        array<int64> $out = [];
+        foreach ($q->services as $s) {
+            foreach ($visible as $v) {
+                if ($s == $v) {
+                    $out[] = $s;
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The candidate blocks of `$q` in `$services`, in the query's order, with their Bloom filters
+     * when `$keys` asks them.
+     */
+    private function candidates(const Query& $q, const array<int64>& $services, const array<string>& $keys) : result<sqlite::Statement, CatalogError>
+    {
         string $sql = 'SELECT b.service_id, s.path, b.offset, b.length, b.min_t, b.max_t, b.raw_bytes';
         if (!$keys->empty()) {
             $sql->append(', b.bloom');
@@ -181,27 +380,112 @@ public class Search
         } else {
             $sql->append(' ORDER BY b.min_t ASC, b.id ASC');
         }
-        $st = try $this->catalog->select($sql, $args);
+        return $this->catalog->select($sql, $args);
+    }
 
+    /**
+     * The next candidate of `$st` whose Bloom filter does not rule it out; null after the last.
+     * `$skipped` counts the ones it ruled out.
+     */
+    private static function next(sqlite::Statement& $st, const array<string>& $keys, int64& $seen, int64& $skipped) : result<Candidate?, CatalogError>
+    {
+        while (true) {
+            bool $row = try Catalog::next($st);
+            if (!$row) {
+                return .ok(null);
+            }
+            $seen++;
+            if (!$keys->empty() && !Bloom::may($st->blob(7) ?? '', $keys)) {
+                $skipped++;
+                continue;
+            }
+            return .ok(Candidate($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0));
+        }
+        return .ok(null);
+    }
+
+    private static function next(sqlite::Statement& $st, const array<string>& $keys) : result<Candidate?, CatalogError>
+    {
+        int64 $seen = 0;
+        int64 $skipped = 0;
+        return Search::next($st, $keys, $seen, $skipped);
+    }
+
+    /**
+     * Reads `$wave` on the reader threads (or on this one when there are none), each segment file
+     * opened once a query through `$files`; what each block held.
+     */
+    private function wave(Probe $probe, const array<Candidate>& $wave, map<string, File>& $files) : array<Found>
+    {
+        array<Found> $out = [];
+        $ch = thread::channel<Found>($wave->count() + 1);
+        thread::sender<Found> $reply = $ch->tx();
+        thread::receiver<Found> $answers = $ch->rx();
+        usize $waiting = 0;
+        Decompressor? $here = null;
+        foreach ($wave as const &$c) {
+            if (!$files->has($c->path)) {
+                match (File::open(fs::path($c->path), .read)) {
+                    .ok($f) => {
+                        $files[$c->path] = $f;
+                    },
+                    .error($e) => {
+                        $failed = Found();
+                        $failed->error = .io($e);
+                        $out[] = $failed;
+                        continue;
+                    },
+                };
+            }
+            File $file = $files->get($c->path);
+            bool $sent = false;
+            if (!$this->readers->empty()) {
+                usize $k = ($this->turn->add(1) % ($this->readers->count() as uint64)) as usize;
+                $sent = $this->readers[$k]->send(ReadJob($c, $probe, $file, $reply));
+            }
+            if ($sent) {
+                $waiting++;
+            } else {
+                if ($here == null) {
+                    $here = Decompressor();
+                }
+                Decompressor $d = guard $here;
+                $out[] = Search::read($c, $probe, $file, $d);
+            }
+        }
+        while ($waiting > 0) {
+            Found $f = guard $answers->recv() else {
+                break;
+            };
+            $out[] = mv $f;
+            $waiting--;
+        }
+        return $out;
+    }
+
+    private function scan(const Query& $q, const array<int64>& $services) : result<Page, SearchError>
+    {
+        time::instant $deadline = time::instant::now() + $this->timeout;
+        int64 $limit = Params::clamp($q->limit, 1, 5000);
+
+        // a trace or attribute filter asks each block's Bloom filter before the block is opened
+        array<string> $keys = Bloom::keys($q);
+        $st = try $this->candidates($q, $services, $keys);
         $page = Page();
-        string $needle = $q->needle();
+        $probe = Probe($q);
+        $files = map<string, File>();
         array<Hit> $pool = [];
         bool $more = true;
         while ($more) {
             // the next wave of candidates
             array<Candidate> $wave = [];
             while ($wave->count() < $this->workers as usize) {
-                bool $row = try Catalog::next($st);
-                if (!$row) {
+                Candidate? $next = try Search::next($st, $keys, $page->candidates, $page->skipped);
+                if ($next == null) {
                     $more = false;
                     break;
                 }
-                $c = Candidate($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0);
-                $page->candidates++;
-                if (!$keys->empty() && !Bloom::may($st->blob(7) ?? '', $keys)) {
-                    $page->skipped++;
-                    continue;
-                }
+                Candidate $c = guard $next;
                 // a full page with nothing in this block that could beat its worst event: done
                 if ($pool->count() as int64 >= $limit && !Search::helps($q, $c, $pool[($limit - 1) as usize])) {
                     $more = false;
@@ -212,18 +496,7 @@ public class Search
             if ($wave->empty()) {
                 break;
             }
-            array<thread::task<Found>> $tasks = [];
-            foreach ($wave as const &$c) {
-                // the capture list copies each into the task
-                thread::task<Found> $t = guard thread::spawn(function[$c, $q, $needle]() : Found {
-                    return Search::read($c, $q, $needle);
-                }) else ($e) {
-                    return .error(.thread($e->message()));
-                };
-                $tasks[] = mv $t;
-            }
-            foreach ($tasks as &$t) {
-                Found $f = $t->wait();
+            foreach ($this->wave($probe, $wave, $files) as &$f) {
                 if ($f->error != null) {
                     StoreError $failed = guard $f->error;
                     $page->errors[] = "{$failed}";
@@ -268,20 +541,20 @@ public class Search
         return $c->minT <= $worst->event->t;
     }
 
-    internal static function read(const Candidate& $c, const Query& $q, const string& $needle) : Found
+    /**
+     * The events of block `$c` that `$probe` matches, each copied out of the block's buffer, so a
+     * kept hit does not keep the whole decompressed block alive.
+     */
+    internal static function read(const Candidate& $c, Probe $probe, File $file, Decompressor $zstd) : Found
     {
         $out = Found();
-        $f = guard File::open(fs::path($c->path), .read) else ($e) {
-            $out->error = .io($e);
-            return $out;
-        };
-        array<Event> $events = guard Blocks::events($f, $c->offset, $c->length) else ($e) {
+        array<Event> $events = guard Blocks::events($file, $c->offset, $c->length, $zstd) else ($e) {
             $out->error = $e;
             return $out;
         };
         foreach ($events as const &$e) {
-            if ($q->past($e->t, $e->seq) && $q->matches($e, $needle)) {
-                $out->hits[] = Hit($c->service, $e);
+            if ($probe->q->past($e->t, $e->seq) && $probe->q->matches($e, $probe->needle)) {
+                $out->hits[] = Hit($c->service, $e->detach());
             }
         }
         return $out;

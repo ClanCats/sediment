@@ -129,6 +129,29 @@ public struct Event
         }
         return $n;
     }
+
+    /**
+     * A copy that shares no bytes with this event: a decoded event's text points into its whole
+     * decompressed block, and one kept for longer should not keep the block alive.
+     */
+    public const function detach() : Event
+    {
+        Event $e = $this;
+        $e->level = $this->level->clone();
+        $e->instance = $this->instance->clone();
+        $e->stream = $this->stream->clone();
+        $e->trace = $this->trace->clone();
+        $e->message = $this->message->clone();
+        foreach ($e->attrs as &$a) {
+            $a->key = $a->key->clone();
+            $a->value = match ($a->value) {
+                .text($s) => .text($s->clone()),
+                .json($raw) => .json($raw->clone()),
+                else => $a->value,
+            };
+        }
+        return $e;
+    }
 }
 
 /**
