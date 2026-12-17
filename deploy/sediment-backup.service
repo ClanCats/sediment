@@ -1,0 +1,13 @@
+[Unit]
+Description=sediment backup
+After=sediment.service
+
+[Service]
+Type=oneshot
+User=sediment
+Group=sediment
+EnvironmentFile=/etc/sediment/sediment.env
+Environment=BACKUPS=/var/backups/sediment KEEP=7
+ExecStart=/usr/local/bin/sediment-backup.sh
+Nice=10
+IOSchedulingClass=idle

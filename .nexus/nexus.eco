@@ -2398,10 +2398,12 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Codec::Frame>('Sediment::Codec::Frame');
     $g->name<Sediment::Codec::RawBlock>('Sediment::Codec::RawBlock');
     $g->name<Sediment::Codec::Template>('Sediment::Codec::Template');
+    $g->name<Sediment::Commands::BackupCommand>('Sediment::Commands::BackupCommand');
     $g->name<Sediment::Commands::Cell>('Sediment::Commands::Cell');
     $g->name<Sediment::Commands::BenchCommand>('Sediment::Commands::BenchCommand');
     $g->name<Sediment::Commands::CheckCommand>('Sediment::Commands::CheckCommand');
     $g->name<Sediment::Commands::RebuildCommand>('Sediment::Commands::RebuildCommand');
+    $g->name<Sediment::Commands::RestoreCommand>('Sediment::Commands::RestoreCommand');
     $g->name<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate');
     $g->name<Sediment::Commands::UserCreate>('Sediment::Commands::UserCreate');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
@@ -2437,6 +2439,10 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Journal::Journal>('Sediment::Journal::Journal');
     $g->name<Sediment::Journal::Record>('Sediment::Journal::Record');
     $g->name<Sediment::Journal::JournalRead>('Sediment::Journal::JournalRead');
+    $g->name<Sediment::Lifecycle::Copied>('Sediment::Lifecycle::Copied');
+    $g->name<Sediment::Lifecycle::Taken>('Sediment::Lifecycle::Taken');
+    $g->name<Sediment::Lifecycle::Backup>('Sediment::Lifecycle::Backup');
+    $g->name<Sediment::Lifecycle::Row>('Sediment::Lifecycle::Row');
     $g->name<Sediment::Lifecycle::Compacted>('Sediment::Lifecycle::Compacted');
     $g->name<Sediment::Lifecycle::Compactor>('Sediment::Lifecycle::Compactor');
     $g->name<Sediment::Lifecycle::Candidate>('Sediment::Lifecycle::Candidate');
@@ -2513,6 +2519,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Store::Readers>('Sediment::Store::Readers');
     $g->name<Sediment::Store::SegmentHeader>('Sediment::Store::SegmentHeader');
     $g->name<Sediment::Store::SegmentPaths>('Sediment::Store::SegmentPaths');
+    $g->name<Sediment::Store::Moved>('Sediment::Store::Moved');
     $g->name<Sediment::Store::OpenSegment>('Sediment::Store::OpenSegment');
     $g->name<Sediment::Store::SegmentReader>('Sediment::Store::SegmentReader');
     $g->name<Sediment::Store::Located>('Sediment::Store::Located');

@@ -1,0 +1,55 @@
+namespace Sediment::Commands;
+
+use std::fs;
+use std::io;
+use Sediment::Catalog::Catalog;
+use Sediment::Lifecycle::Backup;
+
+/**
+ * `restore <backup> <dir>`: a backup made by `backup`, checked against its manifest, copied into a
+ * new or empty data folder and then read back block by block as `check` does. Start the server on
+ * that folder (`SEDIMENT_DATA`) afterwards; it replays what of the journal was not published yet.
+ */
+public class RestoreCommand : nexus::Command
+{
+    public const function name() : string
+    {
+        return 'restore';
+    }
+
+    public const function summary() : string
+    {
+        return 'restore a backup into a new data folder and check it';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(positional: 'backup', '<backup>', 'the folder `backup` wrote', true);
+        $out[] = nexus::CommandOption(positional: 'dir', '<dir>', 'the new or empty data folder to restore into', true);
+        return $out;
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        string $from = $in->positional(0) ?? '';
+        string $to = $in->positional(1) ?? '';
+        if ($from->empty() || $to->empty()) {
+            io::eprintln('give the backup folder and the data folder to restore into');
+            return 2;
+        }
+        $files = guard Backup::restore(fs::path($from), fs::path($to)) else ($why) {
+            io::eprintln("not restored: {$why}");
+            return 1;
+        };
+        io::println("{$files->count()} files restored into {$to}, every one as the backup wrote it");
+        fs::path $file = fs::path($to) / Catalog::FILE;
+        $catalog = guard Catalog::open($file) else ($e) {
+            io::eprintln("the restored catalog does not open: {$e}");
+            return 1;
+        };
+        int32 $checked = CheckCommand::verify($catalog, $file);
+        $catalog->close();
+        return $checked;
+    }
+}

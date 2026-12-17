@@ -1,0 +1,321 @@
+namespace Sediment::Lifecycle;
+
+use std::fs;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::Clock;
+use Sediment::Native::{Crc, File};
+use Sediment::Store::SegmentPaths;
+
+/**
+ * One file of a backup: where it is under the backup folder, its size and its crc32c.
+ */
+public struct Copied
+{
+    public string $path;
+    public int64 $bytes;
+    public uint32 $crc;
+}
+
+/**
+ * What a backup holds, and what it had to leave out.
+ */
+public struct Taken
+{
+    public array<Copied> $files = [];
+    public int64 $segments = 0;
+
+    /**
+     * Segments retired by the running server between the catalog copy and their file's: their
+     * events are missing from this backup.
+     */
+    public array<int64> $vanished = [];
+}
+
+/**
+ * A backup of a data folder, taken beside a running server, and its restore.
+ *
+ * The journal files are copied first, then the catalog (`VACUUM INTO`, one consistent snapshot),
+ * then every open and sealed segment it names, each up to the bytes the snapshot gives it (an
+ * open segment's unpublished tail is left out), then the service sidecars, and last a
+ * `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
+ * plus whatever of the journal was not yet published then, which the first start after a restore
+ * replays as recovery always does.
+ */
+public struct Backup
+{
+    public const string MANIFEST = 'manifest.json';
+
+    /**
+     * Backs up data folder `$data`, whose catalog `$live` reads, into the new or empty folder `$to`.
+     */
+    public static function take(Catalog $live, const fs::path& $data, const fs::path& $to) : result<Taken, string>
+    {
+        try Backup::fresh($to);
+        $out = Taken();
+        // the journal first: what the snapshot does not have published yet is in it still
+        fs::path $journal = $data / 'journal';
+        if (fs::exists($journal)->or(false)) {
+            fs::dir $d = guard fs::opendir($journal) else ($e) {
+                return .error("{$journal}: {$e}");
+            };
+            fs::mkdir($to / 'journal', recursive: true);
+            foreach ($d as const &$entry) {
+                string $name = "{$entry->name()}";
+                if (!$name->ends('.wal')) {
+                    continue;
+                }
+                Copied $j = try Backup::copy($journal / $name, $to / 'journal' / $name, "journal/{$name}", -1);
+                $out->files[] = $j;
+            }
+        }
+        fs::path $catalogFile = $to / Catalog::FILE;
+        guard $live->backup($catalogFile) else ($e) {
+            return .error("the catalog could not be copied: {$e}");
+        };
+        $snap = guard Catalog::open($catalogFile) else ($e) {
+            return .error("the catalog copy does not open: {$e}");
+        };
+        array<sqlite::Value> $none = [];
+        array<Row> $rows = guard $snap->rows<Row>('SELECT id, service_id, bytes FROM segments WHERE state IN (\'open\', \'sealed\', \'damaged\') ORDER BY id', $none, (const sqlite::Statement& $st) => Row($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0)) else ($e) {
+            return .error("{$e}");
+        };
+        map<int64, bool> $services = map<int64, bool>();
+        foreach ($rows as const &$r) {
+            fs::path $from = SegmentPaths::file($data, $r->service, $r->id);
+            if (!fs::exists($from)->or(false)) {
+                $out->vanished[] = $r->id;
+                continue;
+            }
+            fs::mkdir(SegmentPaths::dir($to, $r->service), recursive: true);
+            Copied $seg = try Backup::copy($from, SegmentPaths::file($to, $r->service, $r->id), "segments/{$r->service}/{$r->id}.seg", $r->bytes);
+            $out->files[] = $seg;
+            $out->segments = $out->segments + 1;
+            $services[$r->service] = true;
+        }
+        foreach ($services as $service => $ignored) {
+            fs::path $sidecar = SegmentPaths::dir($data, $service) / 'service.json';
+            if (fs::exists($sidecar)->or(false)) {
+                Copied $side = try Backup::copy($sidecar, SegmentPaths::dir($to, $service) / 'service.json', "segments/{$service}/service.json", -1);
+                $out->files[] = $side;
+            }
+        }
+        // the backup's catalog names only what the backup holds, under its own folder
+        Catalog $c = $snap;
+        array<int64> $vanished = $out->vanished;
+        guard $snap->transaction(function[$c, $vanished]() : status<CatalogError> {
+            array<sqlite::Value> $nothing = [];
+            try $c->run('DELETE FROM segments WHERE state IN (\'retiring\', \'compacting\')', $nothing);
+            foreach ($vanished as $id) {
+                array<sqlite::Value> $one = [.int($id)];
+                try $c->run('DELETE FROM blocks WHERE segment_id = ?', $one);
+                try $c->run('DELETE FROM segments WHERE id = ?', $one);
+            }
+            if (!$vanished->empty()) {
+                try $c->run('DELETE FROM service_totals', $nothing);
+                try $c->run('DELETE FROM codec_totals', $nothing);
+                try $c->run(Catalog::TOTALS, $nothing);
+                try $c->run(Catalog::CODEC_TOTALS, $nothing);
+            }
+            return .ok;
+        }) else ($e) {
+            return .error("{$e}");
+        };
+        guard SegmentPaths::relocate($snap, $to) else ($e) {
+            return .error("{$e}");
+        };
+        $cp = guard $snap->select('PRAGMA wal_checkpoint(TRUNCATE)', $none) else ($e) {
+            return .error("{$e}");
+        };
+        guard Catalog::next($cp) else ($e) {
+            return .error("{$e}");
+        };
+        $snap->close();
+        Copied $cat = try Backup::sum($catalogFile, Catalog::FILE);
+        $out->files[] = $cat;
+        try Backup::manifest($to, $out->files);
+        return .ok($out);
+    }
+
+    /**
+     * Restores the backup in `$from` into the new or empty folder `$to`: every file the manifest
+     * names, checked against its size and crc32c first, then the catalog pointed at `$to`.
+     */
+    public static function restore(const fs::path& $from, const fs::path& $to) : result<array<Copied>, string>
+    {
+        string $text = guard fs::readfile($from / Backup::MANIFEST) else ($e) {
+            return .error("{$from} has no readable manifest: {$e}");
+        };
+        json::Value $doc = guard json::parse($text) else ($e) {
+            return .error("the manifest is not JSON: {$e}");
+        };
+        array<Copied> $files = [];
+        json::Value $list = $doc->get('files') ?? json::arr();
+        usize $i = 0;
+        while ($i < $list->count()) {
+            json::Value $f = $list->at($i) ?? json::object();
+            int64 $crc = $f->get('crc32c')?->asInt() ?? 0;
+            $files[] = Copied($f->get('path')?->asStr() ?? '', $f->get('bytes')?->asInt() ?? -1, $crc as uint32);
+            $i++;
+        }
+        if ($files->empty()) {
+            return .error('the manifest names no file');
+        }
+        // the backup is whole before anything is written
+        foreach ($files as const &$f) {
+            if ($f->path->contains('..')) {
+                return .error("the manifest names {$f->path}, outside the backup");
+            }
+            Copied $have = try Backup::sum($from / $f->path, $f->path);
+            if ($have->bytes != $f->bytes || $have->crc != $f->crc) {
+                return .error("{$f->path} is not what the backup wrote ({$have->bytes} bytes, crc {$have->crc}; the manifest says {$f->bytes}, {$f->crc})");
+            }
+        }
+        try Backup::fresh($to);
+        foreach ($files as const &$f) {
+            fs::path $target = $to / $f->path;
+            fs::mkdir($target->dirname(), recursive: true);
+            try Backup::copy($from / $f->path, $target, $f->path, -1);
+        }
+        $c = guard Catalog::open($to / Catalog::FILE) else ($e) {
+            return .error("the restored catalog does not open: {$e}");
+        };
+        guard SegmentPaths::relocate($c, $to) else ($e) {
+            return .error("{$e}");
+        };
+        $c->close();
+        return .ok($files);
+    }
+
+    /**
+     * Makes `$dir`, which must not hold anything yet.
+     */
+    private static function fresh(const fs::path& $dir) : status<string>
+    {
+        if (fs::exists($dir)->or(false)) {
+            fs::dir $d = guard fs::opendir($dir) else ($e) {
+                return .error("{$dir}: {$e}");
+            };
+            foreach ($d as const &$entry) {
+                return .error("{$dir} is not empty");
+            }
+        }
+        guard fs::mkdir($dir, recursive: true) else ($e) {
+            return .error("{$dir} could not be made: {$e}");
+        };
+        return .ok;
+    }
+
+    /**
+     * Copies `$from` to `$to` (made new), its first `$limit` bytes or all of it when that is
+     * negative, synced; the copy as the manifest lists it under `$name`.
+     */
+    private static function copy(const fs::path& $from, const fs::path& $to, const string& $name, int64 $limit) : result<Copied, string>
+    {
+        File $src = guard File::open($from, .read) else ($e) {
+            return .error("{$e}");
+        };
+        int64 $size = guard $src->size() else ($e) {
+            return .error("{$e}");
+        };
+        if ($limit >= 0 && $limit < $size) {
+            $size = $limit;
+        }
+        File $dst = guard File::open($to, .readWrite) else ($e) {
+            return .error("{$e}");
+        };
+        guard $dst->truncate(0) else ($e) {
+            return .error("{$e}");
+        };
+        uint32 $crc = 0;
+        int64 $at = 0;
+        while ($at < $size) {
+            int64 $want = $size - $at;
+            if ($want > Backup::CHUNK) {
+                $want = Backup::CHUNK;
+            }
+            string $bytes = guard $src->read($at, $want as usize) else ($e) {
+                return .error("{$e}");
+            };
+            if ($bytes->empty()) {
+                return .error("{$from} ended at {$at} bytes, before {$size}");
+            }
+            guard $dst->write($bytes) else ($e) {
+                return .error("{$e}");
+            };
+            $crc = Crc::more($crc, $bytes);
+            $at = $at + ($bytes->size() as int64);
+        }
+        guard $dst->sync() else ($e) {
+            return .error("{$e}");
+        };
+        return .ok(Copied($name, $size, $crc));
+    }
+
+    /**
+     * The size and crc32c of the file at `$path`, listed as `$name`.
+     */
+    private static function sum(const fs::path& $path, const string& $name) : result<Copied, string>
+    {
+        File $f = guard File::open($path, .read) else ($e) {
+            return .error("{$e}");
+        };
+        int64 $size = guard $f->size() else ($e) {
+            return .error("{$e}");
+        };
+        uint32 $crc = 0;
+        int64 $at = 0;
+        while ($at < $size) {
+            string $bytes = guard $f->read($at, Backup::CHUNK as usize) else ($e) {
+                return .error("{$e}");
+            };
+            if ($bytes->empty()) {
+                break;
+            }
+            $crc = Crc::more($crc, $bytes);
+            $at = $at + ($bytes->size() as int64);
+        }
+        return .ok(Copied($name, $at, $crc));
+    }
+
+    private static function manifest(const fs::path& $to, const array<Copied>& $files) : status<string>
+    {
+        json::Value $list = json::arr();
+        foreach ($files as const &$f) {
+            $list[] = json::object(['path' => $f->path, 'bytes' => $f->bytes, 'crc32c' => $f->crc as int64]);
+        }
+        json::Value $doc = json::object(['version' => 1, 'created' => Clock::now() / 1000000000]);
+        $doc['files'] = $list;
+        string $text = json::dump($doc);
+        File $out = guard File::open($to / Backup::MANIFEST, .readWrite) else ($e) {
+            return .error("{$e}");
+        };
+        guard $out->truncate(0) else ($e) {
+            return .error("{$e}");
+        };
+        guard $out->write($text) else ($e) {
+            return .error("{$e}");
+        };
+        guard $out->sync() else ($e) {
+            return .error("{$e}");
+        };
+        guard File::syncDir($to) else ($e) {
+            return .error("{$e}");
+        };
+        return .ok;
+    }
+
+    /**
+     * The most bytes copied at once.
+     */
+    public const int64 CHUNK = 4194304;
+}
+
+/**
+ * A segment row to back up.
+ */
+internal struct Row
+{
+    public int64 $id;
+    public int64 $service;
+    public int64 $bytes;
+}

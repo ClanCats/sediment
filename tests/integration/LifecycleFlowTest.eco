@@ -420,3 +420,74 @@ test a_catalog_rebuilt_after_a_compaction_whose_old_files_were_still_there_shows
     $readers->leave($held);
     $again->shut();
 }
+
+#[group: "integration"]
+test a_backup_taken_beside_a_running_server_restores_into_a_new_folder_with_every_event_once
+{
+    $w = World();
+    int64 $a = $w->send(Publish::batch(3, 'published', 1))->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $a))->yes();
+    $w->stop();
+    // the next batch stays in the journal: nothing cuts a block for half a minute
+    map<string, string> $slow = ['SEDIMENT_FLUSH_AGE' => '30s'];
+    $w = World(reboot: $w, $slow);
+    int64 $b = $w->send(Publish::batch(2, 'journaled', 2))->get('last_seq')?->asInt() ?? 0;
+
+    fs::path $tmp = guard fs::tempdir() else {
+        die('no temp folder');
+    };
+    Sediment::Lifecycle::Taken $taken = guard Sediment::Lifecycle::Backup::take($w->app->kernel->services->get<Catalog>(), $w->data, $tmp / 'backup') else ($why) {
+        die("no backup: {$why}");
+    };
+    expect($taken->segments)->is(1 as int64);
+    expect($taken->vanished->empty())->yes();
+    // a second backup into the same folder is refused
+    expect(Sediment::Lifecycle::Backup::take($w->app->kernel->services->get<Catalog>(), $w->data, $tmp / 'backup')->failed())->yes();
+
+    fs::path $restored = $tmp / 'restored';
+    guard Sediment::Lifecycle::Backup::restore($tmp / 'backup', $restored) else ($why) {
+        die("not restored: {$why}");
+    };
+    $catalog = guard Catalog::open($restored / 'catalog.sqlite');
+    expect(Sediment::Commands::CheckCommand::verify($catalog, $restored / 'catalog.sqlite'))->is(0 as int32);
+    $catalog->close();
+    $w->stop();
+
+    // the restored folder starts like the old one: the journaled batch is replayed, nothing twice
+    $w->data = $restored;
+    $back = World(reboot: $w);
+    expect($back->settle('billing', $b))->yes();
+    expect($back->events()->asArray()?->count() ?? 0)->is(5 as usize);
+    // and retries of both batches are still known
+    expect($back->send(Publish::batch(2, 'journaled', 2))->get('duplicate')?->asBool() ?? false)->yes();
+    $back->stop();
+}
+
+#[group: "integration"]
+test a_restore_refuses_a_backup_whose_files_changed
+{
+    $w = World();
+    int64 $a = $w->send(Publish::batch(3, 'one', 1))->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $a))->yes();
+    fs::path $tmp = guard fs::tempdir() else {
+        die('no temp folder');
+    };
+    guard Sediment::Lifecycle::Backup::take($w->app->kernel->services->get<Catalog>(), $w->data, $tmp / 'backup') else ($why) {
+        die("no backup: {$why}");
+    };
+    $w->stop();
+    // one byte of a segment changed
+    int64 $billing = $w->service('billing');
+    fs::path $seg = $tmp / 'backup' / 'segments' / "{$billing}";
+    $d = guard fs::opendir($seg);
+    foreach ($d as const &$e) {
+        string $name = "{$e->name()}";
+        if ($name->ends('.seg')) {
+            Sediment::Native::File $f = guard Sediment::Native::File::open($seg / $name, .readWrite);
+            guard $f->truncate(100);
+        }
+    }
+    result<array<Sediment::Lifecycle::Copied>, string> $r = Sediment::Lifecycle::Backup::restore($tmp / 'backup', $tmp / 'restored');
+    expect($r->failed())->yes();
+    expect(fs::exists($tmp / 'restored')->or(true))->no();
+}

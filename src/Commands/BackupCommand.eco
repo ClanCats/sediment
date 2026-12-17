@@ -1,0 +1,62 @@
+namespace Sediment::Commands;
+
+use std::fs;
+use std::io;
+use Sediment::Catalog::Catalog;
+use Sediment::Config::SedimentConfig;
+use Sediment::Lifecycle::Backup;
+
+/**
+ * `backup <dir>`: a consistent copy of the data folder in a new or empty folder, taken beside a
+ * running server (`Backup` says how). Exits 1 when it could not be taken, or when the server
+ * retired a segment before its file was copied (its events are missing: back up again).
+ */
+public class BackupCommand : nexus::Command
+{
+    public const function name() : string
+    {
+        return 'backup';
+    }
+
+    public const function summary() : string
+    {
+        return 'copy the data folder (catalog, segments, journal) into a new folder, beside a running server';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(positional: 'dir', '<dir>', 'the new or empty folder to back up into', true);
+        return $out;
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        $kernel = guard $in->kernel() else {
+            return 1;
+        };
+        if (damaged($kernel->services->get<Catalog>())) {
+            return 1;
+        }
+        string $dir = $in->positional(0) ?? '';
+        if ($dir->empty()) {
+            io::eprintln('give the folder to back up into');
+            return 2;
+        }
+        fs::path $data = fs::path($kernel->services->get<SedimentConfig>()->data);
+        $taken = guard Backup::take($kernel->services->get<Catalog>(), $data, fs::path($dir)) else ($why) {
+            io::eprintln("no backup: {$why}");
+            return 1;
+        };
+        int64 $bytes = 0;
+        foreach ($taken->files as const &$f) {
+            $bytes = $bytes + $f->bytes;
+        }
+        io::println("{$taken->files->count()} files, {$taken->segments} segments, {$bytes} bytes in {$dir}");
+        if (!$taken->vanished->empty()) {
+            io::eprintln("{$taken->vanished->count()} segment(s) were retired while the backup ran and are not in it: back up again");
+            return 1;
+        }
+        return 0;
+    }
+}

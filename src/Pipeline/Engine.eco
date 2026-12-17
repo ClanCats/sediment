@@ -26,6 +26,11 @@ public struct Recovered
     public array<Record> $replay = [];
     public int64 $replayed = 0;
     public int64 $cut = 0;
+
+    /**
+     * Segment rows that named another data folder (moved, copied or restored) and now name this.
+     */
+    public int64 $moved = 0;
     public array<string> $problems = [];
 }
 
@@ -201,6 +206,9 @@ public class Engine
         $r = try $tried;
         $journaling = try Catalog::open($file);
         nexus::Logger::process()->info('recovered', ['replayed' => $r->replayed, 'cut_bytes' => $r->cut, 'next_seq' => $r->nextSeq as int64, 'journal_files' => $files->count() as int64]);
+        if ($r->moved > 0) {
+            nexus::Logger::process()->info('the data folder moved: segment paths now name this one', ['segments' => $r->moved]);
+        }
         foreach ($r->problems as const &$p) {
             nexus::Logger::process()->error('recovery found a problem', ['problem' => $p]);
         }
@@ -375,6 +383,9 @@ public class Engine
     {
         $r = Recovered();
         array<sqlite::Value> $none = [];
+        // a data folder moved or restored elsewhere: its rows still name the old place
+        int64 $moved = try SegmentPaths::relocate($catalog, $data);
+        $r->moved = $moved;
 
         // how far each service is published
         $st = try $catalog->select('SELECT service_id, published_seq FROM progress', $none);
