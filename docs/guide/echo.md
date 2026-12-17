@@ -136,7 +136,7 @@ $o->redact = ['iban', 'birthdate'];
 | `batchCount` | 2000 | A batch is cut at this many events. |
 | `flushAfter` | 1 second | A batch is cut when its oldest event has waited this long. |
 | `filter` | `.quick` | `.off`, `.quick` or `.heavy`. |
-| `redact` | `[]` | Extra keys whose values are masked. |
+| `redact` | `[]` | Extra keys whose values are masked: as JSON keys, and with `heavy` also as `key=value` in text. |
 | `instance` | host name | The instance events carry when they name none. |
 | `resource` | `{}` | What every event of a batch shares. |
 | `timeout` | 15 seconds | How long one try of a batch may take. |

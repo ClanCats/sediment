@@ -12,6 +12,10 @@
 #
 # Built on Ubuntu 22.04 (glibc 2.35): the binaries run on Debian 12+, Ubuntu 22.04+, Fedora,
 # RHEL 10, and want libzstd, zlib, libsqlite3 and libcurl, which install.sh installs.
+#
+# sediment-ingest ships next to it as sediment-ingest-linux-<arch>.tar.gz: one static (musl)
+# binary that runs on any Linux of its architecture, so it also goes on the old boxes whose logs
+# it sends (scripts/ingest-static.sh).
 
 name: Release
 
@@ -113,6 +117,13 @@ jobs:
           file ecobuild/sediment
           ldd ecobuild/sediment
 
+      # static, with its own libcurl: Alpine builds the libraries, echoc links them with musl
+      - name: Build sediment-ingest
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w" -w /w alpine:3.23 sh scripts/ingest-static.sh deps /w/var/musl
+          scripts/ingest-static.sh build var/musl
+
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -127,6 +138,12 @@ jobs:
           chmod 755 "$pkg/sediment" "$pkg/install.sh" "$pkg/update.sh" "$pkg/deploy/sediment-backup.sh"
           echo "$VERSION" > "$pkg/VERSION"
           tar -C dist -czf "sediment-linux-${{ matrix.arch }}.tar.gz" sediment
+          ing=dist/sediment-ingest
+          mkdir -p "$ing"
+          cp client/ingest/ecobuild/sediment-ingest LICENSE "$ing/"
+          chmod 755 "$ing/sediment-ingest"
+          echo "$VERSION" > "$ing/VERSION"
+          tar -C dist -czf "sediment-ingest-linux-${{ matrix.arch }}.tar.gz" sediment-ingest
 
       # what a fresh server does: install.sh in a bare Debian 12 (it installs the libraries), then a
       # first admin and a server that answers
@@ -151,10 +168,24 @@ jobs:
             exit 1
           '
 
+      # the oldest Linux it is meant for: it starts there and filters as it should
+      - name: Smoke test sediment-ingest on Ubuntu 20.04
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" ubuntu:20.04 bash -euo pipefail -c '
+            tar -xzf /w/sediment-ingest-linux-${{ matrix.arch }}.tar.gz -C /tmp
+            out=$(echo "GET /cb?code=abc123&access_token=abcDEF123456 200" \
+              | /tmp/sediment-ingest/sediment-ingest pipe --dry-run --filter heavy --redact code)
+            echo "$out"
+            [ "$out" = "{\"msg\":\"GET /cb?code=[redacted]&access_token=[redacted] 200\"}" ]
+          '
+
       - uses: actions/upload-artifact@v4
         with:
           name: sediment-linux-${{ matrix.arch }}
-          path: sediment-linux-${{ matrix.arch }}.tar.gz
+          path: |
+            sediment-linux-${{ matrix.arch }}.tar.gz
+            sediment-ingest-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   release:
@@ -173,9 +204,10 @@ jobs:
           SHA: ${{ needs.version.outputs.sha }}
         run: |
           set -euo pipefail
-          sha256sum sediment-linux-*.tar.gz > SHA256SUMS
+          sha256sum sediment-linux-*.tar.gz sediment-ingest-linux-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$VERSION" sediment-linux-amd64.tar.gz sediment-linux-arm64.tar.gz SHA256SUMS \
+          gh release create "$VERSION" sediment-linux-amd64.tar.gz sediment-linux-arm64.tar.gz \
+            sediment-ingest-linux-amd64.tar.gz sediment-ingest-linux-arm64.tar.gz SHA256SUMS \
             -R "$GITHUB_REPOSITORY" --target "$SHA" --title "$VERSION" --generate-notes
           {
             echo "Released \`${SHA:0:9}\` as **$VERSION**."

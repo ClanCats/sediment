@@ -72,6 +72,15 @@ test level_synonyms_map_and_other_words_are_kept
 }
 
 #[group: "unit"]
+test float_seconds_keep_their_milliseconds
+{
+    expect(record('{"t":1766008000.105}')->t)->is(1766008000105000000);
+    expect(record('{"t":1766008000.123456}')->t)->is(1766008000123456000);
+    expect(record('{"t":1766008000}')->t)->is(1766008000000000000);
+    expect(record('{"level":"emerg"}')->severity == Severity::fatal)->yes();
+}
+
+#[group: "unit"]
 test a_batch_resource_fills_what_its_events_leave_out
 {
     Parsed $p = guard Parse::batch('{"producer":"p","batch":1,"resource":{"instance":"web-1","pid":77,"env":"prod"},"events":[{"msg":"a"},{"msg":"b","instance":"web-2","attrs":{"env":"stage"}}]}') else ($e) {

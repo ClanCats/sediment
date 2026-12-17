@@ -28,6 +28,11 @@ public struct Options
      */
     public array<Extract> $extract = [];
 
+    /**
+     * Keys masked besides the filter's own secret words (`--redact`).
+     */
+    public array<string> $redact = [];
+
     public const string USAGE = 'sediment-ingest: ship log files and program output to sediment
 
 usage:
@@ -41,6 +46,8 @@ options:
   --format F          auto (default), sediment, json, monolog or text
   --join MODE         auto (default): continuation lines join their event; none: one event a line
   --filter LEVEL      off, quick (default) or heavy: how hard secrets are kept out before sending
+  --redact KEY        a key to mask besides the built-in secret words (repeat it): its value in
+                      JSON, and with --filter heavy key=value in text too; code, k
   --resource K=V      added to every event (repeat it); env=prod, version=1.4.2
   --extract K=REGEX   an attribute from the message: the first group of the first match of the
                       POSIX extended REGEX (repeat it); campaign=campaigns/([0-9]+)
@@ -110,6 +117,11 @@ options:
                     return .error("--filter is off, quick or heavy, not '{$v}'");
                 };
                 $o->filter = $l;
+            } else if ($a == '--redact') {
+                if ($v->empty()) {
+                    return .error('--redact takes a key');
+                }
+                $o->redact[] = $v;
             } else if ($a == '--resource') {
                 usize? $eq = Shape::first($v, '=');
                 if ($eq == null) {

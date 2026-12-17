@@ -71,6 +71,18 @@ curl -X PATCH https://logs.example.com/v1/admin/services/billing \
 
 A change applies to what arrives from then on. Events already stored stay as they were.
 
+## Extra keys in the clients
+
+Every client also takes keys of your own to mask besides the built-in words: `--redact` for [`sediment-ingest`](./ingest.md#masking-keys-of-your-own), `redact` for [Echo](./echo.md#filtering-secrets), the second argument of the PHP `Filter`. Their values are masked as JSON keys at `quick`, and at `heavy` also where the key is written as `key=value` in text:
+
+```bash
+echo 'GET /callback?code=4/0AY0e&page=2' | sediment-ingest pipe --filter heavy --redact code --dry-run
+```
+
+```json
+{"msg":"GET /callback?code=[redacted]&page=2"}
+```
+
 ## Your own redaction rules
 
 The built-in rules know about secrets in general. They cannot know that your app logs IBANs, or customer numbers you would rather not keep. For that, each service may have **redaction rules**: POSIX extended regular expressions, each with a replacement. Every match in the message, in every text attribute and in every JSON attribute is replaced.

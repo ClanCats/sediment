@@ -1,5 +1,5 @@
 {
- "about": "Filter cases both ports run: the Echo filter (client/filter/tests/FilterTest.eco) and the PHP one (client/php/tests/run.php). `out` is `in` after Filter(level)->text.",
+ "about": "Filter cases both ports run: the Echo filter (client/filter/tests/FilterTest.eco) and the PHP one (client/php/tests/run.php). `out` is `in` after Filter(level)->text. `extra`, when there, is the keys the filter masks besides its own.",
  "cases": [
   {
    "level": "heavy",
@@ -245,6 +245,67 @@
    "level": "off",
    "in": "Authorization: Bearer abcDEF123456ghi",
    "out": "Authorization: Bearer abcDEF123456ghi"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "code",
+    "k",
+    "key",
+    "report_access"
+   ],
+   "in": "page=2&access_token=abc123&code=9&report_access=PCSV&refresh=17&k=abc&kind=job&key=x",
+   "out": "page=2&access_token=[redacted]&code=[redacted]&report_access=[redacted]&refresh=17&k=[redacted]&kind=job&key=[redacted]"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "k"
+   ],
+   "in": "GET /_t/ws?k=0f3a9c77 HTTP/1.1",
+   "out": "GET /_t/ws?k=[redacted] HTTP/1.1"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "reportAccess"
+   ],
+   "in": "/r?reportAccess=PCSV&report_access=PCSV&access=1",
+   "out": "/r?reportAccess=[redacted]&report_access=[redacted]&access=1"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "k",
+    "code"
+   ],
+   "in": "work=done k8s=1 kk=2 zipcode=8000",
+   "out": "work=done k8s=1 kk=2 zipcode=8000"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "app.key"
+   ],
+   "in": "app.key=s3cr3t appxkey=1",
+   "out": "app.key=[redacted] appxkey=1"
+  },
+  {
+   "level": "heavy",
+   "extra": [
+    "k=v",
+    "code"
+   ],
+   "in": "k=v=1 code=7",
+   "out": "k=v=1 code=[redacted]"
+  },
+  {
+   "level": "quick",
+   "extra": [
+    "code"
+   ],
+   "in": "GET /cb?code=abc123",
+   "out": "GET /cb?code=abc123"
   }
  ]
 }

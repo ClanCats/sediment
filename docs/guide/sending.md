@@ -55,7 +55,7 @@ An event is one JSON object. Every field is optional, though an event without a 
 | Field | What it holds |
 |---|---|
 | `t` | When it happened. RFC 3339 (`2026-12-17T00:00:23.435589+01:00`; a space instead of the `T` is fine, and a missing zone is read as UTC), or a unix number in seconds, milliseconds, microseconds or nanoseconds, told apart by size. Left out, it is the moment sediment received the event. |
-| `level` | `trace`, `debug`, `info`, `warn`, `error` or `fatal`. Common synonyms (`warning`, `err`, `notice`, `critical`, `alert`, `emergency`, `panic`) map to the nearest. Any other word is kept as it was and searched as `info`. |
+| `level` | `trace`, `debug`, `info`, `warn`, `error` or `fatal`. Common synonyms (`warning`, `err`, `notice`, `critical`, `crit`, `alert`, `emergency`, `emerg`, `panic`) map to the nearest. Any other word is kept as it was and searched as `info`. |
 | `msg` | The text, kept exactly, line breaks included. |
 | `trace` | Groups the events of one request, job or build. The web UI and the assistants follow it. |
 | `instance` | The machine, pod or process the event came from. |

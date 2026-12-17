@@ -29,7 +29,7 @@ public class Ship
     public constructor(const Options& $o)
     {
         $this->options = $o;
-        $this->filter = Filter($o->filter);
+        $this->filter = Filter($o->filter, $o->redact);
         $this->producer = "ingest-{$o->instance}";
         if ($o->dryRun) {
             $this->sender = null;
@@ -76,15 +76,25 @@ public class Ship
                     }
                 }
             }
-            json::Value? $attrs = $e->get('attrs');
-            if ($attrs != null) {
-                json::Value $given = guard $attrs;
-                json::Value $kept = json::object();
-                int64 $n = 0;
-                foreach ($given->members() as $k => const &$v) {
+            // the attributes: `attrs`, and every member that is not one of the event's own
+            // fields, which the server reads as an attribute too (`--format sediment` keeps them)
+            json::Value $kept = json::object();
+            int64 $n = 0;
+            foreach ($e->members() as $k => const &$v) {
+                if ($k == 'attrs' && $v->isObject()) {
+                    json::Value $inner = json::object();
+                    foreach ($v->members() as $ak => const &$av) {
+                        $inner[$ak] = $this->filter->value($ak, $av, $n);
+                    }
+                    $kept[$k] = $inner;
+                } else if (Ship::field($k)) {
+                    $kept[$k] = $v;
+                } else {
                     $kept[$k] = $this->filter->value($k, $v, $n);
                 }
-                $e['attrs'] = $kept;
+            }
+            if ($n > 0) {
+                $e = $kept;
             }
         }
         string $line = json::dump($e);
@@ -102,6 +112,15 @@ public class Ship
         }
         $this->events++;
         return $line;
+    }
+
+    /**
+     * Whether `$key` is one of an event's own fields rather than an attribute. `msg` is filtered
+     * on its own, before.
+     */
+    public static function field(const string& $key) : bool
+    {
+        return $key == 't' || $key == 'level' || $key == 'msg' || $key == 'trace' || $key == 'instance' || $key == 'stream';
     }
 
     /**

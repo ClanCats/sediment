@@ -114,8 +114,8 @@ public class Filter
     private array<Pattern> $patterns;
 
     /**
-     * A filter at `$level`, which also masks the keys in `$extra`. A heavy filter compiles its
-     * patterns here, once.
+     * A filter at `$level`, which also masks the keys in `$extra`: their values in JSON at any
+     * level, and, heavy, `key=value` in text. A heavy filter compiles its patterns here, once.
      */
     public constructor(Level $level, const array<string>& $extra = [])
     {
@@ -128,9 +128,79 @@ public class Filter
         }
         if ($level == Level::heavy) {
             $this->patterns = Filter::heavyPatterns();
+            Pattern? $maybe = Filter::extraPattern($extra);
+            if ($maybe != null) {
+                Pattern $own = guard $maybe;
+                $this->patterns[] = $own;
+            }
         } else {
             $this->patterns = [];
         }
+    }
+
+    /**
+     * The heavy pattern for the extra keys: `key=value` in URLs, query strings and forms, the key
+     * as given or in its `norm` form, case ignored. Keys with characters other than letters,
+     * digits, `_`, `.` and `-` are left to the key filter. Null when no key is left.
+     */
+    private static function extraPattern(const array<string>& $extra) : Pattern?
+    {
+        string $alt = '';
+        array<string> $triggers = [];
+        foreach ($extra as const &$k) {
+            array<string> $forms = [$k];
+            string $normed = Filter::norm($k);
+            if ($normed != $k) {
+                $forms[] = $normed;
+            }
+            foreach ($forms as const &$f) {
+                string $lower = '';
+                string $name = '';
+                if (!Filter::plainKey($f, $lower, $name)) {
+                    continue;
+                }
+                $triggers[] = "{$lower}=";
+                if (!$alt->empty()) {
+                    $alt->append('|');
+                }
+                $alt->append($name);
+            }
+        }
+        if ($alt->empty()) {
+            return null;
+        }
+        return Filter::pattern("(^|[^[:alnum:]_])({$alt})=([^&[:space:]\"'<>,;)\\\\]+)", 3, $triggers);
+    }
+
+    /**
+     * Whether `$key` is a key the extra pattern can name: one or more letters, digits, `_`, `.`
+     * and `-`. Fills `$lower` with it lowercased and `$name` with that as a pattern (`.` is the
+     * only one of them that means something there).
+     */
+    private static function plainKey(const string& $key, string& $lower, string& $name) : bool
+    {
+        if ($key->empty()) {
+            return false;
+        }
+        usize $i = 0;
+        while ($i < $key->size()) {
+            uint8 $c = $key->byte($i);
+            if ($c >= 65 && $c <= 90) {
+                $c = ($c + 32) as uint8;
+            }
+            bool $ok = ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57) || $c == 95 || $c == 46 || $c == 45;
+            if (!$ok) {
+                return false;
+            }
+            $lower->push($c);
+            if ($c == 46) {
+                $name->append('[.]');
+            } else {
+                $name->push($c);
+            }
+            $i++;
+        }
+        return true;
     }
 
     /**

@@ -24,7 +24,7 @@ public enum Severity : uint8
         if ($l == 'info' || $l == 'information' || $l == 'notice') { return Severity::info; }
         if ($l == 'warn' || $l == 'warning') { return Severity::warn; }
         if ($l == 'error' || $l == 'err') { return Severity::error; }
-        if ($l == 'fatal' || $l == 'critical' || $l == 'crit' || $l == 'panic' || $l == 'emergency' || $l == 'alert') { return Severity::fatal; }
+        if ($l == 'fatal' || $l == 'critical' || $l == 'crit' || $l == 'panic' || $l == 'emergency' || $l == 'emerg' || $l == 'alert') { return Severity::fatal; }
         return null;
     }
 

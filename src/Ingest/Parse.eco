@@ -363,7 +363,15 @@ public struct Parse
             if ($f > 9200000000.0 || $f < -9200000000.0) {
                 return null;
             }
-            return ($f * 1000000000.0) as int64;
+            // to the nearest microsecond, which is about as fine as a float of today's seconds
+            // holds: nginx's $msec 1766008000.105 is .105000000, not .104999936
+            float64 $us = $f * 1000000.0;
+            if ($us >= 0.0) {
+                $us = $us + 0.5;
+            } else {
+                $us = $us - 0.5;
+            }
+            return ($us as int64) * 1000;
         }
         return null;
     }

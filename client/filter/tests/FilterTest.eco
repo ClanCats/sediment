@@ -123,8 +123,13 @@ test the_shared_cases_mask_secrets_and_leave_ordinary_text_alone
         string $level = ($c->get('level') ?? json::str(''))->asStr() ?? '';
         string $in = ($c->get('in') ?? json::str(''))->asStr() ?? '';
         string $want = ($c->get('out') ?? json::str(''))->asStr() ?? '';
+        array<json::Value> $noExtra = [];
+        array<string> $extra = [];
+        foreach (($c->get('extra') ?? json::arr())->asArray() ?? $noExtra as const &$x) {
+            $extra[] = $x->asStr() ?? '';
+        }
         Level $l = Level::parse($level) ?? Level::heavy;
-        string $got = Filter($l)->text($in)->text;
+        string $got = Filter($l, $extra)->text($in)->text;
         if ($got != $want) {
             std::io::eprintln("{$level}: {$in}\n   want: {$want}\n    got: {$got}");
             $wrong++;

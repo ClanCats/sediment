@@ -174,6 +174,7 @@ test options_say_what_is_wrong_with_them
     expect(refusal(['send', '--dry-run', '--join', 'some', 'a.log']))->has('--join is auto or none');
     expect(refusal(['send', '--dry-run', '--filter', 'loud', 'a.log']))->has('--filter is off, quick or heavy');
     expect(refusal(['send', '--dry-run', '--resource', 'novalue', 'a.log']))->has('--resource takes key=value');
+    expect(refusal(['send', '--dry-run', '--redact', '', 'a.log']))->has('--redact takes a key');
     expect(refusal(['send', '--dry-run', '--extract', 'x=((', 'a.log']))->has('--extract x:');
     expect(refusal(['follow', '--dry-run', '--from', 'middle', 'a.log']))->has('--from is start or end');
     expect(refusal(['send', '--dry-run', '--batch-bytes', 'lots', 'a.log']))->has('is a number');
@@ -193,6 +194,21 @@ test options_read_resources_as_numbers_where_they_are
     expect(str::join($o->paths, ' '))->is('a.log b.log');
     // without --instance, the host name
     expect(options(['pipe', '--dry-run'])->instance->empty())->no();
+}
+
+test redact_keys_are_masked_as_keys_and_heavy_in_query_strings
+{
+    Options $o = options(['pipe', '--dry-run', '--filter', 'heavy', '--format', 'sediment', '--join', 'none', '--redact', 'code', '--redact', 'k']);
+    expect(str::join($o->redact, ' '))->is('code k');
+    string $line = Ship($o)->encode(Record('{"t":1766008000.123,"msg":"GET /cb 200","http.query":"code=abc123&k=0f3a9c&page=2","code":"x9"}', 0));
+    expect($line->contains('"http.query":"code=[redacted]&k=[redacted]&page=2"'))->yes();
+    expect($line->contains('"code":"[redacted]"'))->yes();
+    // members outside attrs are attributes too, and filtered like them
+    expect(Ship($o)->encode(Record('{"msg":"x","password":"hunter2","trace":"t1"}', 0)))->is('{"msg":"x","password":"[redacted]","trace":"t1"}');
+    expect($line->contains('1766008000.123'))->yes();
+    // quick masks the keys only
+    Options $quick = options(['pipe', '--dry-run', '--format', 'sediment', '--redact', 'code']);
+    expect(Ship($quick)->encode(Record('{"msg":"x","q":"code=abc123"}', 0))->contains('code=abc123'))->yes();
 }
 
 test an_event_is_filtered_before_it_leaves_and_cut_when_too_big

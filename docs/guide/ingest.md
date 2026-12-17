@@ -18,7 +18,19 @@ Along the way it understands JSON from most loggers, Monolog's line format and p
 
 ## Getting the binary
 
-`sediment-ingest` is not part of the release archives yet, so you build it from the repository. You will need the Echo compiler (`echoc` 0.18 or newer), the same as for [building sediment](./installation.md#building-from-source):
+Every release carries `sediment-ingest-linux-amd64.tar.gz` and `sediment-ingest-linux-arm64.tar.gz`, listed in its `SHA256SUMS` like the server's archives. The binary inside is static: it brings its own libc, libcurl, OpenSSL and zlib, so it runs on any Linux of its architecture, old ones included (Ubuntu 20.04, Debian 10, Alpine). For HTTPS it reads the CA bundle at `/etc/ssl/certs/ca-certificates.crt`, which the `ca-certificates` package provides on Debian, Ubuntu and Alpine.
+
+```bash
+curl -fsSLO https://github.com/ClanCats/sediment/releases/latest/download/sediment-ingest-linux-amd64.tar.gz
+curl -fsSLO https://github.com/ClanCats/sediment/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf sediment-ingest-linux-amd64.tar.gz
+sudo install -m 755 sediment-ingest/sediment-ingest /usr/local/bin/
+```
+
+### Building it yourself
+
+With the Echo compiler (`echoc` 0.18 or newer), the same as for [building sediment](./installation.md#building-from-source):
 
 ```bash
 cd client
@@ -27,7 +39,7 @@ cd ingest
 echoc build            # writes ecobuild/sediment-ingest
 ```
 
-Copy `ecobuild/sediment-ingest` to `/usr/local/bin` on the machine whose logs you want to send. Build it on the same OS and architecture as that machine.
+That binary links this machine's libc and libcurl, so build it on the same OS (or an older one) as the machine it will run on. `scripts/ingest-static.sh` builds the static one the releases carry; it needs Docker for the libraries.
 
 ## Telling it where to send
 
@@ -137,6 +149,17 @@ NEXUS_LOG_FORMAT=json ./app serve 2>&1 | sediment-ingest pipe --tee
 
 A stack trace is one event spread over many lines. With `--join auto` (the default), lines that continue an event are joined to it: after a Monolog line, every line that is not itself a Monolog line; after any other line, a line that starts with a space or a tab. If every line really is its own event, pass `--join none`.
 
+## Masking keys of your own
+
+The [filter](./secrets.md) knows the usual secret names. For names only your logs use, `--redact` adds a key, and you may repeat it. Its value is masked wherever it is a JSON key, and with `--filter heavy` also wherever it is written as `key=value` in text, such as a query string:
+
+```bash
+sediment-ingest follow /var/log/nginx/access.json --format sediment --filter heavy \
+  --redact code --redact report_access
+```
+
+`GET /callback?code=4/0AY0e&page=2` is then sent as `GET /callback?code=[redacted]&page=2`. A key is matched as you wrote it and with camelCase read as `_` (`reportAccess` also catches `report_access`), case ignored. In text, only keys of letters, digits, `_`, `.` and `-` are looked for.
+
 ## Adding attributes
 
 ### The same values on every event
@@ -174,6 +197,7 @@ Now "Payment failed for order 58397" can be found with `attr.order=58397`, and t
 | `--format` | `auto` | `auto`, `sediment`, `json`, `monolog` or `text`. See [Formats](#formats). |
 | `--join` | `auto` | `auto` joins continuation lines into their event; `none` makes one event per line. |
 | `--filter` | `quick` | `off`, `quick` or `heavy`. See [Keeping secrets out](./secrets.md). |
+| `--redact KEY` | | A key to mask besides the built-in secret words. Repeatable. See [Masking keys of your own](#masking-keys-of-your-own). |
 | `--resource K=V` | | Added to every event. Repeatable. |
 | `--extract K=REGEX` | | An attribute taken out of the message. Repeatable. |
 | `--instance` | host name | The instance the events name. |

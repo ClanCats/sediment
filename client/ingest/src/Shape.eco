@@ -553,7 +553,7 @@ public struct Shape
             bool $upper = $text->byte($i) >= 65 && $text->byte($i) <= 90 && $text->byte($end - 1) >= 65 && $text->byte($end - 1) <= 90;
             bool $bracketed = $i > 0 && $text->byte($i - 1) == 91 && $end < $text->size() && $text->byte($end) == 93;
             if ($upper || $bracketed) {
-                foreach (['trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'err', 'fatal', 'critical', 'crit', 'alert', 'emergency', 'panic'] as const &$w) {
+                foreach (['trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'err', 'fatal', 'critical', 'crit', 'alert', 'emergency', 'emerg', 'panic'] as const &$w) {
                     if ($word == $w) {
                         return $word;
                     }

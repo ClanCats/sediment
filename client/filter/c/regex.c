@@ -54,18 +54,52 @@ int32_t sedf_regex_find(void *r, const uint8_t *text, uint64_t n, uint64_t from,
         group = 0;
     }
 
-    m[0].rm_so = (regoff_t)from;
-    m[0].rm_eo = (regoff_t)n;
-
-    int flags = REG_STARTEND;
+    int flags = 0;
 
     if (from > 0) {
         flags |= REG_NOTBOL;
     }
 
-    if (regexec((regex_t *)r, (const char *)text, SEDF_GROUPS, m, flags) != 0) {
+#ifdef REG_STARTEND
+    m[0].rm_so = (regoff_t)from;
+    m[0].rm_eo = (regoff_t)n;
+
+    if (regexec((regex_t *)r, (const char *)text, SEDF_GROUPS, m, flags | REG_STARTEND) != 0) {
         return 0;
     }
+#else
+    if (from > n) {
+        return 0;
+    }
+
+    uint64_t len = n - from;
+    char small[4096];
+    char *copy = len < sizeof(small) ? small : malloc((size_t)len + 1);
+
+    if (copy == NULL) {
+        return 0;
+    }
+
+    memcpy(copy, text + from, (size_t)len);
+    copy[len] = '\0';
+
+    int rc = regexec((regex_t *)r, copy, SEDF_GROUPS, m, flags);
+
+    if (copy != small) {
+        free(copy);
+    }
+
+    if (rc != 0) {
+        return 0;
+    }
+
+    for (int i = 0; i < SEDF_GROUPS; i++) {
+        if (m[i].rm_so >= 0) {
+            m[i].rm_so += (regoff_t)from;
+            m[i].rm_eo += (regoff_t)from;
+        }
+    }
+#endif
 
     *start = (uint64_t)m[0].rm_so;
     *end = (uint64_t)m[0].rm_eo;
