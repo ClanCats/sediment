@@ -93,6 +93,7 @@ it, `npm run dev` in `web/` proxies to a running sediment (`SEDIMENT_URL`, defau
 | `journal/*.wal` | accepted batches not yet in a published block; deleted as soon as they are |
 | `segments/<service>/<id>.seg` | the archive: a header, then self-describing checksummed blocks |
 | `segments/<service>/service.json` | the service's name and settings, written on every change, so a rebuild can name it again |
+| `secret.key` | signs browser sessions (made at the first start unless `NEXUS_AUTH_KEY` is set) |
 | `LOCK` | held by the running server |
 
 If the catalog is lost or damaged, `serve` notices at start (it does not open, fails SQLite's
@@ -101,11 +102,25 @@ traffic. It never deletes a segment that holds a block. Users, tokens and servic
 old catalog where it still reads, else from the snapshot, and service names also from
 `service.json`. `rebuild-catalog` does the same by hand.
 
+What it keeps is looked after while it runs: segments past their service's retention expire, the
+oldest go first when the disk reaches `SEDIMENT_HIGH_WATER` (at `SEDIMENT_CRITICAL` ingestion
+answers 503), services over their daily quota get 429, and at night compaction rewrites sealed
+segments into bigger blocks at zstd level 19. `docs/plan.md` §4 has the details.
+
 ## Commands
 
 `serve`, `user:create`, `token:create`, `check` (read every block back), `rebuild-catalog`
-(make the catalog again from the segment files, also when it does not open; server stopped), plus nexus' own (`env`,
-`routes`, `doctor`).
+(make the catalog again from the segment files, also when it does not open; server stopped),
+`backup <dir>` (a consistent copy beside the running server), `restore <backup> <dir>` (into a new
+data folder, checked), `bench` (every codec, block size and level on a service's events; with
+`--needles` also what text filters would cost and skip), plus nexus' own (`env`, `routes`,
+`doctor`).
+
+## Running it on a server
+
+`deploy/` has a systemd unit, an environment file to start from, and a nightly backup timer;
+`docs/runbook.md` says how to install, watch (`/metrics`), back up, restore and what to do when
+something is wrong.
 
 ## Tests
 

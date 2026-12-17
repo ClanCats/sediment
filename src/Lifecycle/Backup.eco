@@ -36,7 +36,7 @@ public struct Taken
  *
  * The journal files are copied first, then the catalog (`VACUUM INTO`, one consistent snapshot),
  * then every open and sealed segment it names, each up to the bytes the snapshot gives it (an
- * open segment's unpublished tail is left out), then the service sidecars, and last a
+ * open segment's unpublished tail is left out), then the service sidecars and `secret.key`, and last a
  * `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
  * plus whatever of the journal was not yet published then, which the first start after a restore
  * replays as recovery always does.
@@ -98,6 +98,13 @@ public struct Backup
                 Copied $side = try Backup::copy($sidecar, SegmentPaths::dir($to, $service) / 'service.json', "segments/{$service}/service.json", -1);
                 $out->files[] = $side;
             }
+        }
+        // the key sessions are signed with, so a restored server keeps it (as secret as the
+        // catalog's password and token hashes)
+        fs::path $key = $data / 'secret.key';
+        if (fs::exists($key)->or(false)) {
+            Copied $k = try Backup::copy($key, $to / 'secret.key', 'secret.key', -1);
+            $out->files[] = $k;
         }
         // the backup's catalog names only what the backup holds, under its own folder
         Catalog $c = $snap;

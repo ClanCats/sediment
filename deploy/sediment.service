@@ -1,0 +1,42 @@
+# sediment as a systemd service. Install:
+#   useradd --system --home /var/lib/sediment --shell /usr/sbin/nologin sediment
+#   install -m 0755 ecobuild/sediment /usr/local/bin/sediment
+#   install -m 0640 -o root -g sediment deploy/sediment.env.example /etc/sediment/sediment.env
+#   install -m 0644 deploy/sediment.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now sediment
+# docs/runbook.md has the rest.
+
+[Unit]
+Description=sediment log server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sediment
+Group=sediment
+EnvironmentFile=/etc/sediment/sediment.env
+StateDirectory=sediment
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/sediment
+ExecStart=/usr/local/bin/sediment serve
+Restart=on-failure
+RestartSec=5
+
+# a stop publishes everything accepted before it exits: requests get NEXUS_SHUTDOWN_GRACE (30s)
+# and the drain as long again, so systemd waits a little longer than both
+KillSignal=SIGTERM
+TimeoutStopSec=75
+
+# producers' connections (line intake) and open segment files
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/sediment
+
+[Install]
+WantedBy=multi-user.target
