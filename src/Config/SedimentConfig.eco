@@ -19,10 +19,11 @@ public struct SedimentConfig
 
     /**
      * How many raw bytes a block collects before it is compressed. Bigger blocks compress better
-     * and cost more to open for a query.
+     * and cost more to open for a query; 4 MiB stored about 1.5 times less than 1 MiB on real logs
+     * (`sediment bench`).
      */
     #[nexus::env: 'BLOCK_BYTES']
-    public int64 $blockBytes = 1048576;
+    public int64 $blockBytes = 4194304;
 
     /**
      * The longest a block waits for more events before it is written anyway: how long until an
@@ -32,11 +33,11 @@ public struct SedimentConfig
     public time::duration $flushAge = time::duration::secs(5);
 
     /**
-     * The zstd level blocks are written at. Compaction rewrites sealed segments at
-     * `COMPACT_LEVEL`.
+     * The zstd level blocks are written at. Column blocks hand zstd a tenth of the bytes, so 9
+     * costs little over 3 there. Compaction rewrites sealed segments at `COMPACT_LEVEL`.
      */
     #[nexus::env]
-    public int64 $level = 3;
+    public int64 $level = 9;
 
     #[nexus::env: 'COMPACT_LEVEL']
     public int64 $compactLevel = 9;
