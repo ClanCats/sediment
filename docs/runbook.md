@@ -1,16 +1,30 @@
 # sediment runbook
 
-How to run sediment on a Linux server, back it up, and what to do when something goes wrong. The
-design and every setting are in `docs/plan.md`; sending logs is in `docs/ingest.md`.
+How to run sediment on a Linux server, back it up, and what to do when something goes wrong. Every
+setting is under [Settings](#settings); sending logs is in `docs/ingest.md`.
 
 ## Install
 
-sediment is one binary. Build it where `echoc` is (`echoc build`, then `ecobuild/sediment`); the
-machine it runs on needs libzstd and zlib:
+The quick way, as root on a Linux server (amd64 or arm64, glibc):
 
 ```sh
-apt install libzstd1 zlib1g          # to run
-apt install libzstd-dev zlib1g-dev   # to build
+curl -fsSL https://raw.githubusercontent.com/ClanCats/sediment/master/scripts/install.sh | sudo sh -s -- --url https://logs.example.com
+```
+
+`scripts/install.sh` downloads the newest release, checks it against `SHA256SUMS`, installs the
+libraries it links, and then does what the manual steps below do: the user, the binary, the
+environment file (only when there is none yet), the unit, and a start that waits for
+`/v1/health`. Options: `--version vX.Y.Z`, `--with-backups` (the timer under Backups),
+`--no-start`, `--no-systemd`, `--archive <file>` for a downloaded release tarball. It also
+installs `sediment-update` (see Upgrades). Running it again reinstalls and keeps settings and data.
+
+By hand: sediment is one binary. Take it from a release tarball, or build it where `echoc` is
+(`echoc build`, then `ecobuild/sediment`); the machine it runs on needs libzstd, zlib, libsqlite3
+and libcurl:
+
+```sh
+apt install libzstd1 zlib1g libsqlite3-0 libcurl4                       # to run
+apt install libzstd-dev zlib1g-dev libsqlite3-dev libcurl4-openssl-dev   # to build
 ```
 
 Then, as root, with the files from `deploy/`:
@@ -138,6 +152,49 @@ catalog at the new place by itself.
 
 ## Upgrades
 
-Stop, replace the binary, start. The catalog's schema moves forward by itself at the first start
-(`meta.schema`). An older binary on a newer catalog is not supported: take a backup before an
-upgrade if you might go back.
+With the installer's `sediment-update`, as root:
+
+```sh
+sediment-update                 # the newest release, when there is a newer one
+sediment-update --check         # only say whether there is one
+sediment-update --backup        # a `sediment backup` into /var/backups/sediment/pre-update-* first
+sediment-update --version v0.2.0
+sediment-update --rollback      # back to the binary the last update replaced
+```
+
+It verifies the download, keeps the running binary as `/usr/local/bin/sediment.prev`, runs the
+new release's own `install.sh` (which restarts the service and waits for `/v1/health`), and puts
+the old binary back when the new one does not answer.
+
+By hand: stop, replace the binary, start. The catalog's schema moves forward by itself at the
+first start (`meta.schema`). An older binary on a newer catalog is not supported: take a backup
+before an upgrade if you might go back.
+
+## Settings
+
+Every `SEDIMENT_*` setting, from the environment or a `.env` file in the working directory
+(`/etc/sediment/sediment.env` under systemd). Names below drop the `SEDIMENT_` prefix.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATA` | `var` | data folder |
+| `BLOCK_BYTES` | 4 MiB | raw bytes per block |
+| `FLUSH_AGE` | 5s | longest a block waits |
+| `LEVEL` / `COMPACT_LEVEL` | 9 / 19 | zstd level on ingest / in compaction |
+| `COMPACT_BLOCK_BYTES` | 8 MiB | raw bytes per compacted block |
+| `COMPACT_AT` | `02-06` | hours (UTC, `from-to`) compaction runs in; empty never |
+| `CODEC` | auto | `auto` (frames and columns, keep the smaller), `1` or `2` only |
+| `WORKERS` | 0 = cores/2 | encoder threads, query scan width, concurrent queries |
+| `SEGMENT_BYTES` / `SEGMENT_AGE` | 256 MiB / 24h | segment rollover |
+| `SNAPSHOT_EVERY` | 24h | catalog snapshot interval (also one at every start); 0 = none |
+| `JOURNAL_GROUP` / `JOURNAL_GROUP_BYTES` | 2ms / 4 MiB | group commit window |
+| `JOURNAL_FILE_BYTES` | 64 MiB | journal file rollover |
+| `JOURNAL_QUEUE` | 1024 | batches waiting before 503 |
+| `MAX_EVENT` / `MAX_BATCH` | 1 MiB / 8 MiB | limits (refused, never truncated) |
+| `DEDUP_WINDOW` | 24h | retry horizon |
+| `RETENTION_DAYS` | 90 | default per-service age |
+| `DISK_BUDGET` / `HIGH_WATER` / `CRITICAL` | 0 = whole FS / 85 / 95 | disk guard |
+| `QUERY_MAX_BYTES` / `QUERY_TIMEOUT` | 2 GiB / 30s | query budget |
+| `TAIL_BYTES` | 64 MiB | live tail ring |
+| `INTAKE` / `INTAKE_CONNS` | empty = off / 1024 | line intake address (`127.0.0.1:3291`), most open connections |
+| `FAULT` | empty | test only: `after-journal`, `after-segment`, `after-catalog` |

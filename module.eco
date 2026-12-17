@@ -10,7 +10,7 @@
  *   SEDIMENT_DATA=var echoc run -- token:create --service billing
  *   SEDIMENT_DATA=var echoc run -- serve
  *
- * The plan, every decision, the formats and the status: docs/plan.md.
+ * Running it on a server: docs/runbook.md. Sending logs: docs/ingest.md.
  */
 
 #[module: "sediment"]

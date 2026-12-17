@@ -1,13 +1,44 @@
 # sediment
 
+[![CI](https://github.com/ClanCats/sediment/actions/workflows/ci.yml/badge.svg)](https://github.com/ClanCats/sediment/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ClanCats/sediment)](https://github.com/ClanCats/sediment/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A compression-first log server on nexus. Producers push batches over HTTP; a batch is
 acknowledged once it is in the fsynced journal. A pipeline packs each service's events into zstd
 blocks, appends them to that service's segment files, and publishes them in an SQLite catalog,
 which queries, the live tail, retention and compaction work from.
 
-Plan, every decision, formats and status: [docs/plan.md](docs/plan.md).
+Running it on a server: [docs/runbook.md](docs/runbook.md). Sending logs: [docs/ingest.md](docs/ingest.md).
 
-## Run it
+## Install on a server
+
+On a Linux server (amd64 or arm64, glibc: Debian 12+, Ubuntu 22.04+, Fedora, RHEL 10), as root:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ClanCats/sediment/master/scripts/install.sh | sudo sh -s -- --url https://logs.example.com
+```
+
+It downloads the newest [release](https://github.com/ClanCats/sediment/releases/latest), checks
+it against `SHA256SUMS`, installs the libraries it needs (libzstd, zlib, libsqlite3, libcurl),
+creates a `sediment` system user, writes `/etc/sediment/sediment.env` (once; it never overwrites
+it) and starts the systemd service on `127.0.0.1:3290`. Put a TLS proxy in front of it and create
+the first admin; the installer prints how. `--with-backups` adds the nightly backup timer,
+`--version vX.Y.Z` pins a release, `--help` lists the rest.
+
+Updates:
+
+```sh
+sudo sediment-update            # to the newest release; puts the old binary back if it does not answer
+sudo sediment-update --check    # is there a newer one?
+sudo sediment-update --rollback # back to the binary the last update replaced
+```
+
+Every push to `master` that passes CI becomes a release (`.github/workflows/release.yml`).
+[docs/runbook.md](docs/runbook.md) has the rest: watching it, backups, restores, what to do when
+something is wrong.
+
+## Run it from source
 
 ```sh
 export SEDIMENT_DATA=var
@@ -109,7 +140,7 @@ old catalog where it still reads, else from the snapshot, and service names also
 What it keeps is looked after while it runs: segments past their service's retention expire, the
 oldest go first when the disk reaches `SEDIMENT_HIGH_WATER` (at `SEDIMENT_CRITICAL` ingestion
 answers 503), services over their daily quota get 429, and at night compaction rewrites sealed
-segments into bigger blocks at zstd level 19. `docs/plan.md` §4 has the details.
+segments into bigger blocks at zstd level 19. Every setting is in [docs/runbook.md](docs/runbook.md#settings).
 
 ## Commands
 
@@ -122,9 +153,10 @@ data folder, checked), `bench` (every codec, block size and level on a service's
 
 ## Running it on a server
 
-`deploy/` has a systemd unit, an environment file to start from, and a nightly backup timer;
-`docs/runbook.md` says how to install, watch (`/metrics`), back up, restore and what to do when
-something is wrong.
+`scripts/install.sh` and `scripts/update.sh` (see [Install on a server](#install-on-a-server))
+install the releases with what is in `deploy/`: a systemd unit, an environment file to start from,
+and a nightly backup timer. `docs/runbook.md` says how to install by hand, watch (`/metrics`), back
+up, restore and what to do when something is wrong.
 
 ## Tests
 

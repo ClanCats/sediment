@@ -6,3 +6,4 @@ web/tsconfig.tsbuildinfo
 .ecotest/
 *.ecoprof
 .DS_Store
+.playwright-mcp/
