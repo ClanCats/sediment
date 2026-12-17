@@ -45,9 +45,38 @@ internal class Conn
      */
     public bool $skipping = false;
 
+    /**
+     * The sender's address without its port: the instance of events that name none.
+     */
+    public string $origin;
+
     public constructor(tcp::Stream $stream)
     {
         $this->stream = $stream;
+        $this->origin = Conn::host("{$stream->peer}");
+    }
+
+    /**
+     * `address:port` or `[v6]:port` without the port.
+     */
+    public static function host(const string& $peer) : string
+    {
+        if ($peer->size() > 0 && $peer->byte(0) == 91) {
+            usize $close = 1;
+            while ($close < $peer->size() && $peer->byte($close) != 93) {
+                $close++;
+            }
+            return string($peer->sub(1, $close - 1));
+        }
+        usize $colon = $peer->size();
+        usize $i = 0;
+        while ($i < $peer->size()) {
+            if ($peer->byte($i) == 58) {
+                $colon = $i;
+            }
+            $i++;
+        }
+        return string($peer->sub(0, $colon));
     }
 }
 
@@ -68,9 +97,11 @@ internal struct Job
 }
 
 /**
- * The line intake: producers that cannot speak HTTP well, Monolog's stock `LogEntriesHandler`
- * first, keep a TCP connection open and write one line per event, `<ingest token> <event>\n`. The
- * event is a JSON object (`JsonFormatter`) or a text line (`LineFormatter`). There is no answer
+ * The line intake: producers that would rather keep a TCP connection open than make requests
+ * write one line per event, `<ingest token> <event>\n`. The event is a sediment JSON event, or any
+ * other text, which becomes the message of an `info` event; an event without an instance gets the
+ * sender's address. Client libraries format for it (sediment's PHP formatter turns Monolog's
+ * stock `LogEntriesHandler` into such a sender). There is no answer
  * on the connection: lines are journaled like any batch, merged per service across connections
  * and committed at 1000 events, 1 MiB or 200 ms, whichever comes first. A commit that waits for
  * the journal stops the reading, so a producer that writes faster than the disk syncs feels it
@@ -438,6 +469,9 @@ public class LineIntake
             return true;
         }
         Event $e = LineIntake::event($body);
+        if ($e->instance->empty()) {
+            $e->instance = $c->origin;
+        }
         usize $weight = $e->weight();
         if ($weight + 1024 > $this->maxLine) {
             $this->tooLong->add(1);
@@ -460,19 +494,18 @@ public class LineIntake
     }
 
     /**
-     * A JSON object as an event, else the line as text (a Monolog text line keeps its time,
-     * channel and level).
+     * A sediment JSON event, else the line as the message of an `info` event.
      */
     public static function event(const string& $body) : Event
     {
         if ($body->byte(0) != 123) {
-            return Parse::monologLine($body);
+            return Parse::line($body);
         }
         json::Value $doc = guard json::parse($body) else {
-            return Parse::monologLine($body);
+            return Parse::line($body);
         };
         Event $e = guard Parse::event($doc) else {
-            return Parse::monologLine($body);
+            return Parse::line($body);
         };
         return $e;
     }
@@ -507,7 +540,7 @@ public class LineIntake
             while (true) {
                 Parsed $batch = Parsed();
                 $batch->events = $j->events;
-                result<Accepted, Sediment::Ingest::IngestError> $r = $this->ingest->accept($j->service, mv $batch);
+                result<Accepted, Sediment::Ingest::IngestError> $r = $this->ingest->accept($j->service, mv $batch, '');
                 if ($r->has_value()) {
                     $this->stored->add($count);
                     break;

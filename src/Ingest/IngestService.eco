@@ -26,9 +26,11 @@ public enum IngestError
 }
 
 /**
- * Takes a parsed batch for a service: checks every event's size (refusing, never truncating),
- * redacts with the service's rules, resolves the producer, and hands the batch to the journal,
- * answering once it is durable.
+ * Takes a parsed batch for a service: gives every event what the batch's resource says, names
+ * where an event without an instance came from (the producer, else the sender's address), checks
+ * every event's size (refusing, never truncating), filters secrets at the service's level and
+ * with its rules, resolves the producer, and hands the batch to the journal, answering once it is
+ * durable.
  */
 #[atomic]
 public class IngestService
@@ -59,11 +61,30 @@ public class IngestService
         }
     }
 
-    public function accept(int64 $serviceId, mv Parsed $batch) : result<Accepted, IngestError>
+    /**
+     * Stores `$batch` for service `$serviceId`; `$origin` is where it came from (the sender's
+     * address), the instance of events that name none when the batch has no producer either.
+     */
+    public function accept(int64 $serviceId, mv Parsed $batch, const string& $origin) : result<Accepted, IngestError>
     {
         $service = guard $this->directory->byId($serviceId) else {
             return .error(.bad('the token names a service that no longer exists'));
         };
+        if ($batch->resource != null) {
+            json::Value $resource = guard $batch->resource;
+            Parse::apply($batch->events, $resource);
+        }
+        string $from = $batch->producer;
+        if ($from->empty()) {
+            $from = $origin;
+        }
+        if (!$from->empty()) {
+            foreach ($batch->events as &$e) {
+                if ($e->instance->empty()) {
+                    $e->instance = $from;
+                }
+            }
+        }
         int64 $i = 0;
         foreach ($batch->events as const &$e) {
             int64 $size = $e->weight() as int64;

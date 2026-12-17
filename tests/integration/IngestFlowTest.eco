@@ -7,7 +7,7 @@
 use ecotest::expect;
 
 internal const string BATCH = '{"producer":"host-1","batch":7,"events":[
-    {"t":"2026-12-16T10:00:00.123456789Z","level":"warn","msg":"slow query\\n  at Repo::find","req":"r1","instance":"web-1","stream":"stderr","attrs":{"ms":1834,"ratio":0.25,"cached":false,"who":"42","gone":null,"ctx":{"a":[1,2]}}},
+    {"t":"2026-12-16T10:00:00.123456789Z","level":"warn","msg":"slow query\\n  at Repo::find","trace":"r1","instance":"web-1","stream":"stderr","attrs":{"ms":1834,"ratio":0.25,"cached":false,"who":"42","gone":null,"ctx":{"a":[1,2]}}},
     {"t":1797415201,"level":"NOTICE-ish","msg":"second","extra":"kept"}
 ]}';
 
@@ -86,10 +86,10 @@ test an_event_over_the_limit_is_refused_and_nothing_is_stored
 }
 
 #[group: "integration"]
-test ndjson_lines_from_a_nexus_log_go_in_as_they_are
+test ndjson_lines_go_in_one_event_each
 {
     $w = World();
-    string $lines = "{\"t\":\"2026-11-09T12:00:01.123Z\",\"lvl\":\"info\",\"msg\":\"post published\",\"req\":\"3f9a\",\"post\":12}\n\n{\"t\":\"2026-11-09T12:00:02Z\",\"lvl\":\"error\",\"msg\":\"oops\"}\n";
+    string $lines = "{\"t\":\"2026-11-09T12:00:01.123Z\",\"level\":\"info\",\"msg\":\"post published\",\"trace\":\"3f9a\",\"post\":12}\n\n{\"t\":\"2026-11-09T12:00:02Z\",\"level\":\"error\",\"msg\":\"oops\"}\n";
     json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'app-1')->with('X-Sediment-Batch', '1')->post('/api/ingest', body: $lines, type: 'application/x-ndjson')->status(200)->document();
     expect($ack->get('accepted')?->asInt() ?? 0)->is(2 as int64);
     expect($w->settle('billing', $ack->get('last_seq')?->asInt() ?? 0))->yes();
@@ -113,9 +113,9 @@ test a_person_cannot_ingest_and_a_producer_cannot_read
 test a_gzipped_ndjson_batch_goes_in_and_its_retry_is_a_duplicate
 {
     $w = World();
-    string $lines = '{"message":"payment declined","level":400,"level_name":"ERROR","channel":"shop","datetime":"2026-12-16T10:00:00.123456+00:00","context":{"user":42},"extra":{"uid":"u-1"}}\n';
+    string $lines = '{"msg":"payment declined","level":"error","t":"2026-12-16T10:00:00.123456+00:00","trace":"u-1","attrs":{"user":42}}\n';
     string $packed = Sediment::Native::Gzip::deflate($lines, 1)->or('');
-    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
+    json::Value $ack = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('X-Sediment-Resource', '{"channel":"shop","pid":7}')->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
     expect($ack->get('accepted')?->asInt() ?? 0)->is(1 as int64);
     json::Value $again = $w->ingest->with('X-Sediment-Producer', 'php-1')->with('X-Sediment-Batch', '9')->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $packed, type: 'application/x-ndjson')->status(200)->document();
     expect($again->get('duplicate')?->asBool() ?? false)->yes();
@@ -126,7 +126,9 @@ test a_gzipped_ndjson_batch_goes_in_and_its_retry_is_a_duplicate
     expect($e->get('severity')?->asStr() ?? '')->is('error');
     expect($e->get('trace')?->asStr() ?? '')->is('u-1');
     expect($e->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456Z');
-    expect(json::dump($e->get('attrs') ?? json::object()))->is('{"channel":"shop","user":42}');
+    expect($e->get('instance')?->asStr() ?? '')->is('php-1');
+    expect(json::dump($e->get('attrs') ?? json::object()))->is('{"user":42,"channel":"shop","pid":7}');
+    $w->ingest->with('X-Sediment-Resource', 'web-1')->post('/api/ingest', body: $lines, type: 'application/x-ndjson')->status(400);
     $w->stop();
 }
 
@@ -135,7 +137,7 @@ test a_gzip_bomb_and_broken_gzip_are_refused
 {
     map<string, string> $small = ['SEDIMENT_MAX_BATCH' => '100000'];
     $w = World($small);
-    string $big = str::repeat('{"message":"x"}\n', 20000);
+    string $big = str::repeat('{"msg":"x"}\n', 20000);
     string $bomb = Sediment::Native::Gzip::deflate($big, 9)->or('');
     expect($bomb->size() < 100000)->yes();
     $w->ingest->with('Content-Encoding', 'gzip')->post('/api/ingest', body: $bomb, type: 'application/x-ndjson')->status(413);

@@ -880,7 +880,7 @@ public struct IngestDispatch
      */
     public static function about() : string
     {
-        return '`POST /api/ingest`: a batch of events for the token\'s service. JSON (`{"producer", "batch", "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line, producer and batch in `X-Sediment-Producer` and `X-Sediment-Batch`). The answer comes once the batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`. A body sent with `Content-Encoding: gzip` is inflated first, to at most `SEDIMENT_MAX_BATCH` bytes.';
+        return '`POST /api/ingest`: a batch of events for the token\'s service. JSON (`{"producer", "batch", "resource", "events": [...]}` or an array of events), or NDJSON (`application/x-ndjson`, one event per line, producer, batch and resource in `X-Sediment-Producer`, `X-Sediment-Batch` and `X-Sediment-Resource`). The answer comes once the batch is in the synced journal: `{"accepted", "first_seq", "last_seq", "duplicate"}`. A body sent with `Content-Encoding: gzip` is inflated first, to at most `SEDIMENT_MAX_BATCH` bytes.';
     }
 
     /**

@@ -131,7 +131,7 @@ test admins_manage_users_and_ingest_tokens
 test mcp_tools_answer_from_storage_and_from_the_tail
 {
     $w = World();
-    int64 $last = $w->send('{"events":[{"msg":"charge failed","level":"error","req":"r7","attrs":{"user":42}},{"msg":"fine","req":"r8"}]}')->get('last_seq')?->asInt() ?? 0;
+    int64 $last = $w->send('{"events":[{"msg":"charge failed","level":"error","trace":"r7","attrs":{"user":42}},{"msg":"fine","trace":"r8"}]}')->get('last_seq')?->asInt() ?? 0;
     // the tail has them at once, before any block is published
     json::Value $recent = tool($w->api, 'tail_recent', '{"sev":"error"}');
     json::Value $rs = (($recent->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();

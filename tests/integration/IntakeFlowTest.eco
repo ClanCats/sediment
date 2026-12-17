@@ -1,6 +1,6 @@
 /**
- * The line intake over real TCP: `<token> <event>` lines from Monolog's JSON and text formats go
- * into the right service, bad tokens and over-long lines are dropped and counted, a clean stop
+ * The line intake over real TCP: `<token> <event>` lines, sediment JSON events or plain text, go
+ * into the right service, events without an instance get the sender's address, bad tokens and over-long lines are dropped and counted, a clean stop
  * commits everything the producers sent, and a sender of too many bad tokens is cut off.
  */
 
@@ -79,12 +79,12 @@ test lines_go_into_their_tokens_services_and_bad_ones_are_counted
     tcp::Stream $s = dial($i);
     string $big = str::repeat('x', 2000);
     string $wide = str::repeat('y', 400);
-    put($s, "{$w->ingestToken} {\"message\":\"payment declined\",\"context\":{\"user\":42},\"level\":400,\"level_name\":\"ERROR\",\"channel\":\"shop\",\"datetime\":\"2026-12-16T10:00:00.123456+00:00\",\"extra\":{\"uid\":\"u-1\"}}\n");
-    put($s, "{$shop} [2026-12-16T10:00:01+00:00] app.WARNING: disk almost full [] []\r\n");
-    put($s, "sed_nope_nope {\"message\":\"never\"}\n");
-    put($s, "{$gone} {\"message\":\"revoked\"}\n");
+    put($s, "{$w->ingestToken} {\"msg\":\"payment declined\",\"attrs\":{\"user\":42},\"level\":\"error\",\"channel\":\"shop\",\"t\":\"2026-12-16T10:00:00.123456+00:00\",\"trace\":\"u-1\"}\n");
+    put($s, "{$shop} {\"t\":\"2026-12-16T10:00:01+00:00\",\"level\":\"warning\",\"msg\":\"disk almost full\",\"instance\":\"web-7\"}\r\n");
+    put($s, "sed_nope_nope {\"msg\":\"never\"}\n");
+    put($s, "{$gone} {\"msg\":\"revoked\"}\n");
     put($s, "{$w->ingestToken} {$big}\n");
-    put($s, "{$w->ingestToken} {\"message\":\"{$wide}\"}\n");
+    put($s, "{$w->ingestToken} {\"msg\":\"{$wide}\"}\n");
     put($s, "\n{$w->ingestToken} plain words, no newline at the end");
     $s->close();
     // the reader notices the close, then stop commits what it holds
@@ -103,6 +103,7 @@ test lines_go_into_their_tokens_services_and_bad_ones_are_counted
     expect($e->get('severity')?->asStr() ?? '')->is('error');
     expect($e->get('trace')?->asStr() ?? '')->is('u-1');
     expect($e->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:00.123456Z');
+    expect($e->get('instance')?->asStr() ?? '')->is('127.0.0.1');
     expect(json::dump($e->get('attrs') ?? json::object()))->is('{"user":42,"channel":"shop"}');
     expect(($billing->at(1) ?? json::object())->get('message')?->asStr() ?? '')->is('plain words, no newline at the end');
 
@@ -111,6 +112,7 @@ test lines_go_into_their_tokens_services_and_bad_ones_are_counted
     expect($line->get('severity')?->asStr() ?? '')->is('warn');
     expect($line->get('message')?->asStr() ?? '')->is('disk almost full');
     expect($line->get('t')?->asStr() ?? '')->is('2026-12-16T10:00:01Z');
+    expect($line->get('instance')?->asStr() ?? '')->is('web-7');
     $w->stop();
 }
 
@@ -124,7 +126,7 @@ test a_clean_stop_commits_everything_a_sender_wrote
     string $chunk = '';
     int32 $n = 0;
     while ($n < 2500) {
-        $chunk->append("{$w->ingestToken} {\"message\":\"line {$n}\",\"level_name\":\"INFO\"}\n");
+        $chunk->append("{$w->ingestToken} {\"msg\":\"line {$n}\",\"level\":\"info\"}\n");
         $n++;
     }
     put($a, $chunk);
@@ -144,7 +146,7 @@ test a_sender_of_too_many_bad_tokens_is_cut_off
     World $w = World();
     LineIntake $i = intake($w, 1048576);
     tcp::Stream $s = dial($i);
-    put($s, str::repeat('sed_bad_bad {"message":"x"}\n', 100));
+    put($s, str::repeat('sed_bad_bad {"msg":"x"}\n', 100));
     string $rest = '';
     // the intake closes its end: the next read finds the end, not a timeout
     result<usize?, tcp::Error> $r = $s->read($rest, 16, tcp::Deadline::from(time::duration::secs(5)));
