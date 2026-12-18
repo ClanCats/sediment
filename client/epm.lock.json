@@ -2,94 +2,6 @@
   "lockVersion": 3,
   "packages": [
     {
-      "name": "echolang/libcrypto",
-      "version": "0.3.3",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "3fba8f815d9e64bdad62e2b7182322061690ce39",
-      "sha256": "967109386299591b31f1a257597e6931800e241435b3b81b959404149e49e343",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/libcrypto/0.3.3",
-        "sha256": "885723f0973749e5eb969f4af3260498b6b4e2bafeb60329c7963e2d62e99412",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
-      "name": "echolang/libjson",
-      "version": "0.3.1",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "37a580d3d3559c31708884388f3121d9c74ce570",
-      "sha256": "7f411e3df7732d94400d2fcecd0a97ae7c34ae6e95e6c62e6454a8bb27ffe8f8",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/libjson/0.3.1",
-        "sha256": "5fff1125b4b927bb62faf76d081bb02dcf8cc5da8ff4feacb6a91e0b5c600626",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
-      "name": "echolang/libcurl",
-      "version": "1.0.2",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "29eb5a3766dc458a79caafaf046d08e0cbda7a5f",
-      "sha256": "2d058ba7671879bcbec34cd219011cbfc7ee08f2a041fd889a4fd05914be8ad1",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/libcurl/1.0.2",
-        "sha256": "80ae6ff7df5cc98b9b448cedfbb3e8c4929ca098e6591c2792df3e7e60979275",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
-      "name": "echolang/ecotest",
-      "version": "0.3.5",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "3dca4c1807a7451738a9d9880a920cffbdf11c74",
-      "sha256": "c387150315691983c448e0b0efe54a6d68bd4ef77914638e6b37873c94871eca",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/ecotest/0.3.5",
-        "sha256": "ed3945aa03a793df2346087798a11db5a65133855dd353154281baecd7491d74",
-        "path": ""
-      },
-      "requires": [
-        "echolang/libcommand",
-        "echolang/libjson"
-      ]
-    },
-    {
-      "name": "echolang/libcommand",
-      "version": "0.1.6",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "4020d4f35546c78372c06aa01248776bed596758",
-      "sha256": "4bfae8b9b27946520a9baa3cfa4cb4afa1d3cc91067e9593165442b54eb3bee5",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/libcommand/0.1.6",
-        "sha256": "b675fff218191039c1e4313e83d3cdca65211ddc07f742139f40702520c5fc0a",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
       "name": "echopack/nexus",
       "version": "0.1.4",
       "source": {
@@ -130,6 +42,57 @@
       "requires": []
     },
     {
+      "name": "echolang/libcrypto",
+      "version": "0.3.3",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "3fba8f815d9e64bdad62e2b7182322061690ce39",
+      "sha256": "967109386299591b31f1a257597e6931800e241435b3b81b959404149e49e343",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/libcrypto/0.3.3",
+        "sha256": "885723f0973749e5eb969f4af3260498b6b4e2bafeb60329c7963e2d62e99412",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
+      "name": "echolang/libcommand",
+      "version": "0.1.6",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "4020d4f35546c78372c06aa01248776bed596758",
+      "sha256": "4bfae8b9b27946520a9baa3cfa4cb4afa1d3cc91067e9593165442b54eb3bee5",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/libcommand/0.1.6",
+        "sha256": "b675fff218191039c1e4313e83d3cdca65211ddc07f742139f40702520c5fc0a",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
+      "name": "echolang/libjson",
+      "version": "0.3.1",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "37a580d3d3559c31708884388f3121d9c74ce570",
+      "sha256": "7f411e3df7732d94400d2fcecd0a97ae7c34ae6e95e6c62e6454a8bb27ffe8f8",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/libjson/0.3.1",
+        "sha256": "5fff1125b4b927bb62faf76d081bb02dcf8cc5da8ff4feacb6a91e0b5c600626",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
       "name": "echopack/container",
       "version": "0.1.0",
       "source": {
@@ -145,6 +108,64 @@
         "path": ""
       },
       "requires": []
+    },
+    {
+      "name": "echolang/ecotest",
+      "version": "0.3.5",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "3dca4c1807a7451738a9d9880a920cffbdf11c74",
+      "sha256": "c387150315691983c448e0b0efe54a6d68bd4ef77914638e6b37873c94871eca",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/ecotest/0.3.5",
+        "sha256": "ed3945aa03a793df2346087798a11db5a65133855dd353154281baecd7491d74",
+        "path": ""
+      },
+      "requires": [
+        "echolang/libcommand",
+        "echolang/libjson"
+      ]
+    },
+    {
+      "name": "echolang/libcurl",
+      "version": "1.0.2",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "29eb5a3766dc458a79caafaf046d08e0cbda7a5f",
+      "sha256": "2d058ba7671879bcbec34cd219011cbfc7ee08f2a041fd889a4fd05914be8ad1",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/libcurl/1.0.2",
+        "sha256": "80ae6ff7df5cc98b9b448cedfbb3e8c4929ca098e6591c2792df3e7e60979275",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
+      "name": "clancats/sediment/client",
+      "version": "0.1.4",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "76e9a693fb41b1f267a581394b137047e52e564a",
+      "sha256": "23a4808e16f27a178184b1ed0478f5e5442a83a353b3464a263b92d41aa4c6fa",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/clancats/sediment/client/0.1.4",
+        "sha256": "1685e9c6049f87ce56f920bae54a76eb767263aa10f521769fee694c32ed3209",
+        "path": "client"
+      },
+      "requires": [
+        "echolang/libcurl",
+        "echolang/libjson",
+        "echolang/libcrypto"
+      ]
     }
   ]
 }
