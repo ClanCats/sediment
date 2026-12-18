@@ -172,8 +172,8 @@ Each log entry becomes one event: its level, message and time, the request id (`
 | `SEDIMENT_LEVEL` | `debug` | The lowest level shipped. |
 | `SEDIMENT_INSTANCE` | host name | The instance the events name. |
 | `SEDIMENT_SPOOL_BYTES` | 67108864 | How much may wait (64 MiB) before the oldest batches are dropped. |
-
-The secret filter runs at the client's default, `quick`.
+| `SEDIMENT_FILTER` | `quick` | How hard secrets are kept out: `off`, `quick` (values of secret-looking keys) or `heavy` (also tokens inside text). |
+| `SEDIMENT_RESOURCE` | | What every batch carries besides the host, process id and program, as `key=value` pairs: `app=shop,env=prod`. A pair without a key or a value is left out with a warning. |
 
 ## Using the filter on its own
 

@@ -31,6 +31,18 @@ public struct TapConfig
     public string $level = 'debug';
 
     /**
+     * How hard secrets are kept out of events before they leave: off, quick (values of secret-looking keys) or heavy (also tokens inside text).
+     */
+    #[nexus::env: 'FILTER']
+    public string $filter = 'quick';
+
+    /**
+     * What every batch carries besides the host, process id and program, as `key=value` pairs: `app=shop,env=prod`.
+     */
+    #[nexus::env: 'RESOURCE']
+    public string $resource = '';
+
+    /**
      * What events name as their instance; the host name when empty.
      */
     #[nexus::env: 'INSTANCE']

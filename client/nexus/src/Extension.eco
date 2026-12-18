@@ -39,6 +39,16 @@ public class Extension : nexus::Extension
         }
         $o->maxBytes = $c->spoolBytes;
         $o->instance = $c->instance;
+        Sediment::Filter::Level? $filter = Sediment::Filter::Level::parse($c->filter);
+        if ($filter == null) {
+            $own->warn('sediment: SEDIMENT_FILTER is not off, quick or heavy, filtering quick', ['filter' => $c->filter]);
+        }
+        $o->filter = $filter ?? Sediment::Filter::Level::quick;
+        array<string> $skipped = [];
+        $o->resource = Extension::resource($c->resource, $skipped);
+        if (!$skipped->empty()) {
+            $own->warn('sediment: SEDIMENT_RESOURCE pairs left out, each needs key=value', ['pairs' => str::join($skipped, ',')]);
+        }
         nexus::log::Level $least = nexus::log::Level::debug;
         match (nexus::log::Level::parse($c->level)) {
             .ok($l) => {
@@ -53,6 +63,34 @@ public class Extension : nexus::Extension
         $kernel->log->tap(Tap($client, $least));
         $own->info('sediment: shipping logs', ['url' => $c->url, 'producer' => $client->producer]);
         return .ok;
+    }
+
+    /**
+     * `$text`, pairs like `app=shop,env=prod`, as the resource every batch carries.
+     * A pair without `=`, a key or a value is left out and named in `$skipped`; empty pairs are ignored.
+     */
+    public static function resource(const string& $text, array<string>& $skipped) : json::Value
+    {
+        json::Value $out = json::object();
+        foreach (str::split($text, ',') as const &$raw) {
+            string $pair = string(str::trim($raw));
+            if ($pair->empty()) {
+                continue;
+            }
+            usize $eq = $pair->find('=');
+            if ($eq >= $pair->size()) {
+                $skipped[] = $pair;
+                continue;
+            }
+            string $key = string(str::trim($pair->sub(0, $eq)));
+            string $value = string(str::trim($pair->sub($eq + 1, $pair->size() - $eq - 1)));
+            if ($key->empty() || $value->empty()) {
+                $skipped[] = $pair;
+                continue;
+            }
+            $out[$key] = json::str($value);
+        }
+        return $out;
     }
 
     /**

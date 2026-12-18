@@ -5,7 +5,8 @@
  *
  * and three settings (env or .env): SEDIMENT_URL, SEDIMENT_TOKEN (an ingest token of the app's
  * service) and optionally SEDIMENT_SPOOL (a folder that keeps unsent batches across restarts).
- * Without URL and token it does nothing. Every entry the app's loggers write goes out as one
+ * SEDIMENT_FILTER (off, quick, heavy) sets how hard secrets are filtered out, SEDIMENT_RESOURCE
+ * (`app=shop,env=prod`) what every batch carries. Without URL and token it does nothing. Every entry the app's loggers write goes out as one
  * event: the message, the level, `req` as the trace, the span and every other field as typed
  * attributes.
  */

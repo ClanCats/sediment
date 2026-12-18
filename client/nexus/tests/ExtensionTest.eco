@@ -1,0 +1,35 @@
+/**
+ * How SEDIMENT_RESOURCE becomes the resource of every batch.
+ */
+
+use ecotest::expect;
+use Sediment::Client::Nexus::Extension;
+
+test resource_pairs_become_an_object_with_their_spaces_trimmed
+{
+    array<string> $skipped = [];
+    json::Value $r = Extension::resource(' app=pjas-mcp, env = prod ,,', $skipped);
+    expect(json::dump($r))->is('{"app":"pjas-mcp","env":"prod"}');
+    expect($skipped->count())->is(0 as usize);
+}
+
+test pairs_without_a_key_a_value_or_an_equals_sign_are_skipped_and_named
+{
+    array<string> $skipped = [];
+    json::Value $r = Extension::resource('app=shop,oops,=x,ns=', $skipped);
+    expect(json::dump($r))->is('{"app":"shop"}');
+    expect(str::join($skipped, ';'))->is('oops;=x;ns=');
+}
+
+test an_empty_resource_is_an_empty_object
+{
+    array<string> $skipped = [];
+    expect(json::dump(Extension::resource('', $skipped)))->is('{}');
+    expect($skipped->count())->is(0 as usize);
+}
+
+test a_value_may_hold_an_equals_sign
+{
+    array<string> $skipped = [];
+    expect(json::dump(Extension::resource('q=a=b', $skipped)))->is('{"q":"a=b"}');
+}
