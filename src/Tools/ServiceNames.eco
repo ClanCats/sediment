@@ -1,0 +1,127 @@
+namespace Sediment::Tools;
+
+use Sediment::Middleware::Caller;
+use Sediment::Services::{Directory, Service};
+
+/**
+ * Service names as the tools take them: an unknown one is answered with the names close to it
+ * that the caller may read (never others), so a model that guessed `billing-api` for `billing`
+ * fixes it in one step.
+ */
+public struct ServiceNames
+{
+    /**
+     * Service `$name`, if `$c` may read it.
+     */
+    public static function find(Directory $directory, const Caller& $c, const string& $name) : result<Service, nexus::Problem>
+    {
+        string $n = str::lower(string(str::trim($name)));
+        $s = guard $directory->named($n) else {
+            string $hint = try ServiceNames::hint($directory, $c, $n);
+            return .error(.badRequest("there is no service {$n}; {$hint}"));
+        };
+        if (!$c->sees($s->id)) {
+            return .error(.forbidden('you may not read this service; list_services names the ones you may'));
+        }
+        return .ok($s);
+    }
+
+    /**
+     * Refuses the first name of comma-separated `$names` that is no service, with the close ones.
+     * Services the caller may not read are left to the query, which refuses them on its own.
+     */
+    public static function check(Directory $directory, const Caller& $c, const string& $names) : status<nexus::Problem>
+    {
+        foreach (str::split($names, ',')->owned() as const &$piece) {
+            string $n = string(str::trim($piece));
+            if ($n->empty()) {
+                continue;
+            }
+            if ($directory->named($n) == null) {
+                string $hint = try ServiceNames::hint($directory, $c, $n);
+                return .error(.badRequest("there is no service {$n}; {$hint}"));
+            }
+        }
+        return .ok();
+    }
+
+    /**
+     * What to say after an unknown name `$n`: the close names `$c` may read, else where the names
+     * are.
+     */
+    public static function hint(Directory $directory, const Caller& $c, const string& $n) : result<string, nexus::Problem>
+    {
+        array<Service> $all = try $directory->all();
+        array<string> $close = [];
+        string $lower = str::lower($n);
+        foreach ($all as const &$s) {
+            if (!$c->sees($s->id) || $close->count() >= 5) {
+                continue;
+            }
+            if (ServiceNames::near($lower, $s->name)) {
+                $close[] = $s->name;
+            }
+        }
+        if ($close->empty()) {
+            return .ok('list_services names them');
+        }
+        string $names = str::join($close, ', ');
+        return .ok("close: {$names} (list_services names them all)");
+    }
+
+    /**
+     * Whether `$given` and service name `$name` look alike: one holds the other, they share their
+     * first four letters, or they are at most two edits apart.
+     */
+    public static function near(const string& $given, const string& $name) : bool
+    {
+        if ($given->empty()) {
+            return false;
+        }
+        if ($name->contains($given) || $given->contains($name)) {
+            return true;
+        }
+        if ($given->size() >= 4 && $name->size() >= 4 && $given->sub(0, 4) == $name->sub(0, 4)) {
+            return true;
+        }
+        return ServiceNames::distance($given, $name) <= 2;
+    }
+
+    /**
+     * The Levenshtein distance of `$a` and `$b`, by bytes.
+     */
+    private static function distance(const string& $a, const string& $b) : usize
+    {
+        array<usize> $row = [];
+        usize $j = 0;
+        while ($j <= $b->size()) {
+            $row[] = $j;
+            $j++;
+        }
+        usize $i = 1;
+        while ($i <= $a->size()) {
+            usize $diagonal = $row[0];
+            $row[0] = $i;
+            usize $k = 1;
+            while ($k <= $b->size()) {
+                usize $above = $row[$k];
+                usize $cost = 1;
+                if ($a->byte($i - 1) == $b->byte($k - 1)) {
+                    $cost = 0;
+                }
+                usize $best = $diagonal + $cost;
+                if ($above + 1 < $best) {
+                    $best = $above + 1;
+                }
+                if ($row[$k - 1] + 1 < $best) {
+                    $best = $row[$k - 1] + 1;
+                }
+                $diagonal = $above;
+                $row[$k] = $best;
+                $k++;
+            }
+            $i++;
+        }
+        return $row[$b->size()];
+    }
+}

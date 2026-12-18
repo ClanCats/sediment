@@ -4,6 +4,7 @@ use Sediment::Actions::Tail::Tail;
 use Sediment::Middleware::Caller;
 use Sediment::Query::{Hit, Params, Render};
 use Sediment::Services::Directory;
+use Sediment::Shape::Shaped;
 use Sediment::Tail::{Filter, TailFeed};
 
 /**
@@ -30,15 +31,23 @@ public class TailRecentTool : nexus::mcp::Tool
         SearchLogsTool::put($p, 'q', $in->q);
         SearchLogsTool::put($p, 'trace', $in->trace);
         SearchLogsTool::put($p, 'instance', $in->instance);
+        try ServiceNames::check($this->directory, $c, $in->service);
         $f = try Tail::filter($p, $this->directory, $c);
         array<Hit> $hits = $this->feed->recent($f, Params::clamp($in->limit, 1, 500));
         json::Value $events = json::arr();
         foreach ($hits as const &$h) {
             $events[] = Render::event($h, $this->directory->nameOf($h->service));
         }
+        if (!Shaped::wantsJson($in->format, $in->fields)) {
+            string $notes = '';
+            if ($hits->empty()) {
+                $notes = "nothing arrived lately that matches; search_logs reads what is stored\n";
+            }
+            return .ok(EventTable::answer($events, $in->fields, $in->full, $notes));
+        }
         if (!$in->full) {
             $events = SearchLogsTool::cut($events);
         }
-        return .ok(nexus::Response(json: json::object(['events' => $events])));
+        return .ok(Shaped::json(json::object(['events' => $events])));
     }
 }

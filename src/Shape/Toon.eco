@@ -1,0 +1,306 @@
+namespace Sediment::Shape;
+
+/**
+ * A JSON value as compact text in the manner of TOON, which a model reads at a fraction of the
+ * JSON's size: `key: value` lines, nested objects indented by two spaces, a list of objects as a
+ * table (`orders[2|]{id|title}:` and one `|`-separated row per item, nested objects flattened into
+ * dotted columns, a missing value an empty cell), a list of plain values on one line
+ * (`segment_ids[2|]: 12|14`), any other list as `- ` items. Text is quoted only where it could be
+ * misread: when it is empty, holds the delimiter, a quote or a line break, has space at either
+ * end, or reads as a number, a bool, null or JSON. Text of several lines outside a table is
+ * written as a block below `key: |`.
+ *
+ * An object in an `inline` column of a table is not flattened: it is one cell of `k=v` pairs
+ * (`user=42 path=/login note="two words"`), for the attributes of log events, which differ from
+ * one event to the next and would otherwise make a column each.
+
+ */
+public struct Toon
+{
+    /**
+     * `$v` as text.
+     */
+    public static function render(const json::Value& $v) : string
+    {
+        array<string> $none = [];
+        return Toon::inlined($v, $none);
+    }
+
+    /**
+     * `$v` as text, the objects of the table columns `$inline` each as one cell of `k=v` pairs.
+     */
+    public static function inlined(const json::Value& $v, const array<string>& $inline) : string
+    {
+        string $out = '';
+        if ($v->isObject()) {
+            Toon::fields($v, 0, $out, $inline);
+        } else if ($v->isArray()) {
+            Toon::field('', $v, 0, $out, $inline);
+        } else {
+            $out = Toon::cell($v, '');
+            $out->append("\n");
+        }
+        return $out;
+    }
+
+    private static function fields(const json::Value& $o, usize $indent, string& $out, const array<string>& $inline) : void
+    {
+        foreach ($o->keys() as const &$key) {
+            Toon::field($key, $o->get($key) ?? json::nil(), $indent, $out, $inline);
+        }
+    }
+
+    private static function field(const string& $key, const json::Value& $v, usize $indent, string& $out, const array<string>& $inline) : void
+    {
+        string $pad = str::repeat(' ', $indent);
+        if ($v->isObject()) {
+            if ($v->count() == 0) {
+                $out->append("{$pad}{$key}: \{}\n");
+                return;
+            }
+            $out->append("{$pad}{$key}:\n");
+            Toon::fields($v, $indent + 2, $out, $inline);
+            return;
+        }
+        if ($v->isArray()) {
+            Toon::list($key, $v, $indent, $out, $inline);
+            return;
+        }
+        if ($v->isStr()) {
+            string $text = $v->asStr() ?? '';
+            if ($text->contains("\n")) {
+                $out->append("{$pad}{$key}: |\n");
+                foreach (str::lines($text) as const &$line) {
+                    string $l = string($line);
+                    $out->append("{$pad}  {$l}\n");
+                }
+                return;
+            }
+        }
+        string $cell = Toon::cell($v, '');
+        $out->append("{$pad}{$key}: {$cell}\n");
+    }
+
+    private static function list(const string& $key, const json::Value& $v, usize $indent, string& $out, const array<string>& $inline) : void
+    {
+        string $pad = str::repeat(' ', $indent);
+        array<json::Value> $items = $v->asArray() ?? array<json::Value>();
+        usize $n = $items->count();
+        if ($n == 0) {
+            $out->append("{$pad}{$key}: []\n");
+            return;
+        }
+        bool $objects = true;
+        foreach ($items as const &$item) {
+            if (!$item->isObject()) {
+                $objects = false;
+            }
+        }
+        if (Toon::plain($v)) {
+            array<string> $cells = [];
+            foreach ($items as const &$item) {
+                $cells[] = Toon::cell($item, '|');
+            }
+            string $line = str::join($cells, '|');
+            $out->append("{$pad}{$key}[{$n}|]: {$line}\n");
+            return;
+        }
+        if ($objects) {
+            array<json::Value> $rows = [];
+            bool $flat = true;
+            foreach ($items as const &$item) {
+                json::Value $row = json::object();
+                Toon::flatten($item, '', $row, $inline);
+                foreach ($row->keys() as const &$k) {
+                    if (!Toon::plain($row->get($k) ?? json::nil())) {
+                        $flat = false;
+                    }
+                }
+                $rows[] = $row;
+            }
+            if ($flat) {
+                Toon::table($key, $rows, $indent, $out, $inline);
+                return;
+            }
+        }
+        $out->append("{$pad}{$key}[{$n}]:\n");
+        string $dash = str::repeat(' ', $indent + 2);
+        foreach ($items as const &$item) {
+            if (($item->isObject() && $item->count() > 0) || $item->isArray()) {
+                // rendered one level deeper, its first line then moves up behind the dash
+                string $inner = '';
+                if ($item->isArray()) {
+                    Toon::list('', $item, $indent + 4, $inner, $inline);
+                } else {
+                    Toon::fields($item, $indent + 4, $inner, $inline);
+                }
+                string $rest = string($inner->sub($indent + 4, $inner->size() - $indent - 4));
+                $out->append("{$dash}- {$rest}");
+            } else {
+                string $cell = Toon::cell($item, '');
+                $out->append("{$dash}- {$cell}\n");
+            }
+        }
+    }
+
+    private static function table(const string& $key, const array<json::Value>& $rows, usize $indent, string& $out, const array<string>& $inline) : void
+    {
+        string $pad = str::repeat(' ', $indent);
+        array<string> $columns = [];
+        map<string, bool> $seen = map<string, bool>();
+        foreach ($rows as const &$row) {
+            foreach ($row->keys() as const &$k) {
+                if (!$seen->has($k)) {
+                    $seen[$k] = true;
+                    $columns[] = $k;
+                }
+            }
+        }
+        usize $n = $rows->count();
+        string $head = str::join($columns, '|');
+        $out->append("{$pad}{$key}[{$n}|]\{{$head}}:\n");
+        foreach ($rows as const &$row) {
+            array<string> $cells = [];
+            foreach ($columns as const &$c) {
+                json::Value? $cell = $row->get($c);
+                if ($cell == null) {
+                    $cells[] = '';
+                } else {
+                    json::Value $value = $cell ?? json::nil();
+                    if ($value->isObject() && Fields::names($inline, $c)) {
+                        $cells[] = Toon::pairs($value);
+                    } else {
+                        $cells[] = Toon::cell($value, '|');
+                    }
+                }
+            }
+            string $line = str::join($cells, '|');
+            $out->append("{$pad}  {$line}\n");
+        }
+    }
+
+    /**
+     * The fields of `$v` into `$row`, a nested object's under dotted names unless its path is one
+     * of `$inline`.
+     */
+    private static function flatten(const json::Value& $v, const string& $at, json::Value& $row, const array<string>& $inline) : void
+    {
+        foreach ($v->keys() as const &$key) {
+            json::Value $inner = $v->get($key) ?? json::nil();
+            string $path = Fields::path($at, $key);
+            if ($inner->isObject() && $inner->count() > 0 && !Fields::names($inline, $path)) {
+                Toon::flatten($inner, $path, $row, $inline);
+            } else {
+                $row[$path] = $inner;
+            }
+        }
+    }
+
+    /**
+     * The members of object `$o` as one cell: `k=v` pairs apart by spaces. Text is written as it
+     * is unless a space, the delimiter, `=`, a quote or a line break in it would misread, then as
+     * JSON text; a number, bool, null, object or list as JSON.
+     */
+    public static function pairs(const json::Value& $o) : string
+    {
+        array<string> $out = [];
+        foreach ($o->keys() as const &$key) {
+            json::Value $v = $o->get($key) ?? json::nil();
+            string $text = '';
+            if ($v->isStr()) {
+                string $s = $v->asStr() ?? '';
+                if (Toon::bare($s)) {
+                    $text = $s;
+                } else {
+                    $text = Toon::escape($s);
+                }
+            } else {
+                $text = json::dump($v);
+            }
+            $out[] = "{$key}={$text}";
+        }
+        return str::join($out, ' ');
+    }
+
+    /**
+     * Whether text `$s` reads back as itself in a `k=v` pair.
+     */
+    private static function bare(const string& $s) : bool
+    {
+        if ($s->empty()) {
+            return false;
+        }
+        return !($s->contains(' ') || $s->contains('|') || $s->contains('=') || $s->contains('"') || $s->contains('\\') || $s->contains("\n") || $s->contains("\r") || $s->contains("\t"));
+    }
+
+    /**
+     * Whether `$v` fits in a table cell: anything but a list holding objects or lists.
+     */
+    private static function plain(const json::Value& $v) : bool
+    {
+        if (!$v->isArray()) {
+            return true;
+        }
+        foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+            if ($item->isObject() || $item->isArray()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * One value on one line; text quoted where `$delimiter` or its look could misread it.
+     */
+    public static function cell(const json::Value& $v, const string& $delimiter) : string
+    {
+        if ($v->isStr()) {
+            return Toon::quote($v->asStr() ?? '', $delimiter);
+        }
+        if ($v->isArray()) {
+            // an item is quoted for the comma between items and for the delimiter around the cell
+            array<string> $cells = [];
+            foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+                string $text = $item->asStr() ?? '';
+                if ($item->isStr() && !$delimiter->empty() && Toon::ambiguous($text, $delimiter)) {
+                    $cells[] = Toon::escape($text);
+                } else {
+                    $cells[] = Toon::cell($item, ',');
+                }
+            }
+            string $inner = str::join($cells, ',');
+            return "[{$inner}]";
+        }
+        return json::dump($v);
+    }
+
+    private static function quote(const string& $s, const string& $delimiter) : string
+    {
+        if (!Toon::ambiguous($s, $delimiter)) {
+            return $s;
+        }
+        return Toon::escape($s);
+    }
+
+    private static function escape(const string& $s) : string
+    {
+        return json::dump(json::str($s));
+    }
+
+    private static function ambiguous(const string& $s, const string& $delimiter) : bool
+    {
+        if ($s->empty() || $s == 'true' || $s == 'false' || $s == 'null') {
+            return true;
+        }
+        if ($s->starts(' ') || $s->ends(' ') || $s->starts('[') || $s->starts('{') || $s->starts('- ')) {
+            return true;
+        }
+        if ($s->contains('"') || $s->contains('\\') || $s->contains("\n") || $s->contains("\r") || $s->contains("\t")) {
+            return true;
+        }
+        if (!$delimiter->empty() && $s->contains($delimiter)) {
+            return true;
+        }
+        return str::float($s) != null;
+    }
+}

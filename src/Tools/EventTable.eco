@@ -1,0 +1,166 @@
+namespace Sediment::Tools;
+
+use Sediment::Shape::{Shaped, Shaper, Views};
+
+/**
+ * Events as the log tools write them by default: one table row an event, a fraction of the JSON's
+ * size. Rows hold `time`, `sev`, `service`, `instance`, `trace`, `message` and `attrs` (one cell of
+ * `k=v` pairs); `seq`, `ingest`, `level` and `stream` when named in `fields`. A service, instance,
+ * severity or trace every event shares is written once above the table, and so is the day when
+ * every event falls on one: times are then `09:12:03.123`, else `2026-12-16 09:12:03.123`, always
+ * UTC.
+ */
+public struct EventTable
+{
+    /**
+     * `$events` (as `Render::event` writes them) as text, cut to `$fields`; message and attribute
+     * text longer than `Shaped::CLIP` is cut unless `$full`. `$notes` go below.
+     */
+    public static function answer(const json::Value& $events, const string& $fields, bool $full, const string& $notes) : nexus::Response
+    {
+        json::Value $head = json::object();
+        json::Value $rows = EventTable::rows($events, $full, $head);
+        usize $clip = Shaped::CLIP;
+        if ($full) {
+            $clip = 0;
+        }
+        array<string> $hoist = ['service', 'instance', 'sev', 'trace'];
+        array<string> $inline = ['attrs'];
+        return Shaped::list($head, 'events', $rows, Views::EVENT, $fields, Shaper($clip), $hoist, $inline, $notes, 'full=true gives them whole');
+    }
+
+    /**
+     * The notes below a page of `Events::page`: the next page, why it is partial, blocks that did
+     * not read, and how much was read.
+     */
+    public static function notes(const json::Value& $doc) : string
+    {
+        string $out = '';
+        string $next = $doc->get('next')?->asStr() ?? '';
+        if (!$next->empty()) {
+            $out->append("next: cursor={$next}\n");
+        }
+        if ($doc->get('partial')?->asBool() ?? false) {
+            string $why = $doc->get('reason')?->asStr() ?? 'a budget stopped the scan';
+            $out->append("partial: {$why} (narrow from/to, or go on with cursor)\n");
+        }
+        json::Value? $errors = $doc->get('errors');
+        if ($errors != null) {
+            array<string> $said = [];
+            foreach (($errors ?? json::arr())->asArray() ?? array<json::Value>() as const &$e) {
+                $said[] = $e->asStr() ?? json::dump($e);
+            }
+            if (!$said->empty()) {
+                string $all = str::join($said, '; ');
+                $out->append("errors: {$all}\n");
+            }
+        }
+        json::Value $stats = $doc->get('stats') ?? json::object();
+        int64 $candidates = $stats->get('candidates')?->asInt() ?? 0;
+        if ($candidates > 0) {
+            int64 $opened = $stats->get('opened')?->asInt() ?? 0;
+            int64 $skipped = $stats->get('skipped')?->asInt() ?? 0;
+            int64 $bytes = $stats->get('scanned_bytes')?->asInt() ?? 0;
+            $out->append("read: {$opened} of {$candidates} blocks, {$skipped} skipped by their filters, {$bytes} bytes\n");
+        }
+        return $out;
+    }
+
+    /**
+     * The rows of `$events`; the day they share, if they share one, goes into `$head`.
+     */
+    public static function rows(const json::Value& $events, bool $full, json::Value& $head) : json::Value
+    {
+        array<json::Value> $all = $events->asArray() ?? array<json::Value>();
+        string $day = '';
+        bool $oneDay = !$all->empty();
+        foreach ($all as const &$e) {
+            string $t = $e->get('t')?->asStr() ?? '';
+            string $d = EventTable::dayOf($t);
+            if ($day->empty()) {
+                $day = $d;
+            }
+            if ($d->empty() || $d != $day) {
+                $oneDay = false;
+            }
+        }
+        if ($oneDay) {
+            $head['day'] = json::str($day);
+        }
+        json::Value $rows = json::arr();
+        foreach ($all as const &$e) {
+            json::Value $r = json::object();
+            $r['time'] = json::str(EventTable::time($e->get('t')?->asStr() ?? '', $oneDay));
+            $r['sev'] = $e->get('severity') ?? json::nil();
+            $r['service'] = $e->get('service') ?? json::nil();
+            $r['instance'] = $e->get('instance') ?? json::nil();
+            $r['trace'] = $e->get('trace') ?? json::nil();
+            $r['message'] = $e->get('message') ?? json::nil();
+            $r['attrs'] = EventTable::attrs($e->get('attrs') ?? json::object(), $full);
+            $r['seq'] = $e->get('seq') ?? json::nil();
+            $r['ingest'] = $e->get('ingest') ?? json::nil();
+            $r['level'] = $e->get('level') ?? json::nil();
+            $r['stream'] = $e->get('stream') ?? json::nil();
+            $rows[] = $r;
+        }
+        return $rows;
+    }
+
+    /**
+     * `$attrs` with each object or list longer than `Shaped::CLIP` written as its JSON text, so the
+     * shaping cuts it like any long text; unless `$full`. Short ones stay as they are and are
+     * written as JSON in their pair.
+     */
+    private static function attrs(const json::Value& $attrs, bool $full) : json::Value
+    {
+        if ($full || !$attrs->isObject()) {
+            return $attrs;
+        }
+        json::Value $out = json::object();
+        foreach ($attrs->keys() as const &$k) {
+            json::Value $v = $attrs->get($k) ?? json::nil();
+            if ($v->isObject() || $v->isArray()) {
+                string $text = json::dump($v);
+                if ($text->size() > Shaped::CLIP) {
+                    $out[$k] = json::str($text);
+                    continue;
+                }
+            }
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    /**
+     * The `YYYY-MM-DD` of RFC 3339 time `$t`; empty for no time.
+     */
+    public static function dayOf(const string& $t) : string
+    {
+        if ($t->size() < 19) {
+            return '';
+        }
+        return string($t->sub(0, 10));
+    }
+
+    /**
+     * RFC 3339 UTC time `$t` (`2026-12-16T09:12:03.123Z`) as a row shows it: `09:12:03.123` when
+     * the day is above the table, else `2026-12-16 09:12:03.123`.
+     */
+    public static function time(const string& $t, bool $oneDay) : string
+    {
+        if ($t->size() < 19) {
+            return $t;
+        }
+        usize $end = $t->size();
+        if ($t->ends('Z')) {
+            $end = $end - 1;
+        }
+        if ($oneDay) {
+            return string($t->sub(11, $end - 11));
+        }
+        string $out = string($t->sub(0, 10));
+        $out->append(' ');
+        $out->append(string($t->sub(11, $end - 11)));
+        return $out;
+    }
+}

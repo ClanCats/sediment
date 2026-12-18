@@ -1,0 +1,148 @@
+/**
+ * Answers cut to the fields asked for and written as compact text: the fields grammar, what is
+ * dropped and cut, tables and their cells, attributes as `k=v` pairs, event rows and their times,
+ * and service names that look alike.
+ */
+
+use ecotest::expect;
+use Sediment::Shape::{Fields, Shaper, Toon};
+use Sediment::Tools::{EventTable, ServiceNames};
+
+internal function events() : json::Value
+{
+    return json::parse('[{"seq":7,"t":"2026-12-01T10:00:00Z","ingest":"2026-12-01T10:00:00.2Z","service":"billing","severity":"error","instance":"web-1","trace":"r7","message":"charge failed","attrs":{"user":42,"path":"/pay now","ok":false}},{"seq":8,"t":"2026-12-01T10:00:01.5Z","ingest":"2026-12-01T10:00:01.6Z","service":"billing","severity":"error","trace":"r7","message":"retry","attrs":{}}]')->or(json::arr());
+}
+
+#[group: "unit"]
+test a_fields_string_replaces_the_view_or_adds_to_it
+{
+    Fields $own = Fields::read('message, attrs.user', 'time,message');
+    expect($own->include->count())->is(2 as usize);
+    expect($own->asked->count())->is(2 as usize);
+
+    Fields $more = Fields::read('+seq,-message', 'time,message');
+    expect(Fields::names($more->include, 'time'))->yes();
+    expect(Fields::names($more->include, 'seq'))->yes();
+    expect(Fields::names($more->include, 'message'))->no();
+    expect(Fields::names($more->exclude, 'message'))->yes();
+    expect($more->asked->count())->is(1 as usize);
+
+    expect(Fields::read('*', 'time')->raw)->yes();
+    expect(Fields::read('?', 'time')->names)->yes();
+    expect(Fields::read(null, 'all,-x')->all)->yes();
+    expect(Fields::read('  ', 'time')->include->count())->is(1 as usize);
+}
+
+#[group: "unit"]
+test empty_values_go_and_false_and_zero_stay
+{
+    json::Value $doc = json::parse('{"a":null,"b":"","c":[],"d":{},"e":false,"f":0,"g":[null,""]}')->or(json::object());
+    json::Value $kept = Shaper(0)->project($doc, Fields::read(null, 'all'));
+    expect(json::dump($kept))->is('{"e":false,"f":0}');
+    // asked for by name, an empty one is shown
+    json::Value $named = Shaper(0)->project($doc, Fields::read('b', 'all'));
+    expect(json::dump($named))->is('{"b":""}');
+}
+
+#[group: "unit"]
+test text_the_view_shows_is_cut_and_text_the_caller_names_is_not
+{
+    json::Value $doc = json::parse('{"id":1,"message":"0123456789abcdef"}')->or(json::object());
+    Shaper $sh = Shaper(10);
+    json::Value $cut = $sh->project($doc, Fields::read(null, 'id,message'));
+    expect($cut->get('message')?->asStr() ?? '')->is('0123456789…[+6 bytes]');
+    expect($sh->cuts)->is(1 as usize);
+    expect(str::join($sh->clipped, ','))->is('message');
+    json::Value $whole = Shaper(10)->project($doc, Fields::read('message', 'id,message'));
+    expect($whole->get('message')?->asStr() ?? '')->is('0123456789abcdef');
+    json::Value $added = Shaper(10)->project($doc, Fields::read('+message', 'id,message'));
+    expect($added->get('message')?->asStr() ?? '')->is('0123456789abcdef');
+    json::Value $all = Shaper(10, true)->project($doc, Fields::read(null, 'id'));
+    expect($all->get('message')?->asStr() ?? '')->is('0123456789abcdef');
+}
+
+#[group: "unit"]
+test names_count_how_many_items_fill_each_field
+{
+    json::Value $names = Shaper::names(events(), 3);
+    expect($names->get('message')?->asInt() ?? 0)->is(2 as int64);
+    expect($names->get('instance')?->asInt() ?? 0)->is(1 as int64);
+    expect($names->get('attrs.user')?->asInt() ?? 0)->is(1 as int64);
+    expect(Shaper::has(events(), 'attrs.path'))->yes();
+    expect(Shaper::has(events(), 'nope'))->no();
+    // a key holding a dot counts
+    json::Value $dotted = json::parse('[{"attrs":{"http.status":500}}]')->or(json::arr());
+    expect(Shaper::has($dotted, 'attrs.http.status'))->yes();
+}
+
+#[group: "unit"]
+test text_is_quoted_only_where_it_could_be_misread
+{
+    expect(Toon::cell(json::str('plain words'), '|'))->is('plain words');
+    expect(Toon::cell(json::str('12'), '|'))->is('"12"');
+    expect(Toon::cell(json::str('true'), '|'))->is('"true"');
+    expect(Toon::cell(json::str(''), '|'))->is('""');
+    expect(Toon::cell(json::str('a|b'), '|'))->is('"a|b"');
+    expect(Toon::cell(json::str('a|b'), ''))->is('a|b');
+    expect(Toon::cell(json::str("two\nlines"), '|'))->is('"two\\nlines"');
+    expect(Toon::cell(json::int(7), '|'))->is('7');
+}
+
+#[group: "unit"]
+test a_list_of_records_is_one_table_and_long_text_a_block
+{
+    json::Value $doc = json::parse('{"service":"billing","rows":[{"a":1,"b":"x"},{"a":2,"c":true}],"ids":[1,2]}')->or(json::object());
+    $doc['note'] = json::str("two\nlines");
+    expect(Toon::render($doc))->is("service: billing\nrows[2|]\{a|b|c}:\n  1|x|\n  2||true\nids[2|]: 1|2\nnote: |\n  two\n  lines\n");
+}
+
+#[group: "unit"]
+test an_inline_column_is_one_cell_of_pairs
+{
+    json::Value $doc = json::parse('{"events":[{"m":"a","attrs":{"user":42,"path":"/pay now","tag":"x|y","ctx":{"k":1},"id":"12"}},{"m":"b"}]}')->or(json::object());
+    array<string> $inline = ['attrs'];
+    expect(Toon::inlined($doc, $inline))->is("events[2|]\{m|attrs}:\n  a|user=42 path=\"/pay now\" tag=\"x|y\" ctx=\{\"k\":1} id=12\n  b|\n");
+    // without it, the members are columns of their own
+    expect(Toon::render($doc)->contains('{m|attrs.user|attrs.path|attrs.tag|attrs.ctx.k|attrs.id}'))->yes();
+}
+
+#[group: "unit"]
+test event_rows_put_a_shared_day_above_the_table
+{
+    json::Value $head = json::object();
+    json::Value $rows = EventTable::rows(events(), false, $head);
+    expect($head->get('day')?->asStr() ?? '')->is('2026-12-01');
+    expect($rows->pick('/0/time')?->asStr() ?? '')->is('10:00:00');
+    expect($rows->pick('/1/time')?->asStr() ?? '')->is('10:00:01.5');
+    expect($rows->pick('/0/sev')?->asStr() ?? '')->is('error');
+    expect($rows->pick('/0/attrs/user')?->asInt() ?? 0)->is(42 as int64);
+    // on two days, each time has its day
+    json::Value $two = json::parse('[{"t":"2026-12-01T23:59:59Z","message":"a"},{"t":"2026-12-02T00:00:01Z","message":"b"}]')->or(json::arr());
+    json::Value $none = json::object();
+    json::Value $both = EventTable::rows($two, false, $none);
+    expect($none->get('day') == null)->yes();
+    expect($both->pick('/1/time')?->asStr() ?? '')->is('2026-12-02 00:00:01');
+}
+
+#[group: "unit"]
+test a_long_object_attribute_becomes_text_to_be_cut
+{
+    string $long = str::repeat('z', 2500);
+    json::Value $e = json::parse("[\{\"t\":\"2026-12-01T10:00:00Z\",\"message\":\"m\",\"attrs\":\{\"body\":\{\"text\":\"{$long}\"},\"small\":\{\"a\":1}}}]")->or(json::arr());
+    json::Value $head = json::object();
+    json::Value $rows = EventTable::rows($e, false, $head);
+    expect($rows->pick('/0/attrs/body')?->isStr() ?? false)->yes();
+    expect($rows->pick('/0/attrs/small')?->isObject() ?? false)->yes();
+    json::Value $kept = EventTable::rows($e, true, $head);
+    expect($kept->pick('/0/attrs/body')?->isObject() ?? false)->yes();
+}
+
+#[group: "unit"]
+test service_names_that_look_alike_are_near
+{
+    expect(ServiceNames::near('biling', 'billing'))->yes();
+    expect(ServiceNames::near('billing-api', 'billing'))->yes();
+    expect(ServiceNames::near('shop', 'shop-api'))->yes();
+    expect(ServiceNames::near('search', 'billing'))->no();
+    expect(ServiceNames::near('', 'billing'))->no();
+}

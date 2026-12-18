@@ -1,0 +1,36 @@
+namespace Sediment::Shape;
+
+/**
+ * What a tool shows of each kind of record when the caller names no fields, as a fields string.
+ * Display defaults only: every other field stays one `fields` away, and nothing here limits what
+ * a caller may ask for.
+ */
+public struct Views
+{
+    /**
+     * An event in a list: when, how bad, where from, what. `seq`, `ingest`, `level` (the
+     * producer's own word) and `stream` are there when named.
+     */
+    public const string EVENT = 'time,sev,service,instance,trace,message,attrs';
+
+    /**
+     * A service in `list_services`: its name, settings and volume. Its redaction rules are in
+     * `all`.
+     */
+    public const string SERVICE = 'name,retention_days,quota_bytes_day,filter,events,raw_bytes,stored_bytes,ratio,expired_bytes,last_event';
+
+    /**
+     * A service as a write answers it: everything it keeps.
+     */
+    public const string SERVICE_ONE = 'all';
+
+    /**
+     * A day of `service_stats`, and its totals.
+     */
+    public const string DAY = 'all';
+
+    /**
+     * An ingest token: never its text, which is shown once when it is made.
+     */
+    public const string TOKEN = 'id,name,service,created_at';
+}

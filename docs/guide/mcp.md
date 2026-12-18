@@ -8,7 +8,7 @@ description: Connect Claude or another MCP client to sediment at /mcp. Sign in t
 
 Some of the best questions about logs are fuzzy ones: "why did checkout fail for this customer yesterday?", "is this error new?", "what changed in billing after the deploy?". An AI assistant is good at turning those into a series of searches, reading the results and following the leads.
 
-sediment speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, so you may connect Claude or any other MCP client to it. The assistant signs in as you, sees exactly what you may see, and can only read.
+sediment speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, so you may connect Claude or any other MCP client to it. The assistant signs in as you and sees exactly what you may see. For readers it can only read; for admins it can also set up services and ingest tokens.
 
 ## Connecting
 
@@ -28,7 +28,7 @@ Every app you allowed is listed under **Settings**, then **Connected apps**. Dis
 
 ## What the assistant can do
 
-There are five tools, all read-only. You never need to call them yourself, but knowing them helps you ask good questions.
+There are five tools for reading, which everyone gets, and five for setting up producers, which only admins get. You never need to call them yourself, but knowing them helps you ask good questions.
 
 #### list_services
 
@@ -50,9 +50,62 @@ The newest events, straight from the live tail's memory, including ones that arr
 
 A service's daily numbers over the last 7 days (up to 90): events, raw and stored bytes, refused batches, redactions and expired bytes, plus the totals.
 
+### Compact answers
+
+Every token an answer takes is a token the assistant cannot spend thinking, so the tools answer in compact text rather than JSON. A page of events looks like this:
+
+```txt
+day: 2026-12-01
+service: billing
+sev: error
+events[2|]{time|instance|trace|message|attrs}:
+  10:00:00|web-1|r7|charge failed|user=42 path="/pay now"
+  10:00:01.500|web-2|r8|retry|
+read: 1 of 1 blocks, 0 skipped by their filters, 3095 bytes
+```
+
+The table header names the `|`-separated columns. A value every event shares, such as the day, service, severity or trace, is written once above the table instead of in every row. Times are UTC, attributes are `k=v` pairs, and empty fields are left out. Below the table, `next: cursor=…` means there are more events, and `partial:` says why a scan stopped early. On a page of 30 typical events, this is about a third of the size of the same page as JSON.
+
+The assistant can choose what it sees with `fields`:
+
+- `fields=message,attrs.user` shows only those.
+- `fields=+seq,-attrs` adds to or takes away from the default columns.
+- `fields=all` shows everything that is not empty.
+- `fields=?` lists the field names there are, with how many events fill each.
+
+`format=json` gives the whole answer as JSON, exactly as the [search API](./querying.md) answers it.
+
 ### Long messages
 
-Stack traces and request dumps can be very long, and an assistant does not usually need all of them to understand what happened. By default, the tools cut each message and text attribute at 2000 bytes and say how long the original was. When the assistant needs the whole thing, it asks again with `full`.
+Stack traces and request dumps can be very long, and an assistant does not usually need all of them to understand what happened. By default, the tools cut each message and text attribute at 2000 bytes, mark how much was cut, and add a `cut:` line below the table. When the assistant needs the whole thing, it asks again with `full`, or names the field in `fields`.
+
+### Setting up producers (admins)
+
+Admins also get tools to set up producers. These tools are not offered to readers at all, so a reader's assistant never tries them.
+
+#### create_service
+
+Makes a service, optionally with its retention, daily quota, filter level and redaction rules. It refuses a name that is taken or invalid. It checks the settings before it makes anything, so a refused setting leaves no half-made service behind.
+
+#### update_service
+
+Changes a service's `retention_days`, `quota_bytes_day`, `filter` or `redact` rules. Only what is given changes, with the same checks as the [admin API](./access.md#services).
+
+#### create_ingest_token
+
+Makes an ingest token for a service, and the service too when it does not exist yet. The answer holds the token itself, which is shown only this once, plus a `curl` command and the `SEDIMENT_URL`/`SEDIMENT_TOKEN` lines for [sediment-ingest](./ingest.md), ready to copy.
+
+Because the token passes through the conversation, ask for one only where you would be fine pasting it, and keep it as a secret afterwards.
+
+#### list_ingest_tokens
+
+The ingest tokens, newest first, with their id, name, service and when they were made. A token's text is never shown again.
+
+#### revoke_ingest_token
+
+Revokes a token by its id. The producer using it gets 401 from its next batch, and nothing it sent before is touched.
+
+The assistant uses these tools only when you ask, so "set up logging for our new shop-api, keep its logs 30 days" is all it takes.
 
 ## Asking good questions
 
@@ -67,4 +120,6 @@ Attribute and trace lookups stay quick over long periods, so do not hesitate to 
 
 ## Who sees what
 
-The assistant acts as the person who connected it. A reader [limited to some services](./access.md#limiting-a-reader-to-some-services) gets an assistant limited to the same services. Asking `search_logs` for a service it may not see is refused, rather than answered with silence.
+The assistant acts as the person who connected it. A reader [limited to some services](./access.md#limiting-a-reader-to-some-services) gets an assistant limited to the same services. Asking `search_logs` for a service it may not see is refused, rather than answered with silence. A misspelled service name is answered with the close names the person may read, never with others.
+
+Only admins get the tools that create and change services and tokens. Anyone else's assistant does not see them in its tool list, and is told when it connects that it may only read.

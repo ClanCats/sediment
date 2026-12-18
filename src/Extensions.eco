@@ -20,7 +20,7 @@ public function extensions() : array<nexus::Extension>
         // is the web UI's, its store the catalog (bound by `App`)
         nexus::oauth::Extension(consent: '/oauth/consent', stores: .provided),
 
-        // `POST /mcp`: the logs as read-only tools for assistants, behind the same users
+        // `POST /mcp`: the logs as tools for assistants (and producer setup for admins), behind the same users
         nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Providers::McpProvider::INSTRUCTIONS),
 
         // the app: catalog, journal, pipeline, routes

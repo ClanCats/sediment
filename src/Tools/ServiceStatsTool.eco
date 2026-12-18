@@ -5,9 +5,10 @@ use Sediment::Codec::Clock;
 use Sediment::Query::{Params, Render};
 use Sediment::Middleware::Caller;
 use Sediment::Services::{Directory, Service};
+use Sediment::Shape::{Shaped, Shaper, Views};
 
 /**
- * One service's numbers per day (UTC), newest first: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention. Days without traffic are left out.
+ * One service's numbers per day (UTC), newest first, one table row a day: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention; the totals above the table. Days without traffic are left out.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class ServiceStatsTool : nexus::mcp::Tool
@@ -25,7 +26,17 @@ public class ServiceStatsTool : nexus::mcp::Tool
     {
         $c = try $payload->state<Caller>();
         $out = try ServiceStatsTool::daily($this->directory, $this->catalog, $c, $in->service, $in->days);
-        return .ok(nexus::Response(json: $out));
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json($out));
+        }
+        json::Value $head = json::object();
+        foreach ($out->keys() as const &$k) {
+            if ($k != 'days') {
+                $head[$k] = $out->get($k) ?? json::nil();
+            }
+        }
+        array<string> $none = [];
+        return .ok(Shaped::list($head, 'days', $out->get('days') ?? json::arr(), Views::DAY, $in->fields, Shaper(Shaped::CLIP), $none, $none, '', 'name a field in fields to get it whole'));
     }
 
     /**
@@ -33,12 +44,7 @@ public class ServiceStatsTool : nexus::mcp::Tool
      */
     public static function daily(Directory $directory, Catalog $catalog, const Caller& $c, const string& $name, int64 $days) : result<json::Value, nexus::Problem>
     {
-        $s = guard $directory->named($name) else {
-            return .error(.notFound("service {$name}"));
-        };
-        if (!$c->sees($s->id)) {
-            return .error(.forbidden('you may not read this service'));
-        }
+        $s = try ServiceNames::find($directory, $c, $name);
         int64 $n = Params::clamp($days, 1, 90);
         string $since = Clock::day(Clock::now() - ($n - 1) * Clock::DAY);
         array<sqlite::Value> $args = [.int($s->id), .text($since)];

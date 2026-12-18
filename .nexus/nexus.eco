@@ -1833,6 +1833,58 @@ public struct NoArgsDecoder
 }
 
 /**
+ * Reads and checks a Sediment::Tools::ServicesArgs from request fields.
+ */
+public struct ServicesArgsDecoder
+{
+    /**
+     * A Sediment::Tools::ServicesArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::ServicesArgs, nexus::Problem>
+    {
+        $value = ServicesArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::ServicesArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::ServicesArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::ServicesArgs';
+        usize $before = $v->count();
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        return Sediment::Tools::ServicesArgs($fields: mv $okFields, $format: mv $okFormat);
+    }
+}
+
+/**
  * Reads and checks a Sediment::Tools::SearchArgs from request fields.
  */
 public struct SearchArgsDecoder
@@ -1963,10 +2015,31 @@ public struct SearchArgsDecoder
             $xFull = guard $rFull;
             $okFull = $xFull;
         }
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $instance: mv $okInstance, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder, $full: $okFull);
+        return Sediment::Tools::SearchArgs($service: mv $okService, $from: mv $okFrom, $to: mv $okTo, $sev: mv $okSev, $trace: mv $okTrace, $instance: mv $okInstance, $q: mv $okQ, $exact: $okExact, $attrs: mv $okAttrs, $limit: $okLimit, $cursor: mv $okCursor, $order: mv $okOrder, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -2036,11 +2109,32 @@ public struct TraceArgsDecoder
             $xFull = guard $rFull;
             $okFull = $xFull;
         }
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
         if ($v->count() != $before) {
             return null;
         }
         $okTrace = guard $vTrace;
-        return Sediment::Tools::TraceArgs($trace: mv $okTrace, $at: mv $okAt, $window: mv $okWindow, $service: mv $okService, $full: $okFull);
+        return Sediment::Tools::TraceArgs($trace: mv $okTrace, $at: mv $okAt, $window: mv $okWindow, $service: mv $okService, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -2086,11 +2180,32 @@ public struct StatsArgsDecoder
             int64 $xDays = guard $rDays;
             $okDays = $xDays;
         }
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
         if ($v->count() != $before) {
             return null;
         }
         $okService = guard $vService;
-        return Sediment::Tools::StatsArgs($service: mv $okService, $days: $okDays);
+        return Sediment::Tools::StatsArgs($service: mv $okService, $days: $okDays, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -2175,10 +2290,343 @@ public struct RecentArgsDecoder
             $xFull = guard $rFull;
             $okFull = $xFull;
         }
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $instance: mv $okInstance, $limit: $okLimit, $full: $okFull);
+        return Sediment::Tools::RecentArgs($service: mv $okService, $sev: mv $okSev, $q: mv $okQ, $trace: mv $okTrace, $instance: mv $okInstance, $limit: $okLimit, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Tools::NewServiceArgs from request fields.
+ */
+public struct NewServiceArgsDecoder
+{
+    /**
+     * A Sediment::Tools::NewServiceArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::NewServiceArgs, nexus::Problem>
+    {
+        $value = NewServiceArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::NewServiceArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::NewServiceArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::NewServiceArgs';
+        usize $before = $v->count();
+        // name
+        $v->at('name', 'string', '');
+        string? $vName = null;
+        $rName = $f->string('name', required: true);
+        if ($rName != null) {
+            $xName = guard $rName;
+            $xName = nexus::Check::trim($xName);
+            $xName = nexus::Check::lower($xName);
+            $v->notBlank($xName);
+            $v->maxLength($xName, 64);
+            $vName = mv $xName;
+        }
+        // retentionDays
+        $v->at('retention_days', 'integer', '');
+        int64? $okRetentionDays = null;
+        int64? $rRetentionDays = $f->int64('retention_days', required: false);
+        if ($rRetentionDays != null) {
+            int64 $xRetentionDays = guard $rRetentionDays;
+            $okRetentionDays = $xRetentionDays;
+        }
+        // quotaBytesDay
+        $v->at('quota_bytes_day', 'integer', '');
+        int64? $okQuotaBytesDay = null;
+        int64? $rQuotaBytesDay = $f->int64('quota_bytes_day', required: false);
+        if ($rQuotaBytesDay != null) {
+            int64 $xQuotaBytesDay = guard $rQuotaBytesDay;
+            $okQuotaBytesDay = $xQuotaBytesDay;
+        }
+        // filter
+        $v->at('filter', 'string', '');
+        string? $okFilter = null;
+        $rFilter = $f->string('filter', required: false);
+        if ($rFilter != null) {
+            $xFilter = guard $rFilter;
+            $okFilter = mv $xFilter;
+        }
+        // redact
+        $v->at('redact', 'json', '');
+        json::Value? $okRedact = null;
+        $rRedact = $f->json('redact', required: false);
+        if ($rRedact != null) {
+            $xRedact = guard $rRedact;
+            $okRedact = mv $xRedact;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okName = guard $vName;
+        return Sediment::Tools::NewServiceArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Tools::ServiceChangeArgs from request fields.
+ */
+public struct ServiceChangeArgsDecoder
+{
+    /**
+     * A Sediment::Tools::ServiceChangeArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::ServiceChangeArgs, nexus::Problem>
+    {
+        $value = ServiceChangeArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::ServiceChangeArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::ServiceChangeArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::ServiceChangeArgs';
+        usize $before = $v->count();
+        // name
+        $v->at('name', 'string', '');
+        string? $vName = null;
+        $rName = $f->string('name', required: true);
+        if ($rName != null) {
+            $xName = guard $rName;
+            $xName = nexus::Check::trim($xName);
+            $xName = nexus::Check::lower($xName);
+            $v->notBlank($xName);
+            $v->maxLength($xName, 64);
+            $vName = mv $xName;
+        }
+        // retentionDays
+        $v->at('retention_days', 'integer', '');
+        int64? $okRetentionDays = null;
+        int64? $rRetentionDays = $f->int64('retention_days', required: false);
+        if ($rRetentionDays != null) {
+            int64 $xRetentionDays = guard $rRetentionDays;
+            $okRetentionDays = $xRetentionDays;
+        }
+        // quotaBytesDay
+        $v->at('quota_bytes_day', 'integer', '');
+        int64? $okQuotaBytesDay = null;
+        int64? $rQuotaBytesDay = $f->int64('quota_bytes_day', required: false);
+        if ($rQuotaBytesDay != null) {
+            int64 $xQuotaBytesDay = guard $rQuotaBytesDay;
+            $okQuotaBytesDay = $xQuotaBytesDay;
+        }
+        // filter
+        $v->at('filter', 'string', '');
+        string? $okFilter = null;
+        $rFilter = $f->string('filter', required: false);
+        if ($rFilter != null) {
+            $xFilter = guard $rFilter;
+            $okFilter = mv $xFilter;
+        }
+        // redact
+        $v->at('redact', 'json', '');
+        json::Value? $okRedact = null;
+        $rRedact = $f->json('redact', required: false);
+        if ($rRedact != null) {
+            $xRedact = guard $rRedact;
+            $okRedact = mv $xRedact;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okName = guard $vName;
+        return Sediment::Tools::ServiceChangeArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Tools::TokensArgs from request fields.
+ */
+public struct TokensArgsDecoder
+{
+    /**
+     * A Sediment::Tools::TokensArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::TokensArgs, nexus::Problem>
+    {
+        $value = TokensArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::TokensArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::TokensArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::TokensArgs';
+        usize $before = $v->count();
+        // service
+        $v->at('service', 'string', '');
+        string $okService = '';
+        $rService = $f->string('service', required: false);
+        if ($rService != null) {
+            $xService = guard $rService;
+            $xService = nexus::Check::trim($xService);
+            $xService = nexus::Check::lower($xService);
+            $v->maxLength($xService, 64);
+            $okService = mv $xService;
+        }
+        // fields
+        $v->at('fields', 'string', '');
+        string $okFields = '';
+        $rFields = $f->string('fields', required: false);
+        if ($rFields != null) {
+            $xFields = guard $rFields;
+            $xFields = nexus::Check::trim($xFields);
+            $v->maxLength($xFields, 500);
+            $okFields = mv $xFields;
+        }
+        // format
+        $v->at('format', 'string', '');
+        string $okFormat = 'text';
+        $rFormat = $f->string('format', required: false);
+        if ($rFormat != null) {
+            $xFormat = guard $rFormat;
+            $xFormat = nexus::Check::trim($xFormat);
+            $xFormat = nexus::Check::lower($xFormat);
+            $v->oneOf($xFormat, ['text', 'json']);
+            $okFormat = mv $xFormat;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        return Sediment::Tools::TokensArgs($service: mv $okService, $fields: mv $okFields, $format: mv $okFormat);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Tools::NewTokenArgs from request fields.
+ */
+public struct NewTokenArgsDecoder
+{
+    /**
+     * A Sediment::Tools::NewTokenArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::NewTokenArgs, nexus::Problem>
+    {
+        $value = NewTokenArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::NewTokenArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::NewTokenArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::NewTokenArgs';
+        usize $before = $v->count();
+        // service
+        $v->at('service', 'string', '');
+        string? $vService = null;
+        $rService = $f->string('service', required: true);
+        if ($rService != null) {
+            $xService = guard $rService;
+            $xService = nexus::Check::trim($xService);
+            $xService = nexus::Check::lower($xService);
+            $v->notBlank($xService);
+            $v->maxLength($xService, 64);
+            $vService = mv $xService;
+        }
+        // name
+        $v->at('name', 'string', '');
+        string $okName = '';
+        $rName = $f->string('name', required: false);
+        if ($rName != null) {
+            $xName = guard $rName;
+            $xName = nexus::Check::trim($xName);
+            $v->maxLength($xName, 100);
+            $okName = mv $xName;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okService = guard $vService;
+        return Sediment::Tools::NewTokenArgs($service: mv $okService, $name: mv $okName);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Tools::TokenIdArgs from request fields.
+ */
+public struct TokenIdArgsDecoder
+{
+    /**
+     * A Sediment::Tools::TokenIdArgs from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Tools::TokenIdArgs, nexus::Problem>
+    {
+        $value = TokenIdArgsDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Tools::TokenIdArgs from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Tools::TokenIdArgs?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Tools::TokenIdArgs';
+        usize $before = $v->count();
+        // id
+        $v->at('id', 'string', '');
+        string? $vId = null;
+        $rId = $f->string('id', required: true);
+        if ($rId != null) {
+            $xId = guard $rId;
+            $xId = nexus::Check::trim($xId);
+            $v->notBlank($xId);
+            $v->maxLength($xId, 100);
+            $vId = mv $xId;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okId = guard $vId;
+        return Sediment::Tools::TokenIdArgs($id: mv $okId);
     }
 }
 
@@ -2203,7 +2651,7 @@ public struct GetTraceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::GetTraceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap."},"window":{"type":"string","description":"How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default: 1h around a given `at`, all time without one."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::GetTraceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"trace":{"type":"string","maxLength":200,"minLength":1,"description":"The trace id (an event\'s `trace`)."},"at":{"type":"string","description":"A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap."},"window":{"type":"string","description":"How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default: 1h around a given `at`, all time without one."},"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply)."}},"required":["trace"],"additionalProperties":false}'), Sediment::Tools::GetTraceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2233,7 +2681,7 @@ public struct ListServicesToolMcp
      */
     public static function about() : string
     {
-        return 'The services you may read, with how many events each stored, raw and stored bytes, the compression ratio, retention and the newest event\'s time. Service names are what the other tools take.';
+        return 'The services you may read, one table row each: name, retention_days (0: the server\'s default), quota_bytes_day (0: none), filter level, events stored, raw and stored bytes, the compression ratio, bytes expired by retention and the newest event\'s time. Service names are what the other tools take.';
     }
 
     /**
@@ -2244,7 +2692,7 @@ public struct ListServicesToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ListServicesToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ListServicesTool', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Tools::ListServicesToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ListServicesTool', nexus::mcp::Schema::of('{"type":"object","properties":{"fields":{"type":"string","maxLength":500,"description":"Fields to show: `name,events` (only these), `+redact,-ratio` (more or fewer than the default name, settings and volume), `all`, or `?` for the field names there are."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: one table row a service) or `json`."}},"additionalProperties":false}'), Sediment::Tools::ListServicesToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2255,10 +2703,215 @@ public struct ListServicesToolMcp
      */
     public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
     {
-        $valueIn = guard Sediment::Tools::NoArgsDecoder::decode($payload, $args) else ($p) {
+        $valueIn = guard Sediment::Tools::ServicesArgsDecoder::decode($payload, $args) else ($p) {
             return nexus::Reply::problem($payload, $p);
         };
         $target = $payload->get<Sediment::Tools::ListServicesTool>();
+        $result = $target->handle($payload, mv $valueIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Tools::CreateServiceTool as an MCP tool.
+ */
+public struct CreateServiceToolMcp
+{
+    /**
+     * What MCP clients read of Sediment::Tools::CreateServiceTool unless the app says more.
+     */
+    public static function about() : string
+    {
+        return 'Makes a service, optionally with its retention, daily quota, filter level and redaction rules; the server\'s defaults for what is left out. Admins only, and only when the person asks: a service is never deleted. Answers the service; create_ingest_token then gives its producer a token (it also makes a missing service on its own).';
+    }
+
+    /**
+     * What Sediment::Tools::CreateServiceTool offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Tools::CreateServiceToolMcp::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Tools::CreateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name: 1 to 64 of a-z, 0-9, `.`, `-` and `_`, starting with a letter or digit, like `billing` or `shop-api`. Written in lower case."},"retention_days":{"type":"integer","description":"Days its events are kept; 0 or none for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 or none for no quota."},"filter":{"type":"string","description":"How hard secrets are kept out of its events before its own rules apply: `off`, `quick` (the default: secret-looking keys) or `heavy` (also tokens inside text)."},"redact":{"description":"Redaction rules applied before events are stored, `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::CreateServiceToolMcp::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Tools::CreateServiceTool::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Tools::NewServiceArgsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $target = $payload->get<Sediment::Tools::CreateServiceTool>();
+        $result = $target->handle($payload, mv $valueIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Tools::UpdateServiceTool as an MCP tool.
+ */
+public struct UpdateServiceToolMcp
+{
+    /**
+     * What MCP clients read of Sediment::Tools::UpdateServiceTool unless the app says more.
+     */
+    public static function about() : string
+    {
+        return 'Changes a service\'s retention, daily quota, filter level or redaction rules; only what is given changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.';
+    }
+
+    /**
+     * What Sediment::Tools::UpdateServiceTool offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Tools::UpdateServiceToolMcp::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::UpdateServiceToolMcp::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Tools::UpdateServiceTool::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Tools::ServiceChangeArgsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $target = $payload->get<Sediment::Tools::UpdateServiceTool>();
+        $result = $target->handle($payload, mv $valueIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Tools::ListIngestTokensTool as an MCP tool.
+ */
+public struct ListIngestTokensToolMcp
+{
+    /**
+     * What MCP clients read of Sediment::Tools::ListIngestTokensTool unless the app says more.
+     */
+    public static function about() : string
+    {
+        return 'Every ingest token, newest first, one table row each: its id, name, service and when it was made. Never a token\'s text, which is shown once when it is made. Admins only.';
+    }
+
+    /**
+     * What Sediment::Tools::ListIngestTokensTool offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Tools::ListIngestTokensToolMcp::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Tools::ListIngestTokensTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":64,"description":"Only the tokens of this service; every service\'s when empty."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `id,service` (only these), `+expires_at`, `all`, or `?`."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: one table row a token) or `json`."}},"additionalProperties":false}'), Sediment::Tools::ListIngestTokensToolMcp::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Tools::ListIngestTokensTool::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Tools::TokensArgsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $target = $payload->get<Sediment::Tools::ListIngestTokensTool>();
+        $result = $target->handle($payload, mv $valueIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Tools::CreateIngestTokenTool as an MCP tool.
+ */
+public struct CreateIngestTokenToolMcp
+{
+    /**
+     * What MCP clients read of Sediment::Tools::CreateIngestTokenTool unless the app says more.
+     */
+    public static function about() : string
+    {
+        return 'Makes an ingest token: the credential a producer (an app, sediment-ingest, a logging client) sends its logs with, as exactly one service and able to do nothing else. Makes the service too when there is none of that name. Admins only, and only when the person asks for a token. The answer holds the token\'s text, shown only this once, with ready commands to send with it.';
+    }
+
+    /**
+     * What Sediment::Tools::CreateIngestTokenTool offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Tools::CreateIngestTokenToolMcp::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Tools::CreateIngestTokenTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":64,"minLength":1,"description":"The service it sends as (list_services); made, with the server\'s defaults, when there is none of that name."},"name":{"type":"string","maxLength":100,"description":"A name that says where it is used, like `shop-api prod` or `nightly import`; the service\'s name when empty."}},"required":["service"],"additionalProperties":false}'), Sediment::Tools::CreateIngestTokenToolMcp::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Tools::CreateIngestTokenTool::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Tools::NewTokenArgsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $target = $payload->get<Sediment::Tools::CreateIngestTokenTool>();
+        $result = $target->handle($payload, mv $valueIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Tools::RevokeIngestTokenTool as an MCP tool.
+ */
+public struct RevokeIngestTokenToolMcp
+{
+    /**
+     * What MCP clients read of Sediment::Tools::RevokeIngestTokenTool unless the app says more.
+     */
+    public static function about() : string
+    {
+        return 'Revokes an ingest token by its id (list_ingest_tokens): the producer using it gets 401 from its next batch, and nothing it sent before is touched. Admins only, and only when the person asks. Personal tokens and sign-ins are no ingest tokens and are refused.';
+    }
+
+    /**
+     * What Sediment::Tools::RevokeIngestTokenTool offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Tools::RevokeIngestTokenToolMcp::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Tools::RevokeIngestTokenTool', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"string","maxLength":100,"minLength":1,"description":"The token\'s id, as list_ingest_tokens shows it (not the token\'s text)."}},"required":["id"],"additionalProperties":false}'), Sediment::Tools::RevokeIngestTokenToolMcp::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Tools::RevokeIngestTokenTool::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Tools::TokenIdArgsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $target = $payload->get<Sediment::Tools::RevokeIngestTokenTool>();
         $result = $target->handle($payload, mv $valueIn);
         return nexus::Reply::of($payload, $result);
     }
@@ -2274,7 +2927,7 @@ public struct SearchLogsToolMcp
      */
     public static function about() : string
     {
-        return 'Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers events (time, service, severity, instance, trace, message, attrs), `next` for the following page, and `partial` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).';
+        return 'Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers a table of events (time, sev, service, instance, trace, message, attrs as `k=v`; a value every event shares is written once above it), then `next: cursor=…` for the following page and `partial:` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).';
     }
 
     /**
@@ -2285,7 +2938,7 @@ public struct SearchLogsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::SearchLogsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::SearchLogsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":1000,"description":"Service names, comma separated (list_services); every service you may read when empty."},"from":{"type":"string","description":"Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster."},"to":{"type":"string","description":"Newest event time (excluded), written like `from`."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"trace":{"type":"string","description":"Only events of this trace (a request id, job id or build id)."},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"q":{"type":"string","maxLength":500,"description":"A substring of the message or of a text attribute; case ignored unless `exact`."},"exact":{"type":"boolean"},"attrs":{"description":"Attribute filters as an object, `{\\"user\\": \\"42\\", \\"path\\": \\"/login\\"}`: each attribute\'s value written as text must equal the given text."},"limit":{"type":"integer","description":"Events per page, 1 to 500."},"cursor":{"type":"string","description":"`next` from the previous answer, for the following page."},"order":{"type":"string","description":"`desc` (newest first, the default) or `asc`."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply)."}},"additionalProperties":false}'), Sediment::Tools::SearchLogsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2315,7 +2968,7 @@ public struct ServiceStatsToolMcp
      */
     public static function about() : string
     {
-        return 'One service\'s numbers per day (UTC), newest first: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention. Days without traffic are left out.';
+        return 'One service\'s numbers per day (UTC), newest first, one table row a day: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention; the totals above the table. Days without traffic are left out.';
     }
 
     /**
@@ -2326,7 +2979,7 @@ public struct ServiceStatsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ServiceStatsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ServiceStatsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"days":{"type":"integer","description":"How many days back, 1 to 90."}},"required":["service"],"additionalProperties":false}'), Sediment::Tools::ServiceStatsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ServiceStatsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"days":{"type":"integer","description":"How many days back, 1 to 90."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `day,events` (only these), `+redactions,-raw_bytes`, `all` (the default), or `?` for the field names there are."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: one table row a day) or `json`."}},"required":["service"],"additionalProperties":false}'), Sediment::Tools::ServiceStatsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2367,7 +3020,7 @@ public struct TailRecentToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::TailRecentToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"limit":{"type":"integer","description":"How many, 1 to 500."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::TailRecentTool', nexus::mcp::Schema::of('{"type":"object","properties":{"service":{"type":"string","description":"Service names, comma separated; every service you may read when empty."},"sev":{"type":"string","description":"The least severity: trace, debug, info, warn, error or fatal."},"q":{"type":"string","description":"A substring of the message or of a text attribute, case ignored."},"trace":{"type":"string"},"instance":{"type":"string","maxLength":1000,"description":"Instances (hosts) to keep, comma separated: an event\'s `instance`. Every instance when empty."},"limit":{"type":"integer","description":"How many, 1 to 500."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply)."}},"additionalProperties":false}'), Sediment::Tools::TailRecentToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2499,11 +3152,17 @@ public function generated(nexus::Generated $g) : void
     });
     $g->name<Sediment::Tools::GetTraceTool>('Sediment::Tools::GetTraceTool');
     $g->name<Sediment::Tools::ListServicesTool>('Sediment::Tools::ListServicesTool');
+    $g->name<Sediment::Tools::CreateServiceTool>('Sediment::Tools::CreateServiceTool');
+    $g->name<Sediment::Tools::UpdateServiceTool>('Sediment::Tools::UpdateServiceTool');
+    $g->name<Sediment::Tools::ListIngestTokensTool>('Sediment::Tools::ListIngestTokensTool');
+    $g->name<Sediment::Tools::CreateIngestTokenTool>('Sediment::Tools::CreateIngestTokenTool');
+    $g->name<Sediment::Tools::RevokeIngestTokenTool>('Sediment::Tools::RevokeIngestTokenTool');
     $g->name<Sediment::Tools::SearchLogsTool>('Sediment::Tools::SearchLogsTool');
     $g->name<Sediment::Tools::ServiceStatsTool>('Sediment::Tools::ServiceStatsTool');
     $g->name<Sediment::Tools::TailRecentTool>('Sediment::Tools::TailRecentTool');
     $g->name<Sediment::Actions::Admin::TokenJson>('Sediment::Actions::Admin::TokenJson');
     $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
+    $g->name<Sediment::Actions::Admin::ServiceEdit>('Sediment::Actions::Admin::ServiceEdit');
     $g->name<Sediment::Actions::Admin::Access>('Sediment::Actions::Admin::Access');
     $g->name<Sediment::Actions::Services::Seen>('Sediment::Actions::Services::Seen');
     $g->name<Sediment::Actions::Services::Volume>('Sediment::Actions::Services::Volume');
@@ -2587,6 +3246,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
     $g->name<Sediment::Lifecycle::Retire>('Sediment::Lifecycle::Retire');
     $g->name<Sediment::Metrics::Metrics>('Sediment::Metrics::Metrics');
+    $g->name<Sediment::Middleware::AdminToolGate>('Sediment::Middleware::AdminToolGate');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');
     $g->name<Sediment::Middleware::RequireProducer>('Sediment::Middleware::RequireProducer');
     $g->name<Sediment::Middleware::Caller>('Sediment::Middleware::Caller');
@@ -2644,6 +3304,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Services::Keys>('Sediment::Services::Keys');
     $g->name<Sediment::Services::User>('Sediment::Services::User');
     $g->name<Sediment::Services::Users>('Sediment::Services::Users');
+    $g->name<Sediment::Shape::Fields>('Sediment::Shape::Fields');
+    $g->name<Sediment::Shape::Shaped>('Sediment::Shape::Shaped');
+    $g->name<Sediment::Shape::Shaper>('Sediment::Shape::Shaper');
+    $g->name<Sediment::Shape::Toon>('Sediment::Shape::Toon');
+    $g->name<Sediment::Shape::Views>('Sediment::Shape::Views');
     $g->name<Sediment::Store::BlockHeader>('Sediment::Store::BlockHeader');
     $g->name<Sediment::Store::Block>('Sediment::Store::Block');
     $g->name<Sediment::Store::Blocks>('Sediment::Store::Blocks');
@@ -2662,10 +3327,19 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Tail::TailState>('Sediment::Tail::TailState');
     $g->name<Sediment::Tail::Ring>('Sediment::Tail::Ring');
     $g->name<Sediment::Tools::NoArgs>('Sediment::Tools::NoArgs');
+    $g->name<Sediment::Tools::ServicesArgs>('Sediment::Tools::ServicesArgs');
     $g->name<Sediment::Tools::SearchArgs>('Sediment::Tools::SearchArgs');
     $g->name<Sediment::Tools::TraceArgs>('Sediment::Tools::TraceArgs');
     $g->name<Sediment::Tools::StatsArgs>('Sediment::Tools::StatsArgs');
     $g->name<Sediment::Tools::RecentArgs>('Sediment::Tools::RecentArgs');
+    $g->name<Sediment::Tools::NewServiceArgs>('Sediment::Tools::NewServiceArgs');
+    $g->name<Sediment::Tools::ServiceChangeArgs>('Sediment::Tools::ServiceChangeArgs');
+    $g->name<Sediment::Tools::TokensArgs>('Sediment::Tools::TokensArgs');
+    $g->name<Sediment::Tools::NewTokenArgs>('Sediment::Tools::NewTokenArgs');
+    $g->name<Sediment::Tools::TokenIdArgs>('Sediment::Tools::TokenIdArgs');
+    $g->name<Sediment::Tools::EventTable>('Sediment::Tools::EventTable');
+    $g->name<Sediment::Tools::Manage>('Sediment::Tools::Manage');
+    $g->name<Sediment::Tools::ServiceNames>('Sediment::Tools::ServiceNames');
     $g->name<Sediment::Web::Asset>('Sediment::Web::Asset');
     $g->name<Sediment::Web::Assets>('Sediment::Web::Assets');
     $g->name<Sediment::Web::Static>('Sediment::Web::Static');
@@ -2961,6 +3635,11 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Web::ServeAsset>(Sediment::Actions::Web::ServeAssetDispatch::offer());
     $o->add<Sediment::Tools::GetTraceTool>(Sediment::Tools::GetTraceToolMcp::offer());
     $o->add<Sediment::Tools::ListServicesTool>(Sediment::Tools::ListServicesToolMcp::offer());
+    $o->add<Sediment::Tools::CreateServiceTool>(Sediment::Tools::CreateServiceToolMcp::offer());
+    $o->add<Sediment::Tools::UpdateServiceTool>(Sediment::Tools::UpdateServiceToolMcp::offer());
+    $o->add<Sediment::Tools::ListIngestTokensTool>(Sediment::Tools::ListIngestTokensToolMcp::offer());
+    $o->add<Sediment::Tools::CreateIngestTokenTool>(Sediment::Tools::CreateIngestTokenToolMcp::offer());
+    $o->add<Sediment::Tools::RevokeIngestTokenTool>(Sediment::Tools::RevokeIngestTokenToolMcp::offer());
     $o->add<Sediment::Tools::SearchLogsTool>(Sediment::Tools::SearchLogsToolMcp::offer());
     $o->add<Sediment::Tools::ServiceStatsTool>(Sediment::Tools::ServiceStatsToolMcp::offer());
     $o->add<Sediment::Tools::TailRecentTool>(Sediment::Tools::TailRecentToolMcp::offer());

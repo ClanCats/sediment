@@ -1,25 +1,31 @@
 namespace Sediment::Providers;
 
 use container::Container;
+use Sediment::Auth::CatalogTokens;
 use Sediment::Catalog::Catalog;
+use Sediment::Middleware::AdminToolGate;
 use Sediment::Query::Search;
-use Sediment::Services::Directory;
+use Sediment::Services::{Directory, Keys, Users};
 use Sediment::Tail::TailFeed;
-use Sediment::Tools::{GetTraceTool, ListServicesTool, SearchLogsTool, ServiceStatsTool, TailRecentTool};
+use Sediment::Tools::{CreateIngestTokenTool, CreateServiceTool, GetTraceTool, ListIngestTokensTool, ListServicesTool, RevokeIngestTokenTool, SearchLogsTool, ServiceStatsTool, TailRecentTool, UpdateServiceTool};
 
 /**
- * The logs as read-only MCP tools at `/mcp`, for Claude and other assistants, behind the same
- * users and scopes as the web UI (a reader limited to some services sees only those).
+ * The logs as MCP tools at `/mcp`, for Claude and other assistants, behind the same users and
+ * scopes as the web UI: a reader limited to some services sees only those, and only admins get
+ * the tools that manage services and ingest tokens (`AdminToolGate`).
  */
 public class McpProvider : nexus::Provider
 {
     /**
      * What the MCP server tells the model in `initialize`.
      */
-    public const string INSTRUCTIONS = 'sediment keeps the logs of our services. Start with list_services for the service names. search_logs finds stored events by service, time window, least severity, trace, attributes and a substring (newest first, paged with next); narrow windows like from=15m or 2h answer fastest, and a page may say partial when a budget stopped the scan. Trace and attribute filters (attrs {"campaign": 58397}, {"user": 42}, {"order": 85492}) are cheap over long windows: blocks that cannot hold the value are skipped. get_trace shows every event of one request, job or build (its trace id, from any event) oldest first, over all time. tail_recent shows what arrived in the last seconds, before it is searchable. service_stats gives a service\'s daily volume, compression and refusals. Everything is read-only.';
+    public const string INSTRUCTIONS = 'sediment keeps the logs of our services. Nothing here deletes events or services or sends anything to a producer. Start with list_services for the service names. search_logs finds stored events by service, time window, least severity, trace, attributes and a substring (newest first, paged with cursor); narrow windows like from=15m or 2h answer fastest. Trace and attribute filters (attrs {"campaign": 58397}, {"user": 42}, {"order": 85492}) are cheap over long windows: blocks that cannot hold the value are skipped. get_trace shows every event of one request, job or build (its trace id, from any event) oldest first, over all time. tail_recent shows what arrived in the last seconds, before it is searchable. service_stats gives a service\'s daily volume, compression and refusals. Answers are compact text: `key: value` lines, then a table whose header `events[50|]{time|message|attrs}:` names the `|`-separated columns; a value every row shares (day, service, instance, sev, trace) is written once above the table instead, times are UTC, attrs are `k=v` pairs (text with spaces in JSON quotes), and empty fields are left out. Below the table, `next: cursor=…` means there is more (pass it as cursor), `partial:` that a budget stopped the scan, `cut:` that long text was cut at 2000 bytes (full=true gives it whole). `fields` picks what is shown: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer), `all`, or `?` for the names there are; format=json answers the whole JSON instead, which is much longer. Admins also get create_service, update_service, create_ingest_token, list_ingest_tokens and revoke_ingest_token, to set up producers: use them only when the person asks, and hand a new token to them as a secret.';
 
     public function register(nexus::App $app) : void
     {
+        $app->bind<AdminToolGate>(shared: (Container $c) => AdminToolGate($c->get<nexus::auth::Guards>(), $c->get<nexus::mcp::Tools>(), $c->get<Users>()));
+        $app->middleware<AdminToolGate>();
+
         $app->bindTool<SearchLogsTool>((Container $c) => SearchLogsTool($c->get<Search>(), $c->get<Directory>()))
             ->offer('search_logs', title: 'Search logs', readOnly: true);
         $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>()))
@@ -30,5 +36,17 @@ public class McpProvider : nexus::Provider
             ->offer('service_stats', title: 'Show a service\'s daily numbers', readOnly: true);
         $app->bindTool<TailRecentTool>((Container $c) => TailRecentTool($c->get<TailFeed>(), $c->get<Directory>()))
             ->offer('tail_recent', title: 'Show the newest events', readOnly: true);
+
+        // admins only: RequireAdmin on each, and AdminToolGate keeps them out of others' lists
+        $app->bindTool<CreateServiceTool>((Container $c) => CreateServiceTool($c->get<Directory>()))
+            ->offer('create_service', title: 'Create a service', destructive: false);
+        $app->bindTool<UpdateServiceTool>((Container $c) => UpdateServiceTool($c->get<Directory>()))
+            ->offer('update_service', title: 'Change a service', destructive: false, idempotent: true);
+        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<CatalogTokens>(), $c->get<Directory>()))
+            ->offer('list_ingest_tokens', title: 'List ingest tokens', readOnly: true);
+        $app->bindTool<CreateIngestTokenTool>((Container $c) => CreateIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
+            ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
+        $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<CatalogTokens>(), $c->get<Directory>()))
+            ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
     }
 }

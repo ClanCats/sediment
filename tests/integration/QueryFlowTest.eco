@@ -173,10 +173,10 @@ test mcp_tools_refuse_what_they_cannot_answer
     int64 $last = $w->send('{"events":[{"t":"2026-12-01T10:00:00Z","msg":"traced","trace":"t1"}]}')->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     // list_services names what the caller sees
-    json::Value $listed = Q::tool($w, $w->api, 'list_services', '{}');
+    json::Value $listed = Q::tool($w, $w->api, 'list_services', '{"format":"json"}');
     expect(json::dump($listed)->contains('"billing"'))->yes();
     ecotest::http::Api $r = $w->app->api()->bearer($token);
-    string $theirs = json::dump(Q::tool($w, $r, 'list_services', '{}'));
+    string $theirs = json::dump(Q::tool($w, $r, 'list_services', '{"format":"json"}'));
     expect($theirs->contains('"web"'))->yes();
     expect($theirs->contains('"billing"'))->no();
     // search_logs
@@ -185,8 +185,8 @@ test mcp_tools_refuse_what_they_cannot_answer
     expect((Q::tool($w, $w->api, 'search_logs', '{"from":"yesterday"}')->get('error')?->asStr() ?? '')->contains('is not a time'))->yes();
     expect((Q::tool($w, $r, 'search_logs', '{"service":"billing"}')->get('error')?->asStr() ?? '')->contains('may not read'))->yes();
     // get_trace: narrowed around a time, or refused for a bad one
-    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-01T10:10:00Z","window":"1h"}')->get('events') ?? json::arr()))->is('traced');
-    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-03T10:00:00Z","window":"1h"}')->get('events') ?? json::arr()))->is('');
+    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-01T10:10:00Z","window":"1h","format":"json"}')->get('events') ?? json::arr()))->is('traced');
+    expect(Q::of(Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"2026-12-03T10:00:00Z","window":"1h","format":"json"}')->get('events') ?? json::arr()))->is('');
     expect((Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","at":"someday"}')->get('error')?->asStr() ?? '')->contains("'at' is not a time"))->yes();
     expect((Q::tool($w, $w->api, 'get_trace', '{"trace":"t1","window":"long"}')->get('error')?->asStr() ?? '')->contains("'window' is a span"))->yes();
     // service_stats

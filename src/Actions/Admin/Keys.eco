@@ -42,17 +42,30 @@ public class ListKeys : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        json::Value $out = try ListKeys::all($this->tokens, $this->directory, 0);
+        return .ok(nexus::Response(json: json::object(['keys' => $out])));
+    }
+
+    /**
+     * Every ingest token, newest first, with its service's name; only service `$service`'s unless
+     * it is 0. What `GET /v1/admin/keys` and the MCP tool `list_ingest_tokens` answer.
+     */
+    public static function all(CatalogTokens $tokens, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $tokens->list();
         json::Value $out = json::arr();
         foreach ($all as const &$t) {
             int64 $sid = guard Subject::parse($t->subject)->service() else {
                 continue;
             };
+            if ($service != 0 && $sid != $service) {
+                continue;
+            }
             json::Value $o = TokenJson::of($t);
-            $o['service'] = $this->directory->nameOf($sid);
+            $o['service'] = $directory->nameOf($sid);
             $out[] = $o;
         }
-        return .ok(nexus::Response(json: json::object(['keys' => $out])));
+        return .ok($out);
     }
 }
 
@@ -96,13 +109,23 @@ public class RevokeKey : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
     {
-        $t = guard $this->tokens->find($id)->or(null) else {
+        try RevokeKey::revoke($this->tokens, $id);
+        return .ok(nexus::Response::noContent());
+    }
+
+    /**
+     * Removes ingest token `$id`, the one it was before; a personal token or a sign-in is no
+     * ingest token and stays.
+     */
+    public static function revoke(CatalogTokens $tokens, const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
+    {
+        $t = guard $tokens->find($id)->or(null) else {
             return .error(.notFound("token {$id}"));
         };
         if (Subject::parse($t->subject)->service() == null) {
             return .error(.notFound("ingest token {$id}"));
         }
-        try $this->tokens->remove($id);
-        return .ok(nexus::Response::noContent());
+        try $tokens->remove($id);
+        return .ok($t);
     }
 }

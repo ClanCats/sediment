@@ -1,0 +1,147 @@
+namespace Sediment::Middleware;
+
+use Sediment::Services::{User, Users};
+
+/**
+ * Keeps the tools that manage services and ingest tokens (`ADMIN`) to admins: anyone else gets a
+ * `tools/list` without them, a `tools/call` of one refused before it runs, and an `initialize`
+ * whose instructions say they read only. `RequireAdmin` on each of those tools refuses them too;
+ * this gate only keeps a reader's assistant from seeing tools it may never call. An admin, and
+ * every other request, goes on untouched.
+ *
+ * It wraps every request (nexus-mcp's endpoint lists the same tools to everybody) and steps in at
+ * `POST /mcp` only.
+ */
+#[atomic]
+public class AdminToolGate : nexus::Middleware
+{
+    /**
+     * What `initialize` adds to the instructions of someone who is no admin.
+     */
+    public const string SAID = ' You may read logs only: creating and changing services and ingest tokens needs an admin, and those tools are not offered here.';
+
+    private nexus::auth::Guards $guards;
+    private nexus::mcp::Tools $tools;
+    private Users $users;
+
+    public constructor(nexus::auth::Guards $guards, nexus::mcp::Tools $tools, Users $users)
+    {
+        $this->guards = $guards;
+        $this->tools = $tools;
+        $this->users = $users;
+    }
+
+    /**
+     * The tools only admins may call.
+     */
+    public static function admin() : array<string>
+    {
+        return ['create_service', 'update_service', 'list_ingest_tokens', 'create_ingest_token', 'revoke_ingest_token'];
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
+    {
+        if ($payload->request->method != nexus::Method::post || $payload->request->path != '/mcp') {
+            return $next->run($payload);
+        }
+        nexus::mcp::Call $call = guard nexus::mcp::Call::parse($payload->request->body) else {
+            return $next->run($payload);
+        };
+        if ($call->silent || ($call->method != 'initialize' && $call->method != 'tools/list' && $call->method != 'tools/call')) {
+            return $next->run($payload);
+        }
+        // no caller, or one the guards refuse: the endpoint answers the 401
+        nexus::auth::Identity? $found = guard $this->guards->identify($payload) else {
+            return $next->run($payload);
+        };
+        nexus::auth::Identity $id = guard $found else {
+            return $next->run($payload);
+        };
+        if ($this->isAdmin($id)) {
+            return $next->run($payload);
+        }
+        if ($call->method == 'tools/list') {
+            return nexus::mcp::Answer::result($call->id, $this->listing());
+        }
+        if ($call->method == 'tools/call') {
+            string $name = nexus::mcp::Call::text($call->params, 'name');
+            if (AdminToolGate::guarded($name)) {
+                // a tool error, which the model reads, rather than a protocol error
+                nexus::mcp::Content $c = nexus::mcp::Content();
+                $c->text("{$name} manages services and tokens and needs an admin; ask one to do it");
+                $c->failed();
+                return nexus::mcp::Answer::result($call->id, $c->result());
+            }
+            return $next->run($payload);
+        }
+        nexus::Response $res = $next->run($payload);
+        return AdminToolGate::introduced($res);
+    }
+
+    /**
+     * Whether `$id` is a user with the admin role; an ingest token or an unknown subject is not.
+     */
+    private function isAdmin(const nexus::auth::Identity& $id) : bool
+    {
+        User? $u = $this->users->bySubject($id->subject)->or(null);
+        User $user = guard $u else {
+            return false;
+        };
+        return $user->admin();
+    }
+
+    /**
+     * Whether tool `$name` is one only admins may call.
+     */
+    public static function guarded(const string& $name) : bool
+    {
+        foreach (AdminToolGate::admin() as const &$a) {
+            if ($a == $name) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The `tools/list` result of someone who is no admin: every other tool, in the order they
+     * were offered.
+     */
+    public const function listing() : json::Value
+    {
+        json::Value $list = json::arr();
+        foreach ($this->tools->all() as const &$t) {
+            if (!AdminToolGate::guarded($t->name)) {
+                $list[] = $t->entry();
+            }
+        }
+        json::Value $o = json::object();
+        $o['tools'] = mv $list;
+        return $o;
+    }
+
+    /**
+     * `$res`, an `initialize` answer, with `SAID` added to its instructions; any other answer as
+     * it is.
+     */
+    internal static function introduced(nexus::Response $res) : nexus::Response
+    {
+        if ($res->status != 200) {
+            return $res;
+        }
+        json::Value $doc = guard json::parse($res->body) else {
+            return $res;
+        };
+        json::Value $result = guard $doc->get('result') else {
+            return $res;
+        };
+        if (!$result->isObject()) {
+            return $res;
+        }
+        string $said = $result->get('instructions')?->asStr() ?? '';
+        $said->append(AdminToolGate::SAID);
+        $result['instructions'] = json::str($said);
+        $doc['result'] = mv $result;
+        return nexus::Response(json: $doc);
+    }
+}

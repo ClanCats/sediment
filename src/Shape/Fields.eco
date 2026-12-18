@@ -1,0 +1,183 @@
+namespace Sediment::Shape;
+
+/**
+ * Which fields of an answer reach the caller, read from a `fields` string: names separated by
+ * commas, a dotted path for a field inside another (`attrs.user`), `all` for every field that
+ * is not empty, `*` for the whole answer as JSON (what `format=json` gives), `?` for the names of
+ * the fields only. `+name` and `-name` add to or take from what is shown without one; a list
+ * without any sign replaces it. Names are never checked against a list: a name no item has is
+ * reported back instead.
+
+ */
+public struct Fields
+{
+    /**
+     * The answer as it came: nothing left out, cut or dropped.
+     */
+    public bool $raw = false;
+
+    /**
+     * Only the names of the fields, with how many items fill each.
+     */
+    public bool $names = false;
+
+    /**
+     * Every field that is not empty, except the excluded ones.
+     */
+    public bool $all = false;
+
+    /**
+     * The paths kept, each whole (never cut); with `all` they only keep their text whole.
+     */
+    public array<string> $include = [];
+
+    /**
+     * The paths left out.
+     */
+    public array<string> $exclude = [];
+
+    /**
+     * The paths the caller named, reported when no item has them.
+     */
+    public array<string> $asked = [];
+
+    /**
+     * What `$given` asks for, on top of the tool's default `$view` (a fields string of the same
+     * grammar) when it only adds or takes away, else instead of it.
+     */
+    public static function read(string? $given, const string& $view) : Fields
+    {
+        string $text = str::trim($given ?? '');
+        array<string> $tokens = Fields::tokens($text);
+        bool $signed = true;
+        foreach ($tokens as const &$t) {
+            if (!$t->starts('+') && !$t->starts('-')) {
+                $signed = false;
+            }
+        }
+        Fields $f = Fields();
+        if (!$signed) {
+            $f = Fields::parse($text, true);
+        } else {
+            $f = Fields::parse($view, false);
+            foreach ($tokens as const &$t) {
+                string $path = Fields::rest($t, 1);
+                if ($t->starts('+')) {
+                    Fields::drop($f->exclude, $path);
+                    $f->include[] = $path;
+                    $f->asked[] = $path;
+                } else {
+                    Fields::drop($f->include, $path);
+                    $f->exclude[] = $path;
+                }
+            }
+        }
+        return $f;
+    }
+
+    /**
+     * The fields `$text` names on its own; with `$asked` its plain names count as the caller's.
+     */
+    private static function parse(const string& $text, bool $asked) : Fields
+    {
+        Fields $f = Fields();
+        foreach (Fields::tokens($text) as const &$t) {
+            if ($t == '*') {
+                $f->raw = true;
+            } else if ($t == '?') {
+                $f->names = true;
+            } else if ($t == 'all') {
+                $f->all = true;
+            } else if ($t->starts('-')) {
+                $f->exclude[] = Fields::rest($t, 1);
+            } else {
+                string $path = $t;
+                if ($t->starts('+')) {
+                    $path = Fields::rest($t, 1);
+                }
+                $f->include[] = $path;
+                if ($asked) {
+                    $f->asked[] = $path;
+                }
+            }
+        }
+        return $f;
+    }
+
+    /**
+     * The trimmed, non-empty pieces of `$text` between commas.
+     */
+    private static function tokens(const string& $text) : array<string>
+    {
+        array<string> $out = [];
+        foreach (str::split($text, ',') as const &$piece) {
+            string $t = string(str::trim(string($piece)));
+            if (!$t->empty() && $t != '+' && $t != '-') {
+                $out[] = $t;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Takes `$path` out of `$paths`.
+     */
+    private static function drop(array<string>& $paths, const string& $path) : void
+    {
+        array<string> $kept = [];
+        foreach ($paths as const &$p) {
+            if ($p != $path) {
+                $kept[] = $p;
+            }
+        }
+        $paths = $kept;
+    }
+
+    /**
+     * The paths of `$paths` below `$key`, without it: `campaigns.name` below `campaigns` is
+     * `name`.
+     */
+    public static function below(const array<string>& $paths, const string& $key) : array<string>
+    {
+        array<string> $out = [];
+        string $prefix = "{$key}.";
+        foreach ($paths as const &$p) {
+            if ($p->starts($prefix)) {
+                $out[] = Fields::rest($p, $prefix->size());
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * `$key` below the path `$at`, dotted.
+     */
+    public static function path(const string& $at, const string& $key) : string
+    {
+        if ($at->empty()) {
+            return $key;
+        }
+        return "{$at}.{$key}";
+    }
+
+    /**
+     * `$s` from byte `$from` on.
+     */
+    private static function rest(const string& $s, usize $from) : string
+    {
+        return string($s->sub($from, $s->size() - $from));
+    }
+
+    /**
+     * Whether `$paths` holds `$key` itself.
+     */
+    public static function names(const array<string>& $paths, const string& $key) : bool
+    {
+        foreach ($paths as const &$p) {
+            if ($p == $key) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

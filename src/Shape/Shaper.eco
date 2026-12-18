@@ -1,0 +1,205 @@
+namespace Sediment::Shape;
+
+/**
+ * Cuts an answer down to the fields asked for; a path through a list reaches every item. Empty
+ * fields (null, "", [] and {}) are left out, `false` and `0` stay; an item of a list always
+ * stays. Text longer than `clip` bytes is cut unless the caller named its field (a field the
+ * view names is cut like any other). A field the caller named, or every field with `whole`, is
+ * shown as it is, empty or not. Nothing is changed in place: the answer may be shared.
+ */
+public struct Shaper
+{
+    /**
+     * Cut text longer than this many bytes; 0 keeps it whole.
+     */
+    public usize $clip = 0;
+
+    /**
+     * Show every value as it is, empty ones too, nothing cut: for answers read whole, like a new
+     * ingest token and the commands that use it.
+     */
+    public bool $whole = false;
+
+    /**
+     * The paths whose text was cut, each once.
+     */
+    public array<string> $clipped = [];
+
+    /**
+     * How many values were cut, over all paths.
+     */
+    public usize $cuts = 0;
+
+    /**
+     * The paths the caller named, shown whole.
+     */
+    private array<string> $asked = [];
+
+    /**
+     * `$v` with only the fields of `$f`: what `include` names (whole), everything else too with
+     * `all`, never what `exclude` names.
+     */
+    public function project(const json::Value& $v, const Fields& $f) : json::Value
+    {
+        $this->asked = $f->asked;
+        return $this->walk($v, $f->include, $f->exclude, $f->all, $this->whole, '');
+    }
+
+    private function walk(const json::Value& $v, const array<string>& $include, const array<string>& $exclude, bool $all, bool $whole, const string& $at) : json::Value
+    {
+        if ($v->isArray()) {
+            // every item stays, so a list keeps its length and a tuple its places
+            json::Value $list = json::arr();
+            foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+                $list[] = $this->walk($item, $include, $exclude, $all, $whole, $at);
+            }
+            return $list;
+        }
+        if ($v->isObject()) {
+            json::Value $out = json::object();
+            foreach ($v->keys() as const &$key) {
+                if (Fields::names($exclude, $key)) {
+                    continue;
+                }
+                bool $named = $whole || Fields::names($include, $key);
+                array<string> $deeper = Fields::below($include, $key);
+                if (!$named && !$all && $deeper->empty()) {
+                    continue;
+                }
+                json::Value $inner = $v->get($key) ?? json::nil();
+                array<string> $skip = Fields::below($exclude, $key);
+                string $path = Fields::path($at, $key);
+                bool $keep = $whole || Fields::names($this->asked, $path);
+                json::Value $kept = $this->walk($inner, $deeper, $skip, $all || $named, $keep, $path);
+                if ($keep || !Shaper::hollow($kept)) {
+                    $out[$key] = $kept;
+                }
+            }
+            return $out;
+        }
+        if ($v->isStr() && !$whole && $this->clip > 0) {
+            string $text = $v->asStr() ?? '';
+            if ($text->size() > $this->clip) {
+                usize $cut = str::boundary($text, $this->clip);
+                usize $dropped = $text->size() - $cut;
+                string $kept = string($text->sub(0, $cut));
+                $kept->append("…[+{$dropped} bytes]");
+                if (!Fields::names($this->clipped, $at)) {
+                    $this->clipped[] = $at;
+                }
+                $this->cuts++;
+                return json::str($kept);
+            }
+        }
+        return $v->clone();
+    }
+
+    /**
+     * Every path in `$v` (through lists, `depth` levels deep) with how many of its items fill it:
+     * what `fields=?` answers.
+     */
+    public static function names(const json::Value& $v, usize $depth) : json::Value
+    {
+        json::Value $counts = json::object();
+        Shaper::count($v, '', $depth, $counts);
+        return $counts;
+    }
+
+    private static function count(const json::Value& $v, const string& $at, usize $depth, json::Value& $counts) : void
+    {
+        if ($v->isArray()) {
+            foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+                Shaper::count($item, $at, $depth, $counts);
+            }
+            return;
+        }
+        if (!$v->isObject()) {
+            return;
+        }
+        foreach ($v->keys() as const &$key) {
+            json::Value $inner = $v->get($key) ?? json::nil();
+            string $path = Fields::path($at, $key);
+            int64 $seen = $counts->get($path)?->asInt() ?? 0;
+            if (!Shaper::empty($inner)) {
+                $seen++;
+            }
+            $counts[$path] = json::int($seen);
+            bool $nested = $inner->isObject();
+            if ($inner->isArray()) {
+                foreach ($inner->asArray() ?? array<json::Value>() as const &$item) {
+                    if ($item->isObject()) {
+                        $nested = true;
+                    }
+                }
+            }
+            if ($nested && $depth > 1) {
+                Shaper::count($inner, $path, $depth - 1, $counts);
+            }
+        }
+    }
+
+    /**
+     * Whether any item of `$v` has the field at `$path`, even an empty one.
+     */
+    public static function has(const json::Value& $v, const string& $path) : bool
+    {
+        if ($v->isArray()) {
+            foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+                if (Shaper::has($item, $path)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!$v->isObject()) {
+            return false;
+        }
+        // keys are matched as project matches them, so a key holding a dot (`http.status`) counts
+        foreach ($v->keys() as const &$key) {
+            if ($key == $path) {
+                return true;
+            }
+            string $prefix = "{$key}.";
+            if ($path->starts($prefix)) {
+                string $rest = string($path->sub($prefix->size(), $path->size() - $prefix->size()));
+                if (Shaper::has($v->get($key) ?? json::nil(), $rest)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether `$v` says nothing: null, "", [] or {}.
+     */
+    public static function empty(const json::Value& $v) : bool
+    {
+        if ($v->isNull()) {
+            return true;
+        }
+        if ($v->isStr()) {
+            return ($v->asStr() ?? '')->empty();
+        }
+        if ($v->isArray() || $v->isObject()) {
+            return $v->count() == 0;
+        }
+        return false;
+    }
+
+    /**
+     * Whether `$v` says nothing even as a list: empty, or a list of items that say nothing.
+     */
+    private static function hollow(const json::Value& $v) : bool
+    {
+        if (!$v->isArray() || $v->count() == 0) {
+            return Shaper::empty($v);
+        }
+        foreach ($v->asArray() ?? array<json::Value>() as const &$item) {
+            if (!Shaper::hollow($item)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

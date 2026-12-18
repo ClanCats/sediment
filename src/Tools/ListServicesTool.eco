@@ -4,9 +4,10 @@ use Sediment::Actions::Services::ListServices;
 use Sediment::Catalog::Catalog;
 use Sediment::Middleware::Caller;
 use Sediment::Services::Directory;
+use Sediment::Shape::{Shaped, Shaper, Views};
 
 /**
- * The services you may read, with how many events each stored, raw and stored bytes, the compression ratio, retention and the newest event's time. Service names are what the other tools take.
+ * The services you may read, one table row each: name, retention_days (0: the server's default), quota_bytes_day (0: none), filter level, events stored, raw and stored bytes, the compression ratio, bytes expired by retention and the newest event's time. Service names are what the other tools take.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class ListServicesTool : nexus::mcp::Tool
@@ -20,10 +21,18 @@ public class ListServicesTool : nexus::mcp::Tool
         $this->catalog = $catalog;
     }
 
-    public function handle(nexus::Payload& $payload, NoArgs $in) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, ServicesArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
         $out = try ListServices::list($this->directory, $this->catalog, $c);
-        return .ok(nexus::Response(json: json::object(['services' => $out])));
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json(json::object(['services' => $out])));
+        }
+        string $notes = '';
+        if ($out->count() == 0) {
+            $notes = "no services yet: an admin makes one with create_service or create_ingest_token\n";
+        }
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'services', $out, Views::SERVICE, $in->fields, Shaper(Shaped::CLIP), $none, $none, $notes, 'name a field in fields to get it whole'));
     }
 }

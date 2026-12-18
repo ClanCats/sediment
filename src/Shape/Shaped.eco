@@ -1,0 +1,180 @@
+namespace Sediment::Shape;
+
+/**
+ * An answer as a tool gives it by default: the fields asked for (the view's when none were), as
+ * compact `Toon` text and only as text, never also as structured content, so a client reads it
+ * once. Header lines come first, then the list as a table, then the notes: the next page, what was
+ * cut, names asked for that no item has. `format=json` (or `fields=*`) skips all of this and
+ * answers the whole JSON the HTTP API gives (`Shaped::json`).
+ */
+public struct Shaped
+{
+    /**
+     * Text longer than this many bytes is cut, unless its field was named: the cut the log tools
+     * always made, so a page of 35 KB stack dumps does not fill a model's context.
+     */
+    public const usize CLIP = 2000;
+
+    /**
+     * Whether the caller asked for JSON: `format=json`, or `fields=*`.
+     */
+    public static function wantsJson(const string& $format, const string& $fields) : bool
+    {
+        return str::lower(string(str::trim($format))) == 'json' || string(str::trim($fields)) == '*';
+    }
+
+    /**
+     * `$doc` as JSON, structured content included: what the tools answered before they wrote text.
+     */
+    public static function json(const json::Value& $doc) : nexus::Response
+    {
+        return nexus::Response(json: $doc);
+    }
+
+    /**
+     * The list `$rows` under `$key`, below the lines of `$head`, cut to `$fields` on top of the
+     * fields string `$view` by `$sh`. A column of `$hoist` that holds the same value in every row
+     * (of two or more) is written once among the head lines instead (`service: billing`); an
+     * object in a column of `$inline` is one cell of `k=v` pairs. `$notes` (lines, each ending in
+     * a newline) follow the notes the shaping makes; `$whole` says how to get cut text whole.
+     */
+    public static function list(json::Value $head, const string& $key, const json::Value& $rows, const string& $view, const string& $fields, Shaper $sh, const array<string>& $hoist, const array<string>& $inline, const string& $notes, const string& $whole) : nexus::Response
+    {
+        Fields $f = Fields::read($fields, $view);
+        if ($f->names) {
+            return Shaped::names($rows);
+        }
+        json::Value $shaped = $sh->project($rows, $f);
+        if ($shaped->count() > 1) {
+            foreach ($hoist as const &$column) {
+                json::Value? $same = Shaped::same($shaped, $column);
+                if ($same != null) {
+                    $head[$column] = $same ?? json::nil();
+                    $shaped = Shaped::without($shaped, $column);
+                }
+            }
+        }
+        $head[$key] = $shaped;
+        string $text = Toon::inlined($head, $inline);
+        $text->append(Shaped::notes($sh, $f, $rows, $whole));
+        $text->append($notes);
+        return Shaped::text($text);
+    }
+
+    /**
+     * A single record, cut to `$fields` on top of `$view` by `$sh`, with `$notes` below.
+     */
+    public static function one(const json::Value& $doc, const string& $view, const string& $fields, Shaper $sh, const string& $notes) : nexus::Response
+    {
+        Fields $f = Fields::read($fields, $view);
+        if ($f->names) {
+            return Shaped::names($doc);
+        }
+        string $text = Toon::render($sh->project($doc, $f));
+        $text->append(Shaped::notes($sh, $f, $doc, 'name a field in fields to get it whole'));
+        $text->append($notes);
+        return Shaped::text($text);
+    }
+
+    /**
+     * Every field of `$doc` as it is, empty ones too, nothing cut, with `$notes` below: for
+     * answers read whole, like a new ingest token and the commands that send with it.
+     */
+    public static function whole(const json::Value& $doc, const string& $notes) : nexus::Response
+    {
+        Shaper $sh = Shaper(0, true);
+        string $text = Toon::render($sh->project($doc, Fields::read(null, 'all')));
+        $text->append($notes);
+        return Shaped::text($text);
+    }
+
+    /**
+     * What `fields=?` answers: each path with how many items fill it.
+     */
+    private static function names(const json::Value& $doc) : nexus::Response
+    {
+        json::Value $o = json::object();
+        $o['fields'] = Shaper::names($doc, 3);
+        string $text = Toon::render($o);
+        $text->append("each field with how many items fill it; name some with fields (`a,b.c`, `+a,-b`, `all`), or ask format=json for everything\n");
+        return Shaped::text($text);
+    }
+
+    /**
+     * The notes the shaping makes: what was cut, and what was asked for that no item has.
+     */
+    private static function notes(const Shaper& $sh, const Fields& $f, const json::Value& $given, const string& $whole) : string
+    {
+        string $out = '';
+        if (!$sh->clipped->empty()) {
+            string $paths = str::join($sh->clipped, ', ');
+            usize $n = $sh->cuts;
+            usize $at = $sh->clip;
+            string $values = 'values';
+            if ($n == 1) {
+                $values = 'value';
+            }
+            $out->append("cut: {$n} {$values} at {$at} bytes in {$paths} ({$whole})\n");
+        }
+        array<string> $missing = [];
+        foreach ($f->asked as const &$path) {
+            if (!Shaper::has($given, $path)) {
+                $missing[] = $path;
+            }
+        }
+        if (!$missing->empty()) {
+            string $names = str::join($missing, ', ');
+            $out->append("not in answer: {$names} (fields=? lists the fields there are)\n");
+        }
+        return $out;
+    }
+
+    /**
+     * The value every row of `$rows` holds in `$column`; null when one differs or lacks it.
+     */
+    private static function same(const json::Value& $rows, const string& $column) : json::Value?
+    {
+        json::Value? $first = null;
+        string $seen = '';
+        foreach ($rows->asArray() ?? array<json::Value>() as const &$row) {
+            json::Value $v = guard $row->get($column) else {
+                return null;
+            };
+            string $text = json::dump($v);
+            if ($first == null) {
+                $first = $v;
+                $seen = $text;
+            } else if ($text != $seen) {
+                return null;
+            }
+        }
+        return $first;
+    }
+
+    /**
+     * `$rows` without column `$column`.
+     */
+    private static function without(const json::Value& $rows, const string& $column) : json::Value
+    {
+        json::Value $out = json::arr();
+        foreach ($rows->asArray() ?? array<json::Value>() as const &$row) {
+            json::Value $o = json::object();
+            foreach ($row->keys() as const &$k) {
+                if ($k != $column) {
+                    $o[$k] = $row->get($k) ?? json::nil();
+                }
+            }
+            $out[] = $o;
+        }
+        return $out;
+    }
+
+    /**
+     * Text as a tool's only content. Not `nexus::Response(text:)`: that turns a body that reads as
+     * a JSON object into structured content as well, and the client would read the answer twice.
+     */
+    public static function text(const string& $text) : nexus::Response
+    {
+        return nexus::mcp::Content()->text($text)->response();
+    }
+}

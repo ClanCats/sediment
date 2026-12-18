@@ -9,6 +9,25 @@ public struct NoArgs
 }
 
 /**
+ * The services to list.
+ */
+#[nexus::input]
+public struct ServicesArgs
+{
+    /**
+     * Fields to show: `name,events` (only these), `+redact,-ratio` (more or fewer than the default name, settings and volume), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a service) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
  * A log search.
  */
 #[nexus::input]
@@ -78,6 +97,18 @@ public struct SearchArgs
      * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
      */
     public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
 }
 
 /**
@@ -113,6 +144,18 @@ public struct TraceArgs
      * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
      */
     public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
 }
 
 /**
@@ -131,6 +174,18 @@ public struct StatsArgs
      * How many days back, 1 to 90.
      */
     public int64 $days = 7;
+
+    /**
+     * Fields to show: `day,events` (only these), `+redactions,-raw_bytes`, `all` (the default), or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a day) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
 }
 
 /**
@@ -171,4 +226,143 @@ public struct RecentArgs
      * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
      */
     public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
+ * A new service, and its settings.
+ */
+#[nexus::input]
+public struct NewServiceArgs
+{
+    /**
+     * The service's name: 1 to 64 of a-z, 0-9, `.`, `-` and `_`, starting with a letter or digit, like `billing` or `shop-api`. Written in lower case.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $name;
+
+    /**
+     * Days its events are kept; 0 or none for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send, like `500000000` for 500 MB; 0 or none for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * How hard secrets are kept out of its events before its own rules apply: `off`, `quick` (the default: secret-looking keys) or `heavy` (also tokens inside text).
+     */
+    public string? $filter = null;
+
+    /**
+     * Redaction rules applied before events are stored, `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions.
+     */
+    public json::Value? $redact = null;
+}
+
+/**
+ * Changes to a service; only what is given changes.
+ */
+#[nexus::input]
+public struct ServiceChangeArgs
+{
+    /**
+     * The service's name (list_services).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $name;
+
+    /**
+     * Days its events are kept, 0 to 36500; 0 for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * `off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply.
+     */
+    public string? $filter = null;
+
+    /**
+     * Its redaction rules, replacing the ones it has: `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on.
+     */
+    public json::Value? $redact = null;
+}
+
+/**
+ * The ingest tokens to list.
+ */
+#[nexus::input]
+public struct TokensArgs
+{
+    /**
+     * Only the tokens of this service; every service's when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 64 }]
+    public string $service = '';
+
+    /**
+     * Fields to show: `id,service` (only these), `+expires_at`, `all`, or `?`.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a token) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
+ * A new ingest token.
+ */
+#[nexus::input]
+public struct NewTokenArgs
+{
+    /**
+     * The service it sends as (list_services); made, with the server's defaults, when there is none of that name.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $service;
+
+    /**
+     * A name that says where it is used, like `shop-api prod` or `nightly import`; the service's name when empty.
+     */
+    #[nexus::rule: { trim: true, max: 100 }]
+    public string $name = '';
+}
+
+/**
+ * One ingest token.
+ */
+#[nexus::input]
+public struct TokenIdArgs
+{
+    /**
+     * The token's id, as list_ingest_tokens shows it (not the token's text).
+     */
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string $id;
 }

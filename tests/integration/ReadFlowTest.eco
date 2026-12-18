@@ -214,18 +214,18 @@ test mcp_tools_answer_from_storage_and_from_the_tail
     $w = World();
     int64 $last = $w->send('{"events":[{"msg":"charge failed","level":"error","trace":"r7","attrs":{"user":42}},{"msg":"fine","trace":"r8"}]}')->get('last_seq')?->asInt() ?? 0;
     // the tail has them at once, before any block is published
-    json::Value $recent = tool($w->api, 'tail_recent', '{"sev":"error"}');
+    json::Value $recent = tool($w->api, 'tail_recent', '{"sev":"error","format":"json"}');
     json::Value $rs = (($recent->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
     expect($rs->asArray()?->count() ?? 0)->is(1 as usize);
     expect($w->settle('billing', $last))->yes();
-    json::Value $found = tool($w->api, 'search_logs', '{"attrs":{"user":42}}');
+    json::Value $found = tool($w->api, 'search_logs', '{"attrs":{"user":42},"format":"json"}');
     json::Value $fs = (($found->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
     expect($fs->asArray()?->count() ?? 0)->is(1 as usize);
     expect(($fs->at(0) ?? json::object())->get('message')?->asStr() ?? '')->is('charge failed');
-    json::Value $trace = tool($w->api, 'get_trace', '{"trace":"r8"}');
+    json::Value $trace = tool($w->api, 'get_trace', '{"trace":"r8","format":"json"}');
     json::Value $ts = (($trace->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr();
     expect($ts->asArray()?->count() ?? 0)->is(1 as usize);
-    json::Value $stats = tool($w->api, 'service_stats', '{"service":"billing"}');
+    json::Value $stats = tool($w->api, 'service_stats', '{"service":"billing","format":"json"}');
     expect((($stats->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events')?->asInt() ?? 0)->is(2 as int64);
     $w->stop();
 }
@@ -237,12 +237,12 @@ test mcp_tools_cut_long_messages_unless_asked_for_all
     string $long = str::repeat('x', 5000);
     int64 $last = $w->send("{\"events\":[{\"msg\":\"{$long}\",\"attrs\":{\"body\":\"{$long}\",\"user\":42}}]}")->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
-    json::Value $cut = tool($w->api, 'search_logs', '{"attrs":{"user":42}}');
+    json::Value $cut = tool($w->api, 'search_logs', '{"attrs":{"user":42},"format":"json"}');
     json::Value $e = ((($cut->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr())->at(0) ?? json::object();
     expect($e->get('message_bytes')?->asInt() ?? 0)->is(5000 as int64);
     expect(($e->get('message')?->asStr() ?? '')->size() < 2100)->yes();
     expect((($e->get('attrs') ?? json::object())->get('body')?->asStr() ?? '')->contains('[5000 bytes, ask with full]'))->yes();
-    json::Value $all = tool($w->api, 'search_logs', '{"attrs":{"user":42},"full":true}');
+    json::Value $all = tool($w->api, 'search_logs', '{"attrs":{"user":42},"full":true,"format":"json"}');
     json::Value $f = ((($all->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('events') ?? json::arr())->at(0) ?? json::object();
     expect(($f->get('message')?->asStr() ?? '')->size())->is(5000 as usize);
     expect($f->get('message_bytes') == null)->yes();
@@ -291,5 +291,177 @@ test a_text_search_skips_blocks_without_the_inner_words_of_its_needle
     json::Value $both = $w->api->get('/v1/events', query: $one_word)->status(200)->document();
     expect($both->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
     expect(($both->get('stats') ?? json::object())->get('skipped')?->asInt() ?? 0)->is(0 as int64);
+    $w->stop();
+}
+
+/**
+ * MCP tool `$name`'s text answer; dies when it also came as structured content, which a client
+ * would read twice.
+ */
+internal function text(ecotest::http::Api $api, const string& $name, const string& $args) : string
+{
+    json::Value $result = tool($api, $name, $args)->get('result') ?? json::object();
+    if ($result->get('structuredContent') != null) {
+        die('a text answer came as structured content too');
+    }
+    json::Value $first = ($result->get('content') ?? json::arr())->at(0) ?? json::object();
+    return $first->get('text')?->asStr() ?? '';
+}
+
+#[group: "integration"]
+test mcp_tools_answer_compact_text_by_default
+{
+    $w = World();
+    string $long = str::repeat('y', 3000);
+    int64 $last = $w->send("{\"events\":[{\"t\":\"2026-12-01T10:00:00Z\",\"msg\":\"charge failed\",\"level\":\"error\",\"trace\":\"r7\",\"attrs\":{\"user\":42,\"path\":\"/pay now\"}},{\"t\":\"2026-12-01T10:00:01.5Z\",\"msg\":\"{$long}\",\"level\":\"error\",\"trace\":\"r7\"}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    string $page = text($w->api, 'search_logs', '{"service":"billing","order":"asc"}');
+    string $cut = str::repeat('y', 2000);
+    // what every event shares is said once, above a table of what differs
+    string $want = "day: 2026-12-01\nservice: billing\ninstance: 127.0.0.1\nsev: error\ntrace: r7\nevents[2|]\{time|message|attrs}:\n  10:00:00|charge failed|user=42 path=\"/pay now\"\n  10:00:01.500|{$cut}…[+1000 bytes]|\ncut: 1 value at 2000 bytes in message (full=true gives them whole)\n";
+    expect($page->starts($want))->yes();
+    expect($page->contains('read: 1 of 1 blocks'))->yes();
+    // full, or naming the field, gives it whole
+    expect(text($w->api, 'search_logs', '{"service":"billing","full":true}')->contains('[+1000 bytes]'))->no();
+    expect(text($w->api, 'search_logs', '{"service":"billing","fields":"message"}')->contains('[+1000 bytes]'))->no();
+    // fields picks, adds and takes away; names nobody has are said
+    string $picked = text($w->api, 'search_logs', '{"service":"billing","order":"asc","fields":"time,attrs.user,nope"}');
+    expect($picked->contains("events[2|]\{time|attrs}:\n  10:00:00|user=42\n  10:00:01.500|\n"))->yes();
+    expect($picked->contains('not in answer: nope'))->yes();
+    expect(text($w->api, 'search_logs', '{"service":"billing","fields":"+seq,-attrs"}')->contains('{time|message|seq}'))->yes();
+    expect(text($w->api, 'search_logs', '{"service":"billing","fields":"?"}')->contains('attrs.user: 1'))->yes();
+    // the tail and a trace answer the same way
+    expect(text($w->api, 'tail_recent', '{"service":"billing"}')->contains('events[2|]'))->yes();
+    expect(text($w->api, 'get_trace', '{"trace":"r7"}')->contains('trace: r7'))->yes();
+    // an empty page says what to try; an unknown service names close ones
+    expect(text($w->api, 'search_logs', '{"service":"billing","q":"nothing like it"}')->contains('nothing matched'))->yes();
+    json::Value $typo = tool($w->api, 'search_logs', '{"service":"biling"}')->get('result') ?? json::object();
+    expect(json::dump($typo)->contains('close: billing'))->yes();
+    // the other tools write tables too
+    expect(text($w->api, 'list_services', '{}')->contains('services[1|]{name|'))->yes();
+    expect(text($w->api, 'service_stats', '{"service":"billing"}')->contains('days[1|]{day|events|'))->yes();
+    $w->stop();
+}
+
+/**
+ * The value of line `$key: value` in text answer `$text`; empty when there is none.
+ */
+internal function line(const string& $text, const string& $key) : string
+{
+    string $prefix = "{$key}: ";
+    foreach (str::lines($text) as const &$l) {
+        string $s = string($l);
+        if ($s->starts($prefix)) {
+            return string($s->sub($prefix->size(), $s->size() - $prefix->size()));
+        }
+    }
+    return '';
+}
+
+/**
+ * The text of MCP tool `$name`'s error; empty when it did not fail.
+ */
+internal function failure(ecotest::http::Api $api, const string& $name, const string& $args) : string
+{
+    json::Value $result = tool($api, $name, $args)->get('result') ?? json::object();
+    if (!($result->get('isError')?->asBool() ?? false)) {
+        return '';
+    }
+    return json::dump($result->get('content') ?? json::arr());
+}
+
+#[group: "integration"]
+test mcp_admins_set_up_services_and_ingest_tokens
+{
+    $w = World();
+    // a service with its settings, once, with a valid name and settings in range
+    string $made = text($w->api, 'create_service', '{"name":"Shop-API","retention_days":30,"filter":"heavy"}');
+    expect(line($made, 'name'))->is('shop-api');
+    expect(line($made, 'retention_days'))->is('30');
+    expect(line($made, 'filter'))->is('heavy');
+    expect($made->contains('next: create_ingest_token with service=shop-api'))->yes();
+    expect(failure($w->api, 'create_service', '{"name":"shop-api"}')->contains('already'))->yes();
+    expect(failure($w->api, 'create_service', '{"name":"shop api!"}')->contains('the input did not validate'))->yes();
+    // a refused setting leaves no service behind
+    expect(failure($w->api, 'create_service', '{"name":"later","retention_days":-1}')->contains('36500 days'))->yes();
+    expect(text($w->api, 'list_services', '{}')->contains('later'))->no();
+    // changes: only what is given, something must be, and a typo names the close service
+    expect(line(text($w->api, 'update_service', '{"name":"shop-api","quota_bytes_day":1000}'), 'quota_bytes_day'))->is('1000');
+    expect(failure($w->api, 'update_service', '{"name":"shop-api"}')->contains('give what to change'))->yes();
+    expect(failure($w->api, 'update_service', '{"name":"shop-apu","retention_days":5}')->contains('close: shop-api'))->yes();
+    // a token, shown once with commands that send with it, which work
+    string $issued = text($w->api, 'create_ingest_token', '{"service":"shop-api","name":"prod"}');
+    string $token = line($issued, 'token');
+    expect($token->starts('sed_'))->yes();
+    expect($issued->contains("curl: |\n  curl -X POST http://app/v1/ingest \\"))->yes();
+    expect($issued->contains("SEDIMENT_TOKEN={$token}"))->yes();
+    expect($issued->contains('shown only now'))->yes();
+    expect($issued->contains('made with the server'))->no();
+    ecotest::http::Api $producer = $w->app->api()->bearer($token);
+    $producer->post('/v1/ingest', json: '{"events":[{"msg":"hello"}]}')->status(200);
+    // a token for a service there is not yet makes it
+    expect(text($w->api, 'create_ingest_token', '{"service":"fresh"}')->contains("service fresh was made with the server's defaults"))->yes();
+    // listed without their text, one service's alone
+    string $listed = text($w->api, 'list_ingest_tokens', '{"service":"shop-api"}');
+    expect($listed->contains('tokens[1|]{id|name|created_at|service}:'))->yes();
+    expect($listed->contains('|prod|'))->yes();
+    expect($listed->contains($token))->no();
+    expect($listed->contains('fresh'))->no();
+    string $id = '';
+    json::Value $keys = ((tool($w->api, 'list_ingest_tokens', '{"format":"json"}')->get('result') ?? json::object())->get('structuredContent') ?? json::object())->get('keys') ?? json::arr();
+    foreach ($keys->asArray() ?? array<json::Value>() as const &$k) {
+        if (($k->get('name')?->asStr() ?? '') == 'prod') {
+            $id = $k->get('id')?->asStr() ?? '';
+        }
+    }
+    expect($id->empty())->no();
+    // revoked: the producer is refused from its next batch, and a second revoke says there is none
+    expect(line(text($w->api, 'revoke_ingest_token', "\{\"id\":\"{$id}\"}"), 'revoked'))->is($id);
+    $producer->post('/v1/ingest', json: '{"events":[{"msg":"again"}]}')->status(401);
+    expect(failure($w->api, 'revoke_ingest_token', "\{\"id\":\"{$id}\"}")->contains('there is no ingest token'))->yes();
+    $w->stop();
+}
+
+#[group: "integration"]
+test mcp_offers_the_admin_tools_to_admins_only
+{
+    $w = World();
+    string $token = reader($w);
+    ecotest::http::Api $r = $w->app->api()->bearer($token)->with('Accept', 'application/json, text/event-stream');
+    ecotest::http::Api $admin = $w->api->with('Accept', 'application/json, text/event-stream');
+    string $list = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}';
+    string $hello = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}';
+    $admin->post('/mcp', json: $list)->status(200)->has('create_ingest_token')->has('search_logs');
+    $admin->post('/mcp', json: $hello)->status(200)->lacks('You may read logs only');
+    // a reader's assistant never sees them, and calling one anyway is a tool error
+    $r->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_ingest_token')->lacks('list_ingest_tokens');
+    $r->post('/mcp', json: $hello)->status(200)->has('You may read logs only');
+    expect(failure($w->app->api()->bearer($token), 'create_ingest_token', '{"service":"web"}')->contains('needs an admin'))->yes();
+    expect(failure($w->app->api()->bearer($token), 'list_ingest_tokens', '{}')->contains('needs an admin'))->yes();
+    // nor does a producer's token
+    $w->ingest->with('Accept', 'application/json, text/event-stream')->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_service');
+    expect(failure($w->ingest, 'create_service', '{"name":"x"}')->empty())->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test mcp_text_answers_are_far_smaller_than_the_json
+{
+    $w = World();
+    array<string> $events = [];
+    int64 $i = 0;
+    while ($i < 30) {
+        int64 $sec = $i + 10;
+        $events[] = "\{\"t\":\"2026-12-01T10:00:{$sec}Z\",\"level\":\"warn\",\"msg\":\"slow query on orders took {$i}00ms\",\"trace\":\"req-{$i}\",\"attrs\":\{\"order\":{$sec}8397,\"user\":42,\"route\":\"/checkout\"}}";
+        $i++;
+    }
+    string $batch = str::join($events, ',');
+    int64 $last = $w->send("\{\"events\":[{$batch}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    string $small = text($w->api, 'search_logs', '{"service":"billing"}');
+    string $big = json::dump((tool($w->api, 'search_logs', '{"service":"billing","format":"json"}')->get('result') ?? json::object())->get('structuredContent') ?? json::object());
+    // 30 events: about 2.8 KB of text against 8.5 KB of JSON (which a client got twice before,
+    // as text and as structured content)
+    expect($small->size() * 3 < $big->size())->yes();
     $w->stop();
 }
