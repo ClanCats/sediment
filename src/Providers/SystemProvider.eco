@@ -1,12 +1,12 @@
 namespace Sediment::Providers;
 
-use container::Container;
 use Sediment::Actions::System::Health;
-use Sediment::Types::Alive;
 use Sediment::Transformers::HealthTransformer;
+use Sediment::Types::Alive;
+use container::Container;
 
 /**
- * Health and the server's own state.
+ * Whether the server answers.
  */
 public class SystemProvider : nexus::Provider
 {

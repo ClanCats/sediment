@@ -1,0 +1,37 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Auth::{CreateToken, ListTokens, Login, Me, RevokeToken};
+use Sediment::Middleware::{AdminToolGate, RequireAdmin, RequireUser};
+use Sediment::Services::{Directory, TokenService, Users};
+use Sediment::Transformers::{IssuedTokenTransformer, TokenTransformer, UserTransformer};
+use Sediment::Types::IssuedToken;
+use container::Container;
+
+/**
+ * Who is calling: signing in, who one is, personal tokens, the middleware that ask for a user or
+ * an admin, and the gate that keeps admin tools out of others' MCP tool lists.
+ */
+public class AuthProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bind<TokenService>(scoped: (Container $c) => TokenService($c->get<carbon::Session>()));
+        $app->bindTransformer<nexus::auth::StoredToken, TokenTransformer>(TokenTransformer($app->get<Directory>()));
+        $app->bindTransformer<IssuedToken, IssuedTokenTransformer>();
+        $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<Users>(), $c->get<TokenTransformer>()))
+            ->route([.get], '/v1/tokens');
+        $app->bindAction<CreateToken>((Container $c) => CreateToken($c->get<Users>(), $c->get<IssuedTokenTransformer>()))
+            ->route([.post], '/v1/tokens');
+        $app->bindAction<RevokeToken>((Container $c) => RevokeToken($c->get<Users>()))
+            ->route([.delete], '/v1/tokens/{id}');
+        $app->bind<RequireUser>(scoped: (Container $c) => RequireUser($c->get<nexus::auth::Guards>(), $c->get<Users>(), $c->get<Directory>()));
+        $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
+        $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>(), $c->get<IssuedTokenTransformer>()))
+            ->route([.post], '/v1/auth/login');
+        $app->bindAction<Me>((Container $c) => Me($c->get<UserTransformer>()))
+            ->route([.get], '/v1/me');
+        // admin tools carry RequireAdmin each; the gate also keeps them out of the tool list of others
+        $app->bind<AdminToolGate>(scoped: (Container $c) => AdminToolGate($c->get<nexus::auth::Guards>(), $c->get<nexus::mcp::Tools>(), $c->get<Users>()));
+        $app->middleware<AdminToolGate>();
+    }
+}

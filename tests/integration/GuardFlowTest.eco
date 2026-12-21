@@ -116,9 +116,9 @@ test bans_made_by_hand_are_in_the_blocklist_with_an_etag
     // a release changes the list, and its ETag
     json::Value $bans = $w->api->get('/v1/admin/guard/bans?kind=ip&q=198.51')->status(200)->document();
     int64 $range = ($bans->get('data') ?? json::arr())[0]->get('id')?->asInt() ?? 0;
-    $w->api->post("/v1/admin/guard/bans/{$range}/release", json: '{"note":"a partner"}')->status(200)->json('data.state', 'released')->json('data.release_reason', 'manual')->json('data.release_note', 'a partner');
-    $w->api->post("/v1/admin/guard/bans/{$range}/release", json: '{}')->status(409);
-    $w->api->post('/v1/admin/guard/bans/999999/release', json: '{}')->status(404);
+    $w->api->post("/v1/admin/guard/bans/{$range}/releases", json: '{"note":"a partner"}')->status(200)->json('data.state', 'released')->json('data.release_reason', 'manual')->json('data.release_note', 'a partner');
+    $w->api->post("/v1/admin/guard/bans/{$range}/releases", json: '{}')->status(409);
+    $w->api->post('/v1/admin/guard/bans/999999/releases', json: '{}')->status(404);
     ecotest::http::Reply $after = $w->api->with('If-None-Match', $etag)->get('/v1/guard/blocklist')->status(200);
     expect(Watch::body($after))->is("203.0.113.7\n");
     expect($after->capture(header: 'ETag') == $etag)->no();
@@ -193,15 +193,15 @@ test a_quiet_actor_is_released_and_keeps_its_history
 test the_allow_list_takes_actors_and_ranges_once
 {
     $w = World();
-    $w->api->post('/v1/admin/guard/allow', json: '{"value":"10.1.2.3/8","note":"office"}')->status(201)->json('data.value', '10.0.0.0/8');
-    $w->api->post('/v1/admin/guard/allow', json: '{"value":"10.0.0.0/8"}')->status(409);
-    $w->api->post('/v1/admin/guard/allow', json: '{"value":"nope"}')->status(422);
-    json::Value $doc = $w->api->get('/v1/admin/guard/allow')->status(200)->document()->get('data') ?? json::arr();
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.1.2.3/8","note":"office"}')->status(201)->json('data.value', '10.0.0.0/8');
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.0/8"}')->status(409);
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"nope"}')->status(422);
+    json::Value $doc = $w->api->get('/v1/admin/guard/allowed')->status(200)->document()->get('data') ?? json::arr();
     json::Value $first = $doc[0];
     expect($first->get('note')?->asStr() ?? '')->is('office');
     int64 $id = $first->get('id')?->asInt() ?? 0;
-    $w->api->delete("/v1/admin/guard/allow/{$id}")->status(204);
-    $w->api->delete("/v1/admin/guard/allow/{$id}")->status(404);
+    $w->api->delete("/v1/admin/guard/allowed/{$id}")->status(204);
+    $w->api->delete("/v1/admin/guard/allowed/{$id}")->status(404);
     $w->stop();
 }
 
@@ -327,7 +327,7 @@ test a_count_spares_allowed_actors_and_what_unless_excludes
 {
     $w = World();
     Ruled::make($w, '{"name":"flood","when":"count() > 4","within":"1h","unless":"http.path == \'/health\'","release_after":"1d"}');
-    $w->api->post('/v1/admin/guard/allow', json: '{"value":"10.0.0.0/8","note":"office"}')->status(201);
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.0/8","note":"office"}')->status(201);
     int64 $now = time::timestamp::now()->unix_secs();
     string $body = '';
     int32 $i = 0;
@@ -393,7 +393,7 @@ test rules_are_checked_when_saved_and_kept_by_name
 test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
 {
     $w = World();
-    $w->api->post('/v1/admin/guard/rules/test', json: '{"when":"http.path == \'*.env\'"}')->status(422)->invalid('services');
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'"}')->status(422)->invalid('services');
     $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
     int64 $now = time::timestamp::now()->unix_secs();
     string $a = Ruled::request('203.0.113.7', '/.env', 'x', $now - 3600);
@@ -401,16 +401,16 @@ test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
     string $c = Ruled::request('10.0.0.1', '/.env', 'x', $now - 3400);
     int64 $last = $w->send("\{\"events\":[{$a},{$b},{$c}]}")->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
-    $w->api->post('/v1/admin/guard/allow', json: '{"value":"10.0.0.1"}')->status(201);
-    json::Value $doc = $w->api->post('/v1/admin/guard/rules/test', json: '{"when":"http.path == \'*.env\'","from":"2h"}')->status(200)->json('data.scanned', 3)->json('data.actors', 3)->json('data.allowed', 1)->json('data.partial', false)->document()->get('data') ?? json::object();
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.1"}')->status(201);
+    json::Value $doc = $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'","from":"2h"}')->status(200)->json('data.scanned', 3)->json('data.actors', 3)->json('data.allowed', 1)->json('data.partial', false)->document()->get('data') ?? json::object();
     json::Value $strikes = $doc->get('strikes') ?? json::arr();
     expect($strikes->count())->is(1);
     expect($strikes[0]->get('value')?->asStr() ?? '')->is('203.0.113.7');
     expect(json::dump($strikes[0]->get('evidence') ?? json::object()))->has('/.env');
     // older than the replay reaches
-    $w->api->post('/v1/admin/guard/rules/test', json: '{"when":"http.path == \'*.env\'","from":"10m"}')->status(200)->count('data.strikes', 0);
-    $w->api->post('/v1/admin/guard/rules/test', json: '{"when":"http.path ==","from":"2h"}')->status(422)->invalid('when');
-    $w->api->post('/v1/admin/guard/rules/test', json: '{"when":"http.path == \'x\'","from":"90d"}')->status(422)->invalid('from');
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'","from":"10m"}')->status(200)->count('data.strikes', 0);
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ==","from":"2h"}')->status(422)->invalid('when');
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'x\'","from":"90d"}')->status(422)->invalid('from');
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is('');
     $w->stop();
 }

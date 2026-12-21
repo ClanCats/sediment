@@ -31,7 +31,7 @@ public function extensions(console: array<nexus::Extension> $console = []) : arr
         nexus::oauth::carbon::Extension(),
 
         // `POST /mcp`: the logs as tools for assistants (and producer setup for admins), behind the same users
-        nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Providers::McpProvider::INSTRUCTIONS),
+        nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Assistant::INSTRUCTIONS),
     ];
     // empty in the release binary
     $all->extend($console);

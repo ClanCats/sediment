@@ -1,0 +1,32 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Admin::{CreateKey, ListKeys, RevokeKey};
+use Sediment::Services::{Directory, Keys, TokenService};
+use Sediment::Tools::{CreateIngestTokenTool, ListIngestTokensTool, RevokeIngestTokenTool};
+use Sediment::Transformers::{IssuedTokenTransformer, TokenTransformer};
+use container::Container;
+
+/**
+ * Ingest tokens, the keys producers send with: admins make, list and revoke them, in the API and
+ * as MCP tools.
+ */
+public class KeysProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bind<Keys>(scoped: (Container $c) => Keys($c->get<Directory>(), $c->get<TokenService>()));
+        $app->bindAction<ListKeys>((Container $c) => ListKeys($c->get<Keys>(), $c->get<TokenTransformer>()))
+            ->route([.get], '/v1/admin/keys');
+        $app->bindAction<CreateKey>((Container $c) => CreateKey($c->get<Keys>(), $c->get<IssuedTokenTransformer>()))
+            ->route([.post], '/v1/admin/keys');
+        $app->bindAction<RevokeKey>((Container $c) => RevokeKey($c->get<Keys>()))
+            ->route([.delete], '/v1/admin/keys/{id}');
+        // admins only, like the API
+        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<Keys>(), $c->get<Directory>(), $c->get<TokenTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_ingest_tokens', title: 'List ingest tokens', readOnly: true);
+        $app->bindTool<CreateIngestTokenTool>((Container $c) => CreateIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
+            ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
+        $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
+            ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
+    }
+}

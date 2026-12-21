@@ -5,7 +5,7 @@ use Sediment::DB::Model::Allowed;
 use Sediment::Transformers::AllowedTransformer;
 
 /**
- * `GET /v1/admin/guard/allow`: the actors and ranges no rule bans.
+ * `GET /v1/admin/guard/allowed`: the actors and ranges no rule bans.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListAllowed : nexus::Action

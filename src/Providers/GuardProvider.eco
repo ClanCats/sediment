@@ -1,36 +1,67 @@
 namespace Sediment::Providers;
 
-use container::Container;
 use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, CreateRule, DeleteAllowed, DeleteRule, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ListRules, ReleaseBan, RevokeListToken, TestRule, UpdateRule};
-
 use Sediment::Config::SedimentConfig;
-use Sediment::Guard::{AllowList, Changes};
-
-use Sediment::Services::BlocklistTokens;
-use Sediment::Services::BlocklistService;
-use Sediment::Services::ActorService;
-use Sediment::Services::AllowService;
-use Sediment::Rules::KnownServices;
-use Sediment::Services::RuleService;
-use Sediment::Services::BanService;
-use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
+use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorRepository, Allowed, AllowedRepository, Ban, Rule, RuleRepository, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
-use Sediment::Query::Search;
+use Sediment::Guard::{AllowList, Changes, Guard, RuleBook};
 use Sediment::Metrics::Metrics;
 use Sediment::Middleware::RequireListReader;
-use Sediment::Services::{Directory, Users};
-use Sediment::DB::Model::{Actor, ActorDay, Allowed, Ban, Rule, Strike};
-use Sediment::Types::TrialResult;
+use Sediment::Pipeline::Engine;
+use Sediment::Query::Search;
+use Sediment::Rules::KnownServices;
+use Sediment::Services::{ActorService, AllowService, BanService, BlocklistService, BlocklistTokens, Directory, RuleService, TokenService, Users};
+use Sediment::Tools::{BanActorTool, GetActorTool, ListActorsTool, ListBansTool, ListGuardRulesTool, ReleaseBanTool, TestGuardRuleTool};
 use Sediment::Transformers::{ActorDayTransformer, ActorTransformer, AllowedTransformer, BanTransformer, IssuedTokenTransformer, RuleTransformer, StrikeTransformer, TokenTransformer, TrialTransformer};
+use Sediment::Types::TrialResult;
+use container::Container;
 
 /**
- * Guard: the actors it counted, bans and the allow list for admins, and the blocklist for list
- * tokens.
+ * Guard: the engine half that counts actors and bans them by rules, the actors, bans, rules and
+ * allow list for admins, in the API and as MCP tools, and the blocklist for list tokens.
  */
 public class GuardProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
+        // Guard counts actors and judges them on the same groups as the tail, on its own thread, and
+        // writes to the app's database while the engine runs
+        carbon::DB $db = $app->get<carbon::DB>();
+        Engine $engine = $app->get<Engine>();
+        $changes = Changes();
+        $allow = AllowList($db, $changes);
+        $rules = RuleBook($db, $changes);
+        $guard = Guard($db, $app->get<Directory>(), $changes, $allow, $rules, $app->get<Metrics>(), $app->get<SedimentConfig>());
+        $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
+            $guard->take($rs);
+        });
+        $engine->alongside(function[$guard]() : void {
+            $guard->start();
+        }, function[$guard]() : void {
+            $guard->stop();
+        });
+        $app->instance<Changes>($changes);
+        $app->instance<AllowList>($allow);
+        $app->instance<RuleBook>($rules);
+        $app->instance<Guard>($guard);
+        $app->instance<BlocklistService>(BlocklistService($db, $changes));
+        $app->bind<BlocklistTokens>(scoped: (Container $c) => BlocklistTokens($c->get<TokenService>()));
+
+        // admins only, like the API
+        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_bans', title: 'List Guard bans', readOnly: true);
+        $app->bindTool<ListActorsTool>((Container $c) => ListActorsTool($c->get<ActorService>(), $c->get<ActorTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_actors', title: 'List Guard actors', readOnly: true);
+        $app->bindTool<GetActorTool>((Container $c) => GetActorTool($c->get<ActorService>(), $c->get<ActorTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('get_actor', title: 'Show why an actor is banned', readOnly: true);
+        $app->bindTool<ListGuardRulesTool>((Container $c) => ListGuardRulesTool($c->get<RuleService>(), $c->get<RuleTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_guard_rules', title: 'List Guard rules', readOnly: true);
+        $app->bindTool<TestGuardRuleTool>((Container $c) => TestGuardRuleTool($c->get<RuleService>(), $c->get<TrialTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('test_guard_rule', title: 'Try a Guard rule on stored logs', readOnly: true);
+        $app->bindTool<BanActorTool>((Container $c) => BanActorTool($c->get<BanService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('ban_actor', title: 'Ban an actor', destructive: false);
+        $app->bindTool<ReleaseBanTool>((Container $c) => ReleaseBanTool($c->get<BanService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('release_ban', title: 'Release a ban', destructive: false, idempotent: true);
         // how Guard's records look in answers
         $app->bindTransformer<Ban, BanTransformer>();
         $app->bindTransformer<Rule, RuleTransformer>();
@@ -50,7 +81,6 @@ public class GuardProvider : nexus::Provider
         $app->bind<RuleService>(scoped: (Container $c) => RuleService($c->get<RuleRepository>(), $c->get<Changes>(), $c->get<Search>(), $c->get<Directory>(), $c->get<AllowList>(), $c->get<SedimentConfig>()->guardActors));
         $app->bind<AllowService>(scoped: (Container $c) => AllowService($c->get<AllowedRepository>(), $c->get<Changes>()));
         $app->bind<ActorService>(scoped: (Container $c) => ActorService($c->get<ActorRepository>(), $c->get<ActorDayRepository>(), $c->get<StrikeRepository>(), $c->get<BanService>(), $c->get<AllowList>(), $c->get<Directory>()));
-
         $app->bind<KnownServices>(shared: (Container $c) => KnownServices($c->get<Directory>()));
         $app->bind<RequireListReader>(scoped: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
         $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<BlocklistService>(), $c->get<Metrics>()))
@@ -60,7 +90,7 @@ public class GuardProvider : nexus::Provider
         $app->bindAction<CreateBan>((Container $c) => CreateBan($c->get<BanService>(), $c->get<BanTransformer>()))
             ->route([.post], '/v1/admin/guard/bans');
         $app->bindAction<ReleaseBan>((Container $c) => ReleaseBan($c->get<BanService>(), $c->get<BanTransformer>()))
-            ->route([.post], '/v1/admin/guard/bans/{id}/release');
+            ->route([.post], '/v1/admin/guard/bans/{id}/releases');
         $app->bindAction<ListActors>((Container $c) => ListActors($c->get<ActorService>(), $c->get<ActorTransformer>()))
             ->route([.get], '/v1/admin/guard/actors');
         $app->bindAction<GetActor>((Container $c) => GetActor($c->get<ActorService>(), $c->get<ActorTransformer>()))
@@ -70,17 +100,17 @@ public class GuardProvider : nexus::Provider
         $app->bindAction<CreateRule>((Container $c) => CreateRule($c->get<RuleService>(), $c->get<RuleTransformer>()))
             ->route([.post], '/v1/admin/guard/rules');
         $app->bindAction<TestRule>((Container $c) => TestRule($c->get<RuleService>(), $c->get<TrialTransformer>()))
-            ->route([.post], '/v1/admin/guard/rules/test');
+            ->route([.post], '/v1/admin/guard/rules/trials');
         $app->bindAction<UpdateRule>((Container $c) => UpdateRule($c->get<RuleService>(), $c->get<RuleTransformer>()))
             ->route([.patch], '/v1/admin/guard/rules/{id}');
         $app->bindAction<DeleteRule>((Container $c) => DeleteRule($c->get<RuleService>()))
             ->route([.delete], '/v1/admin/guard/rules/{id}');
         $app->bindAction<ListAllowed>((Container $c) => ListAllowed($c->get<AllowService>(), $c->get<AllowedTransformer>()))
-            ->route([.get], '/v1/admin/guard/allow');
+            ->route([.get], '/v1/admin/guard/allowed');
         $app->bindAction<CreateAllowed>((Container $c) => CreateAllowed($c->get<AllowService>(), $c->get<AllowedTransformer>()))
-            ->route([.post], '/v1/admin/guard/allow');
+            ->route([.post], '/v1/admin/guard/allowed');
         $app->bindAction<DeleteAllowed>((Container $c) => DeleteAllowed($c->get<AllowService>()))
-            ->route([.delete], '/v1/admin/guard/allow/{id}');
+            ->route([.delete], '/v1/admin/guard/allowed/{id}');
         $app->bindAction<ListListTokens>((Container $c) => ListListTokens($c->get<BlocklistTokens>(), $c->get<TokenTransformer>()))
             ->route([.get], '/v1/admin/guard/tokens');
         $app->bindAction<CreateListToken>((Container $c) => CreateListToken($c->get<BlocklistTokens>(), $c->get<IssuedTokenTransformer>()))

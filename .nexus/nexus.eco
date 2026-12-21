@@ -936,7 +936,7 @@ public struct CreateAllowedDispatch
      */
     public static function about() : string
     {
-        return '`POST /v1/admin/guard/allow`: an actor, or for `ip` a range (the office, a search engine\'s published addresses), that no rule bans from now on. A ban it has already stays until released.';
+        return '`POST /v1/admin/guard/allowed`: an actor, or for `ip` a range (the office, a search engine\'s published addresses), that no rule bans from now on. A ban it has already stays until released.';
     }
 
     /**
@@ -1116,7 +1116,7 @@ public struct CreateRuleDispatch
      */
     public static function about() : string
     {
-        return '`POST /v1/admin/guard/rules`: a new rule, checked before it is kept: one that does not compile is refused with the place it goes wrong. It applies to events accepted from now on; try it on the events already stored with `POST /v1/admin/guard/rules/test` first.';
+        return '`POST /v1/admin/guard/rules`: a new rule, checked before it is kept: one that does not compile is refused with the place it goes wrong. It applies to events accepted from now on; try it on the events already stored with `POST /v1/admin/guard/rules/trials` first.';
     }
 
     /**
@@ -1172,7 +1172,7 @@ public struct DeleteAllowedDispatch
      */
     public static function about() : string
     {
-        return '`DELETE /v1/admin/guard/allow/{id}`.';
+        return '`DELETE /v1/admin/guard/allowed/{id}`.';
     }
 
     /**
@@ -1447,7 +1447,7 @@ public struct ListAllowedDispatch
      */
     public static function about() : string
     {
-        return '`GET /v1/admin/guard/allow`: the actors and ranges no rule bans.';
+        return '`GET /v1/admin/guard/allowed`: the actors and ranges no rule bans.';
     }
 
     /**
@@ -1662,7 +1662,7 @@ public struct ReleaseBanDispatch
      */
     public static function about() : string
     {
-        return '`POST /v1/admin/guard/bans/{id}/release`: releases a ban by hand. It stays in the actor\'s history, with who released it and why.';
+        return '`POST /v1/admin/guard/bans/{id}/releases`: releases a ban by hand. It stays in the actor\'s history, with who released it and why.';
     }
 
     /**
@@ -1784,7 +1784,7 @@ public struct TestRuleDispatch
      */
     public static function about() : string
     {
-        return '`POST /v1/admin/guard/rules/test`: replays a rule over the events stored in the last `from` (`24h`, at most `30d`), oldest first, as Guard would judge them: which actors it would strike, when and on which events. Nothing is kept and nobody is banned. A replay stops after five million events or 25 seconds, and says so in `partial`.';
+        return '`POST /v1/admin/guard/rules/trials`: replays a rule over the events stored in the last `from` (`24h`, at most `30d`), oldest first, as Guard would judge them: which actors it would strike, when and on which events. Nothing is kept and nobody is banned. A replay stops after five million events or 25 seconds, and says so in `partial`.';
     }
 
     /**
@@ -5927,6 +5927,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Tools::UpdateServiceTool>('Sediment::Tools::UpdateServiceTool');
     $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
     $g->name<Sediment::App>('Sediment::App');
+    $g->name<Sediment::Assistant>('Sediment::Assistant');
     $g->name<Sediment::Auth::SecretKey>('Sediment::Auth::SecretKey');
     $g->name<Sediment::Catalog::Catalog>('Sediment::Catalog::Catalog');
     $g->name<Sediment::Codec::Attr>('Sediment::Codec::Attr');
@@ -6113,12 +6114,15 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Pipeline::Recovered>('Sediment::Pipeline::Recovered');
     $g->name<Sediment::Pipeline::Tally>('Sediment::Pipeline::Tally');
     $g->name<Sediment::Pipeline::Buffer>('Sediment::Pipeline::Buffer');
-    $g->name<Sediment::Providers::AdminProvider>('Sediment::Providers::AdminProvider');
+    $g->name<Sediment::Providers::AuthProvider>('Sediment::Providers::AuthProvider');
+    $g->name<Sediment::Providers::EventsProvider>('Sediment::Providers::EventsProvider');
     $g->name<Sediment::Providers::GuardProvider>('Sediment::Providers::GuardProvider');
     $g->name<Sediment::Providers::IngestProvider>('Sediment::Providers::IngestProvider');
-    $g->name<Sediment::Providers::McpProvider>('Sediment::Providers::McpProvider');
-    $g->name<Sediment::Providers::QueryProvider>('Sediment::Providers::QueryProvider');
+    $g->name<Sediment::Providers::KeysProvider>('Sediment::Providers::KeysProvider');
+    $g->name<Sediment::Providers::ServicesProvider>('Sediment::Providers::ServicesProvider');
+    $g->name<Sediment::Providers::StatsProvider>('Sediment::Providers::StatsProvider');
     $g->name<Sediment::Providers::SystemProvider>('Sediment::Providers::SystemProvider');
+    $g->name<Sediment::Providers::UsersProvider>('Sediment::Providers::UsersProvider');
     $g->name<Sediment::Providers::WebProvider>('Sediment::Providers::WebProvider');
     $g->name<Sediment::Query::AttrFilter>('Sediment::Query::AttrFilter');
     $g->name<Sediment::Query::Bloom>('Sediment::Query::Bloom');

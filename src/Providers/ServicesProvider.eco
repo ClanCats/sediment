@@ -1,0 +1,38 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Admin::{CreateService, UpdateService};
+use Sediment::Actions::Services::{ListInstances, ListServices};
+use Sediment::Services::{Directory, Service, StatsService};
+use Sediment::Tools::{CreateServiceTool, ListServicesTool, ServiceStatsTool, UpdateServiceTool};
+use Sediment::Transformers::{InstanceTransformer, ServiceTransformer};
+use Sediment::Types::InstanceSeen;
+use container::Container;
+
+/**
+ * The services logs come from, what each holds and the hosts it sent from: in the API and as MCP
+ * tools; admins make and change them.
+ */
+public class ServicesProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bindTransformer<Service, ServiceTransformer>();
+        $app->bindAction<CreateService>((Container $c) => CreateService($c->get<Directory>(), $c->get<ServiceTransformer>()))
+            ->route([.post], '/v1/admin/services');
+        $app->bindAction<UpdateService>((Container $c) => UpdateService($c->get<Directory>(), $c->get<ServiceTransformer>()))
+            ->route([.patch], '/v1/admin/services/{name}');
+        $app->bindTransformer<InstanceSeen, InstanceTransformer>();
+        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<StatsService>(), $c->get<ServiceTransformer>()))
+            ->route([.get], '/v1/services');
+        $app->bindAction<ListInstances>((Container $c) => ListInstances($c->get<Directory>(), $c->get<StatsService>(), $c->get<InstanceTransformer>()))
+            ->route([.get], '/v1/instances');
+        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<StatsService>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_services', title: 'List services', readOnly: true);
+        $app->bindTool<ServiceStatsTool>((Container $c) => ServiceStatsTool($c->get<Directory>(), $c->get<StatsService>()))
+            ->offer('service_stats', title: 'Show a service\'s daily numbers', readOnly: true);
+        $app->bindTool<CreateServiceTool>((Container $c) => CreateServiceTool($c->get<Directory>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('create_service', title: 'Create a service', destructive: false);
+        $app->bindTool<UpdateServiceTool>((Container $c) => UpdateServiceTool($c->get<Directory>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('update_service', title: 'Change a service', destructive: false, idempotent: true);
+    }
+}

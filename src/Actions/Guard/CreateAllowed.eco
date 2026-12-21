@@ -6,7 +6,7 @@ use Sediment::Inputs::NewAllowed;
 use Sediment::Transformers::AllowedTransformer;
 
 /**
- * `POST /v1/admin/guard/allow`: an actor, or for `ip` a range (the office, a search engine's
+ * `POST /v1/admin/guard/allowed`: an actor, or for `ip` a range (the office, a search engine's
  * published addresses), that no rule bans from now on. A ban it has already stays until released.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]

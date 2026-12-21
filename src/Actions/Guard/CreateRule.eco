@@ -8,7 +8,7 @@ use Sediment::Transformers::RuleTransformer;
 /**
  * `POST /v1/admin/guard/rules`: a new rule, checked before it is kept: one that does not compile is
  * refused with the place it goes wrong. It applies to events accepted from now on; try it on the
- * events already stored with `POST /v1/admin/guard/rules/test` first.
+ * events already stored with `POST /v1/admin/guard/rules/trials` first.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class CreateRule : nexus::Action

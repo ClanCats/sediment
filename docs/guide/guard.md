@@ -158,7 +158,7 @@ A rule that is too eager bans your customers, so it is worth seeing what it woul
 **Try it on stored logs.** In the rule dialog, **Try** replays the rule over the events of the last hour, day or week, exactly as Guard would have seen them, and lists the actors it would have struck, when, and on which events. Nothing is kept and nobody is banned. The API does the same:
 
 ```bash
-curl -X POST https://logs.example.com/v1/admin/guard/rules/test \
+curl -X POST https://logs.example.com/v1/admin/guard/rules/trials \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"when": "count() > 10000", "within": "1d", "from": "7d"}'
 ```
@@ -189,7 +189,7 @@ Guard checks once a minute and releases every ban whose time has come. A release
 To release a ban yourself, use **Release** on the ban or the actor. You will be asked for a note, which is kept with the ban, along with who released it:
 
 ```bash
-curl -X POST https://logs.example.com/v1/admin/guard/bans/42/release \
+curl -X POST https://logs.example.com/v1/admin/guard/bans/42/releases \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"note": "customer behind a shared NAT"}'
 ```
@@ -211,7 +211,7 @@ A range is written with its host bits cleared, so `198.51.100.7/24` becomes `198
 Some actors must never be banned by a rule: your office, your monitoring, your own servers, a partner's crawler. Put them on the allow list, under **Guard**, then **Allow list**, as single actors or, for `ip`, as ranges:
 
 ```bash
-curl -X POST https://logs.example.com/v1/admin/guard/allow \
+curl -X POST https://logs.example.com/v1/admin/guard/allowed \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"kind": "ip", "value": "203.0.113.0/24", "note": "the office"}'
 ```

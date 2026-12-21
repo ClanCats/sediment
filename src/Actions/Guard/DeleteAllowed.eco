@@ -3,7 +3,7 @@ namespace Sediment::Actions::Guard;
 use Sediment::Services::AllowService;
 
 /**
- * `DELETE /v1/admin/guard/allow/{id}`.
+ * `DELETE /v1/admin/guard/allowed/{id}`.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class DeleteAllowed : nexus::Action

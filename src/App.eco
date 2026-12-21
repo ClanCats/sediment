@@ -1,27 +1,22 @@
 namespace Sediment;
 
 use std::fs;
-use container::Container;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
-use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
+use Sediment::Ingest::IngestService;
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
-use Sediment::Guard::{AllowList, Changes, Guard, RuleBook};
 
-use Sediment::Services::BlocklistTokens;
-use Sediment::Services::BlocklistService;
-
-use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
-use Sediment::DB::Model::{UserRepository, UserServiceRepository};
-use Sediment::Services::{Directory, Keys, StatsService, TokenService, Users};
+use Sediment::Providers::{AuthProvider, EventsProvider, GuardProvider, IngestProvider, KeysProvider, ServicesProvider, StatsProvider, SystemProvider, UsersProvider, WebProvider};
+use Sediment::Services::Directory;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
 
 /**
- * sediment as an extension: it opens the catalog in the data folder, keeps tokens there, and
- * registers the providers. Under `serve` it starts the engine (recovery first, then the write
+ * sediment as an extension: it opens the catalog in the data folder, builds what the whole app
+ * shares (the engine, the query readers, the live tail, the metrics) and registers the providers,
+ * one per resource. Under `serve` it starts the engine (recovery first, then the write
  * path) and, with `SEDIMENT_INTAKE`, the line intake, and stops both when the server drains.
  */
 public class App : nexus::Extension
@@ -35,7 +30,7 @@ public class App : nexus::Extension
 
     public function providers() : array<nexus::Provider>
     {
-        array<nexus::Provider> $all = [SystemProvider(), IngestProvider(), QueryProvider(), AdminProvider(), GuardProvider(), McpProvider(), WebProvider()];
+        array<nexus::Provider> $all = [SystemProvider(), AuthProvider(), UsersProvider(), KeysProvider(), ServicesProvider(), EventsProvider(), StatsProvider(), IngestProvider(), GuardProvider(), WebProvider()];
         return $all;
     }
 
@@ -61,9 +56,6 @@ public class App : nexus::Extension
         $directory = Directory($catalog, $data);
         $s->bind<Catalog>(put: $catalog);
         $s->bind<Directory>(put: $directory);
-        $s->bind<StatsService>(put: StatsService($catalog));
-        $app->bind<TokenService>(scoped: (Container $c) => TokenService($c->get<carbon::Session>()));
-        $app->bind<Keys>(scoped: (Container $c) => Keys($c->get<Directory>(), $c->get<TokenService>()));
         // the queries reading blocks, which retired segments' files wait for
         $readers = Readers();
         $s->bind<Readers>(put: $readers);
@@ -77,28 +69,6 @@ public class App : nexus::Extension
         $s->bind<TailFeed>(put: $tail);
         $metrics = Metrics();
         $s->bind<Metrics>(put: $metrics);
-        // Guard counts actors and judges them on the same groups as the tail, and writes to the
-        // app's database while the engine runs
-        $changes = Changes();
-        $allow = AllowList($db, $changes);
-        $rules = RuleBook($db, $changes);
-        $guard = Guard($db, $directory, $changes, $allow, $rules, $metrics, $config);
-        $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
-            $guard->take($rs);
-        });
-        $engine->alongside(function[$guard]() : void {
-            $guard->start();
-        }, function[$guard]() : void {
-            $guard->stop();
-        });
-        $s->bind<Changes>(put: $changes);
-        $s->bind<AllowList>(put: $allow);
-        $s->bind<RuleBook>(put: $rules);
-        $s->bind<Guard>(put: $guard);
-        $s->bind<BlocklistService>(put: BlocklistService($db, $changes));
-        $app->bind<BlocklistTokens>(scoped: (Container $c) => BlocklistTokens($c->get<TokenService>()));
-        $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
-        $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
         // still nexus's own default: NEXUS_HTTP_MAX_BODY said nothing
@@ -106,9 +76,6 @@ public class App : nexus::Extension
             $http->maxBody = $config->maxBatch as uint64;
             $s->replace<nexus::http::HttpConfig>(put: $http);
         }
-        $app->bindRepository<UserRepository>();
-        $app->bindRepository<UserServiceRepository>();
-        $app->bind<Users>(scoped: (Container $c) => Users($c->get<UserRepository>(), $c->get<UserServiceRepository>(), $c->get<TokenService>(), $c->get<Directory>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>(), $c->get<nexus::oauth::OAuthStore>()));
         foreach ($this->providers() as const &$p) {
             $app->register($p);
         }
