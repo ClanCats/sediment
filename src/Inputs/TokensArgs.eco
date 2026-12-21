@@ -1,0 +1,26 @@
+namespace Sediment::Inputs;
+
+/**
+ * The ingest tokens to list.
+ */
+#[nexus::input]
+public struct TokensArgs
+{
+    /**
+     * Only the tokens of this service; every service's when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 64 }]
+    public string $service = '';
+
+    /**
+     * Fields to show: `id,service` (only these), `+expires_at`, `all`, or `?`.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a token) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

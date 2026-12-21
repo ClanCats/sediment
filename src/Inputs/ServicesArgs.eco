@@ -1,0 +1,20 @@
+namespace Sediment::Inputs;
+
+/**
+ * The services to list.
+ */
+#[nexus::input]
+public struct ServicesArgs
+{
+    /**
+     * Fields to show: `name,events` (only these), `+redact,-ratio` (more or fewer than the default name, settings and volume), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a service) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

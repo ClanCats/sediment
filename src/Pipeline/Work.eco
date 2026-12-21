@@ -1,0 +1,18 @@
+namespace Sediment::Pipeline;
+
+use std::time;
+use Sediment::Codec::Event;
+use Sediment::Journal::Record;
+
+public enum Work
+{
+    case records(array<Record> $rs);
+    case tick;
+}
+
+internal struct Buffer
+{
+    public array<Event> $events = [];
+    public int64 $bytes = 0;
+    public time::instant $opened = time::instant::now();
+}

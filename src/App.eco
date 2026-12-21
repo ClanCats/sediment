@@ -7,7 +7,15 @@ use Sediment::Config::SedimentConfig;
 use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
-use Sediment::Guard::{AllowList, Blocklist, BlocklistTokens, Changes, Guard, RuleBook};
+use Sediment::Guard::{AllowList, Changes, Guard, RuleBook};
+
+
+use Sediment::Services::BlocklistTokens;
+use Sediment::Services::BlocklistService;
+
+
+
+
 use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::DB::Model::{UserRepository, UserServiceRepository};
 use Sediment::Services::{Directory, Keys, TokenService, Users};
@@ -90,7 +98,7 @@ public class App : nexus::Extension
         $s->bind<AllowList>(put: $allow);
         $s->bind<RuleBook>(put: $rules);
         $s->bind<Guard>(put: $guard);
-        $s->bind<Blocklist>(put: Blocklist($db, $changes));
+        $s->bind<BlocklistService>(put: BlocklistService($db, $changes));
         $app->bind<BlocklistTokens>(scoped: (Container $c) => BlocklistTokens($c->get<TokenService>()));
         $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
         $s->bind<IngestService>(put: $ingest);

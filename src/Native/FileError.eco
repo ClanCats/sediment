@@ -1,0 +1,41 @@
+namespace Sediment::Native;
+
+internal extern {
+    function sed_open(ptr<const uint8> $path, int32 $mode) : int32;
+    function sed_close(int32 $fd) : int32;
+    function sed_write_all(int32 $fd, ptr<const uint8> $buf, uint64 $n) : int32;
+    function sed_pread(int32 $fd, ptr<uint8> $buf, uint64 $n, int64 $offset) : int64;
+    function sed_datasync(int32 $fd) : int32;
+    function sed_dirsync(ptr<const uint8> $path) : int32;
+    function sed_truncate(int32 $fd, int64 $length) : int32;
+    function sed_size(int32 $fd) : int64;
+    function sed_free_bytes(ptr<const uint8> $path, ptr<int64> $total) : int64;
+    function sed_lock(ptr<const uint8> $path) : int32;
+    function sed_strerror(int32 $e, ptr<uint8> $buf, uint64 $cap) : int32;
+}
+
+/**
+ * What a file call failed with: the call and the system's reason.
+ */
+public struct FileError
+{
+    public string $call;
+    public string $path;
+    public int32 $errno;
+
+    public const function message() : string
+    {
+        string $reason = '';
+        $reason->reserve(128);
+        int32 $n = sed_strerror($this->errno, $reason->spare(), 128);
+        $reason->commit($n as usize);
+        return "{$this->call} {$this->path}: {$reason}";
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Native::FileError& $e) : string
+{
+    return $e->message();
+}

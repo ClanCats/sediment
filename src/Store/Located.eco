@@ -1,0 +1,12 @@
+namespace Sediment::Store;
+
+public struct Located
+{
+    public int64 $offset;
+    public BlockHeader $header;
+
+    /**
+     * The block's Bloom filter as stored behind its payload; empty when it has none.
+     */
+    public string $bloom = '';
+}

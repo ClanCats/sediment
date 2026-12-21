@@ -1,0 +1,33 @@
+namespace Sediment::Inputs;
+
+/**
+ * A rule to try on the events already stored, without keeping it or banning anyone.
+ */
+#[nexus::input]
+public struct RuleTrial
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string $when;
+
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $within = null;
+
+    #[nexus::rule: { trim: true, max: 4000 }]
+    public string $unless = '';
+
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
+    public string $kind = 'ip';
+
+    public array<string> $services = [];
+
+    /**
+     * How far back to replay: `24h` when not given, at most `30d`.
+     */
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string $from = '24h';
+
+    /**
+     * The most strikes to answer, 1 to 500.
+     */
+    public int64 $limit = 200;
+}

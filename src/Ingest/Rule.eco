@@ -1,0 +1,18 @@
+namespace Sediment::Ingest;
+
+use Sediment::Filter::Regex;
+
+/**
+ * One redaction rule: every match of `pattern` (POSIX extended) becomes `replace`.
+ */
+public struct Rule
+{
+    public Regex $pattern;
+    public string $replace;
+}
+
+internal struct Compiled
+{
+    public string $source;
+    public array<Rule> $rules;
+}

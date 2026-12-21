@@ -1,0 +1,14 @@
+namespace Sediment::Types;
+
+/**
+ * Which actors to list: of a kind (every kind when empty), whose value holds `q`, sorted by
+ * `last_seen`, `events`, `strikes` or `recent` (their events in the last `days` days).
+ */
+public struct ActorFilter
+{
+    public string $kind = '';
+    public string $q = '';
+    public string $sort = 'last_seen';
+    public int64 $days = 1;
+    public int64 $limit = 100;
+}

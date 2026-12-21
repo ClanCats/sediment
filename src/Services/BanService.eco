@@ -1,0 +1,194 @@
+namespace Sediment::Services;
+
+use std::time;
+use Sediment::DB::Model::{Ban, BanTable};
+use Sediment::DB::Repository::BanRepository;
+use Sediment::Guard::Actors;
+use Sediment::Types::BanFilter;
+use Sediment::Guard::Changes;
+use Sediment::Guard::Guard;
+use Sediment::Guard::Verdict;
+
+/**
+ * Bans, made by hand or by rules, released by hand or once an actor stayed quiet long enough.
+ * Whichever door asks (the admin API, the MCP tools, Guard's own thread) comes here, with a
+ * repository of its own session. Every change says so on `Changes`, which tells the blocklist to
+ * build itself again.
+ */
+public class BanService
+{
+    private BanRepository $bans;
+    private Changes $changes;
+
+    public constructor(BanRepository $bans, Changes $changes)
+    {
+        $this->bans = $bans;
+        $this->changes = $changes;
+    }
+
+    /**
+     * Bans `$value` (one actor, or for `ip` a range) of kind `$kind` by hand, released after
+     * `$releaseAfter` seconds or never when that is null. An entry banned already is a conflict.
+     */
+    public function ban(const string& $kind, const string& $value, const string& $note, int64? $releaseAfter, int64? $byUser) : result<Ban, nexus::Problem>
+    {
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        string $entry = guard Actors::entry($kind, $value) else {
+            return .error(.invalid([nexus::FieldError('value', 'value', "'{$value}' is no {$kind} actor (or range) Guard can ban")]));
+        };
+        if ($releaseAfter != null && ($releaseAfter ?? 0) <= 0) {
+            return .error(.invalid([nexus::FieldError('release_after', 'range', 'release after a positive span like 14d, or never')]));
+        }
+        Ban? $have = try $this->current($kind, $entry);
+        if ($have != null) {
+            return .error(.conflict("{$kind} {$entry} is banned already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        int64? $until = null;
+        if ($releaseAfter != null) {
+            $until = $now + ($releaseAfter ?? 0);
+        }
+        $made = try $this->bans->create(Ban($kind: $kind, $value: $entry, $source: 'manual', $bannedAt: $now, $lastStrikeAt: $now, $releaseAfter: $releaseAfter, $releasesAt: $until, $byUser: $byUser, $note: $note));
+        $this->changes->banned();
+        return .ok($made);
+    }
+
+    /**
+     * Releases ban `$id` by hand. Its row stays, with who released it and why.
+     */
+    public function release(int64 $id, const string& $note, int64? $byUser) : result<Ban, nexus::Problem>
+    {
+        Ban? $found = try $this->bans->find()->get($id);
+        Ban $b = guard $found else {
+            return .error(.notFound("ban {$id}"));
+        };
+        if (!$b->active()) {
+            return .error(.conflict("ban {$id} is released already"));
+        }
+        $b->state = Ban::RELEASED;
+        $b->releasedAt = time::timestamp::now()->unix_secs();
+        $b->releaseReason = 'manual';
+        $b->releasedBy = $byUser;
+        $b->releaseNote = $note;
+        try $this->bans->save($b);
+        $this->changes->banned();
+        return .ok($b);
+    }
+
+    /**
+     * Releases every active ban whose quiet time ended by `$now` (unix seconds): the actor had no
+     * strike for its `release_after`. Answers how many.
+     */
+    public function due(int64 $now) : result<int64, carbon::Error>
+    {
+        hydrahon::Values $v = hydrahon::Values();
+        $v[BanTable::$state] = Ban::RELEASED;
+        $v[BanTable::$releasedAt] = $now;
+        $v[BanTable::$releaseReason] = 'quiet';
+        uint64 $n = try $this->bans->find()->active()->where(BanTable::$releasesAt <= $now)->update($v);
+        if ($n > 0) {
+            $this->changes->banned();
+        }
+        return .ok($n as int64);
+    }
+
+    /**
+     * Ban `$id`; null when there is none.
+     */
+    public function get(int64 $id) : result<Ban?, carbon::Error>
+    {
+        return $this->bans->find()->get($id);
+    }
+
+    /**
+     * The active ban of `$value` (as `Actors::entry` writes it), if there is one.
+     */
+    public function current(const string& $kind, const string& $value) : result<Ban?, carbon::Error>
+    {
+        return $this->bans->find()->active()->of($kind, $value)->first();
+    }
+
+    /**
+     * Every ban of `$value`, active or not, newest first: an actor's history.
+     */
+    public function of(const string& $kind, const string& $value) : result<array<Ban>, carbon::Error>
+    {
+        return $this->bans->find()->of($kind, $value)->order(desc: BanTable::$id)->get();
+    }
+
+    /**
+     * The bans `$f` asks for, newest first.
+     */
+    public function list(const BanFilter& $f) : result<array<Ban>, carbon::Error>
+    {
+        $q = $this->bans->find();
+        if ($f->state == Ban::ACTIVE || $f->state == Ban::RELEASED) {
+            $q = $q->where(BanTable::$state == $f->state);
+        }
+        if (!$f->kind->empty()) {
+            $q = $q->where(BanTable::$kind == $f->kind);
+        }
+        if (!$f->q->empty()) {
+            $q = $q->matching($f->q);
+        }
+        if ($f->before > 0) {
+            $q = $q->where(BanTable::$id < $f->before);
+        }
+        return $q->order(desc: BanTable::$id)->limit($f->limit as uint64)->get();
+    }
+
+    /**
+     * The values of every active ban of kind `$kind`, sorted: the blocklist.
+     */
+    public function values(const string& $kind) : result<array<string>, carbon::Error>
+    {
+        array<Ban> $all = try $this->bans->find()->active()->where(BanTable::$kind == $kind)->order(asc: BanTable::$value)->get();
+        array<string> $out = arr::room<string>($all->count());
+        foreach ($all as const &$b) {
+            $out[] = $b->value;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * How many bans are active, of every kind.
+     */
+    public function count() : result<int64, carbon::Error>
+    {
+        uint64 $n = try $this->bans->find()->active()->count();
+        return .ok($n as int64);
+    }
+
+    /**
+     * Makes the ban verdict `$v` asks for, or extends the one its actor has: its quiet time then
+     * runs from this strike. Inside the caller's transaction; answers the ban's id.
+     */
+    public function struck(const Verdict& $v) : result<int64, carbon::Error>
+    {
+        int64? $until = null;
+        if ($v->releaseAfter != null) {
+            $until = $v->at + ($v->releaseAfter ?? 0);
+        }
+        Ban? $have = try $this->current($v->kind, $v->value);
+        if ($have != null) {
+            Ban $b = guard $have;
+            // a ban that is never released stays so; otherwise the later of the two ends
+            if ($b->releasesAt != null) {
+                if ($until == null) {
+                    $b->releasesAt = null;
+                } else if (($until ?? 0) > ($b->releasesAt ?? 0)) {
+                    $b->releasesAt = $until;
+                }
+            }
+            if ($v->at > $b->lastStrikeAt) {
+                $b->lastStrikeAt = $v->at;
+            }
+            try $this->bans->save($b);
+            return .ok($b->id);
+        }
+        $made = try $this->bans->create(Ban($kind: $v->kind, $value: $v->value, $source: 'rule', $ruleId: $v->ruleId, $bannedAt: $v->at, $lastStrikeAt: $v->at, $releaseAfter: $v->releaseAfter, $releasesAt: $until, $note: "rule {$v->ruleName}"));
+        return .ok($made->id);
+    }
+}

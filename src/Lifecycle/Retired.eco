@@ -1,0 +1,14 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * What one retired segment held.
+ */
+public struct Retired
+{
+    public int64 $segment;
+    public int64 $service;
+    public int64 $blocks;
+    public int64 $events;
+    public int64 $rawBytes;
+    public int64 $storedBytes;
+}

@@ -1,0 +1,45 @@
+namespace Sediment::Tools;
+
+use Sediment::Actions::Admin::ListKeys;
+use Sediment::Services::TokenService;
+use Sediment::Types::Caller;
+use Sediment::Services::{Directory, Service};
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::TokensArgs;
+
+/**
+ * Every ingest token, newest first, one table row each: its id, name, service and when it was made. Never a token's text, which is shown once when it is made. Admins only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListIngestTokensTool : nexus::mcp::Tool
+{
+    private TokenService $tokens;
+    private Directory $directory;
+
+    public constructor(TokenService $tokens, Directory $directory)
+    {
+        $this->tokens = $tokens;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, TokensArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        int64 $service = 0;
+        if (!$in->service->empty()) {
+            Service $s = try Manage::service($this->directory, $c, $in->service);
+            $service = $s->id;
+        }
+        json::Value $rows = try ListKeys::all($this->tokens, $this->directory, $service);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json(json::object(['keys' => $rows])));
+        }
+        string $notes = '';
+        if ($rows->count() == 0) {
+            $notes = "no ingest tokens yet: create_ingest_token makes one\n";
+        }
+        array<string> $hoist = ['service'];
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'tokens', Manage::dated($rows), Views::TOKEN, $in->fields, Shaper(Shaped::CLIP), $hoist, $none, $notes, 'name a field in fields to get it whole'));
+    }
+}

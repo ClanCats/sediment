@@ -1,0 +1,23 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * Why a segment was let go of: its service's age ran out, the disk filled, or compaction wrote its
+ * events into a new segment.
+ */
+public enum Reason
+{
+    case age;
+    case disk;
+    case compacted;
+}
+
+namespace str;
+
+public function from(const Sediment::Lifecycle::Reason& $r) : string
+{
+    return match ($r) {
+        .age => 'age',
+        .disk => 'disk',
+        .compacted => 'compacted',
+    };
+}

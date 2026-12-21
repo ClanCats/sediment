@@ -1,0 +1,63 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Filter::Level;
+use Sediment::Guard::Actors;
+use Sediment::Ingest::Redactor;
+use Sediment::Services::Service;
+
+/**
+ * The changes to a service the admin API and the MCP tools both make, checked the same way:
+ * retention 0 to 36500 days, a quota of 0 or more bytes, redaction rules that compile (so a bad
+ * pattern never reaches ingestion), a known filter level, an actor attribute of at most 200 bytes
+ * and an actor kind Guard can name. Only what is given changes.
+ */
+public struct ServiceEdit
+{
+    public static function apply(Service& $s, int64? $retentionDays, int64? $quotaBytesDay, json::Value? $redact, string? $filter, string? $actorAttr = null, string? $actorKind = null) : status<nexus::Problem>
+    {
+        if ($retentionDays != null) {
+            int64 $days = guard $retentionDays;
+            if ($days < 0 || $days > 36500) {
+                return .error(.invalid([nexus::FieldError('retention_days', 'range', 'retention is 0 (the default) to 36500 days')]));
+            }
+            $s->retentionDays = $days;
+        }
+        if ($quotaBytesDay != null) {
+            int64 $quota = guard $quotaBytesDay;
+            if ($quota < 0) {
+                return .error(.invalid([nexus::FieldError('quota_bytes_day', 'range', 'a quota is 0 (none) or more bytes')]));
+            }
+            $s->quotaBytesDay = $quota;
+        }
+        if ($redact != null) {
+            json::Value $rules = guard $redact;
+            string $text = json::dump($rules);
+            guard Redactor::compile($text) else ($why) {
+                return .error(.invalid([nexus::FieldError('redact', 'pattern', "{$why}")]));
+            };
+            $s->redact = $text;
+        }
+        if ($filter != null) {
+            string $wanted = guard $filter;
+            Level $level = guard Level::parse($wanted) else {
+                return .error(.invalid([nexus::FieldError('filter', 'level', 'the filter level is off, quick or heavy')]));
+            };
+            $s->filter = $level;
+        }
+        if ($actorAttr != null) {
+            string $attr = string::from(str::trim($actorAttr ?? ''));
+            if ($attr->size() > 200) {
+                return .error(.invalid([nexus::FieldError('actor_attr', 'max', 'an actor attribute is at most 200 bytes')]));
+            }
+            $s->actorAttr = $attr;
+        }
+        if ($actorKind != null) {
+            string $kind = string::from(str::trim($actorKind ?? ''));
+            if (!Actors::kind($kind)) {
+                return .error(.invalid([nexus::FieldError('actor_kind', 'kind', Actors::KIND_RULE)]));
+            }
+            $s->actorKind = $kind;
+        }
+        return .ok();
+    }
+}

@@ -1,0 +1,36 @@
+namespace Sediment::Native;
+
+internal extern {
+    function sed_gzip_inflate(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap) : int64;
+    function sed_gzip_bound(uint64 $n) : uint64;
+    function sed_gzip_deflate(ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap, int32 $level) : int64;
+}
+
+public enum GzipError
+{
+    /**
+     * The bytes are not a whole gzip stream.
+     */
+    case corrupt;
+
+    /**
+     * The stream inflates to more than the limit the caller set.
+     */
+    case tooBig(uint64 $limit);
+
+    /**
+     * zlib would not compress: a level out of range, or no memory.
+     */
+    case refused;
+}
+
+namespace str;
+
+public function from(const Sediment::Native::GzipError& $e) : string
+{
+    return match ($e) {
+        .corrupt => 'not a whole gzip stream',
+        .tooBig($limit) => "the body inflates to more than {$limit} bytes",
+        .refused => 'gzip refused to compress',
+    };
+}

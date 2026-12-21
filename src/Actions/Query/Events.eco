@@ -1,6 +1,6 @@
 namespace Sediment::Actions::Query;
 
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::{Hit, Page, Params, Query, Render, Search};
 use Sediment::Services::Directory;
 

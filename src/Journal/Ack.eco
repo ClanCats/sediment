@@ -1,0 +1,16 @@
+namespace Sediment::Journal;
+
+/**
+ * What became of a batch handed to the journal.
+ */
+public struct Ack
+{
+    public uint64 $first = 0;
+    public uint64 $last = 0;
+
+    /**
+     * The producer sent this batch before; nothing new was stored and `first`/`last` are the seqs
+     * it got then.
+     */
+    public bool $duplicate = false;
+}

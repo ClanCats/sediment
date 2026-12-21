@@ -1,0 +1,48 @@
+namespace Sediment::Inputs;
+
+/**
+ * One trace.
+ */
+#[nexus::input]
+public struct TraceArgs
+{
+    /**
+     * The trace id (an event's `trace`).
+     */
+    #[nexus::rule: { notBlank: true, max: 200 }]
+    public string $trace;
+
+    /**
+     * A time the trace ran around: RFC 3339, unix, or an age (`2h`). Empty, with no window, looks at
+     * all time: blocks without the trace are skipped by their Bloom filters, so that stays cheap.
+     */
+    public string $at = '';
+
+    /**
+     * How far before and after `at` (now when `at` is empty) to look: `15m`, `1h`, `1d`. Default:
+     * 1h around a given `at`, all time without one.
+     */
+    public string $window = '';
+
+    /**
+     * Service names, comma separated; every service you may read when empty.
+     */
+    public string $service = '';
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

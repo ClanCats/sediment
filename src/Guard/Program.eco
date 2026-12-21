@@ -1,0 +1,130 @@
+namespace Sediment::Guard;
+
+use Sediment::Codec::Event;
+
+/**
+ * A compiled rule text: its nodes, the patterns they compare with, and, when it has aggregates,
+ * its signals: the event conditions each `count`/`seen` counts (`-1` counts every event).
+ */
+public struct Program
+{
+    public array<Node> $nodes = [];
+    public array<Pattern> $patterns = [];
+    public array<int64> $signals = [];
+    public array<string> $signalTexts = [];
+    public array<string> $paths = [];
+    public int64 $root = -1;
+    public bool $aggregate = false;
+
+    /**
+     * Whether `$e` (of service `$service`) matches the event expression at node `$at`.
+     */
+    public const function test(int64 $at, const Event& $e, const string& $service) : bool
+    {
+        const Node& $n = $this->nodes[$at as usize];
+        return match ($n->kind) {
+            .all => $this->test($n->left, $e, $service) && $this->test($n->right, $e, $service),
+            .any => $this->test($n->left, $e, $service) || $this->test($n->right, $e, $service),
+            .negate => !$this->test($n->left, $e, $service),
+            .truth => $n->flag,
+            .exists => Fields::get($e, $service, $n->path) != null,
+            .compare => $this->compare($n, $e, $service),
+            .count => false,
+        };
+    }
+
+    /**
+     * Whether the expression of the whole rule holds, given what each signal counted in the
+     * window: for a rule with aggregates.
+     */
+    public const function decide(int64 $at, const array<float64>& $counts) : bool
+    {
+        const Node& $n = $this->nodes[$at as usize];
+        return match ($n->kind) {
+            .all => $this->decide($n->left, $counts) && $this->decide($n->right, $counts),
+            .any => $this->decide($n->left, $counts) || $this->decide($n->right, $counts),
+            .negate => !$this->decide($n->left, $counts),
+            .truth => $n->flag,
+            .count => Program::holds($counts[$n->signal as usize], $n->op, $n->number),
+            .compare => false,
+            .exists => false,
+        };
+    }
+
+    private const function compare(const Node& $n, const Event& $e, const string& $service) : bool
+    {
+        string? $found = Fields::get($e, $service, $n->path);
+        if ($found == null) {
+            // a field that is not there equals nothing, so it differs from everything
+            return $n->op == Op::ne;
+        }
+        string $v = $found ?? '';
+        if ($n->op == Op::eq) {
+            return $this->is($n->pattern, $v);
+        }
+        if ($n->op == Op::ne) {
+            return !$this->is($n->pattern, $v);
+        }
+        float64 $num = guard Program::number($v) else {
+            return false;
+        };
+        return Program::holds($num, $n->op, $this->patterns[$n->pattern as usize]->number);
+    }
+
+    // whether text `$v` is what pattern `$p` names
+    private const function is(int64 $p, const string& $v) : bool
+    {
+        const Pattern& $pat = $this->patterns[$p as usize];
+        return match ($pat->kind) {
+            .text => str::lower($v) == $pat->text,
+            .glob => Glob::matches($pat->text, $v),
+            .regex => $pat->re?->test($v) ?? false,
+            .range => $pat->range?->holds($v) ?? false,
+            .number => Program::same($pat->number, $v),
+            .list => $this->anyOf($pat->items, $v),
+        };
+    }
+
+    private const function anyOf(const array<int64>& $items, const string& $v) : bool
+    {
+        foreach ($items as $i) {
+            if ($this->is($i, $v)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function same(float64 $want, const string& $v) : bool
+    {
+        float64 $n = guard Program::number($v) else {
+            return false;
+        };
+        return $n == $want;
+    }
+
+    public static function number(const string& $v) : float64?
+    {
+        string $t = string::from(str::trim($v));
+        if ($t->empty()) {
+            return null;
+        }
+        int64? $i = str::int($t);
+        if ($i != null) {
+            return ($i ?? 0) as float64;
+        }
+        return str::float($t);
+    }
+
+    public static function holds(float64 $have, Op $op, float64 $want) : bool
+    {
+        return match ($op) {
+            .eq => $have == $want,
+            .ne => $have != $want,
+            .lt => $have < $want,
+            .le => $have <= $want,
+            .gt => $have > $want,
+            .ge => $have >= $want,
+        };
+    }
+}

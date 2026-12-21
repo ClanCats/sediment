@@ -9,6 +9,7 @@ use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
 use Sediment::Metrics::Metrics;
 use Sediment::Services::Directory;
+use Sediment::Services::BanService;
 
 /**
  * One actor's events since the last flush, on their way to `guard_actors`. Times are unix seconds.

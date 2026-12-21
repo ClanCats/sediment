@@ -1,0 +1,98 @@
+namespace Sediment::Store;
+
+use std::fs;
+use Sediment::Native::{File, FileError};
+
+/**
+ * The segment a service's blocks are appended to now. Published blocks in it are never changed;
+ * the file only grows, and shrinks only when recovery cuts a block the catalog never published.
+ */
+public class OpenSegment
+{
+    public const int64 $id;
+    public const int64 $service;
+    public const fs::path $path;
+    public const int64 $created;
+    private File $file;
+    private int64 $size;
+
+    private constructor(int64 $id, int64 $service, const fs::path& $path, int64 $created, File $file, int64 $size)
+    {
+        $this->id = $id;
+        $this->service = $service;
+        $this->path = $path;
+        $this->created = $created;
+        $this->file = $file;
+        $this->size = $size;
+    }
+
+    /**
+     * A new segment file with its header on disk, and its name in the directory on disk too. A
+     * file already there with more than a header is refused (EEXIST), never truncated: it may hold
+     * blocks a damaged catalog forgot.
+     */
+    public static function create(const fs::path& $data, int64 $service, int64 $id, int64 $created) : result<OpenSegment, FileError>
+    {
+        fs::path $dir = SegmentPaths::dir($data, $service);
+        fs::mkdir($dir, recursive: true);
+        fs::path $path = SegmentPaths::file($data, $service, $id);
+        match (File::open($path, .read)) {
+            .ok($old) => {
+                if ($old->size()->or(0) > SegmentHeader::SIZE as int64) {
+                    return .error(FileError('create', "{$path}", 17));
+                }
+            },
+            .error($missing) => {},
+        };
+        $f = try File::open($path, .append);
+        string $head = SegmentHeader($service as uint32, $id as uint64, $created)->encode();
+        try $f->truncate(0);
+        try $f->write($head);
+        try $f->sync();
+        try File::syncDir($dir);
+        try File::syncDir($dir->dirname());
+        return .ok(OpenSegment($id, $service, $path, $created, $f, $head->size() as int64));
+    }
+
+    /**
+     * An existing segment, opened to append after its first `$size` bytes (recovery cut anything
+     * after them).
+     */
+    public static function reopen(const fs::path& $path, int64 $id, int64 $service, int64 $created, int64 $size) : result<OpenSegment, FileError>
+    {
+        $f = try File::open($path, .append);
+        return .ok(OpenSegment($id, $service, $path, $created, $f, $size));
+    }
+
+    public const function size() : int64
+    {
+        return $this->size;
+    }
+
+    /**
+     * Appends `$bytes` (one whole block) and answers the offset it starts at. Not durable until
+     * `sync`.
+     */
+    public function append(const string& $bytes) : result<int64, FileError>
+    {
+        int64 $at = $this->size;
+        guard $this->file->write($bytes) else ($e) {
+            // a partial write leaves a torn tail: cut it so the next block starts clean
+            result<File, FileError> $rw = File::open($this->path, .readWrite);
+            match ($rw) {
+                .ok($cut) => {
+                    $cut->truncate($at);
+                },
+                .error($ignored) => {},
+            };
+            return .error($e);
+        };
+        $this->size = $this->size + ($bytes->size() as int64);
+        return .ok($at);
+    }
+
+    public function sync() : status<FileError>
+    {
+        return $this->file->sync();
+    }
+}

@@ -1,0 +1,13 @@
+namespace Sediment::Journal;
+
+use std::fs;
+
+/**
+ * A journal file and, per service, the last seq it holds.
+ */
+public struct Mark
+{
+    public int64 $index;
+    public fs::path $path;
+    public map<int64, uint64> $last = map<int64, uint64>();
+}

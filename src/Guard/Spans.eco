@@ -1,0 +1,28 @@
+namespace Sediment::Guard;
+
+use Sediment::Query::Params;
+
+/**
+ * Spans as the Guard API takes them: `30s`, `10m`, `12h`, `14d`.
+ */
+public struct Spans
+{
+    /**
+     * Field `$field`'s span `$text` in seconds; null when it is null or empty.
+     */
+    public static function secs(const string& $field, string? $text) : result<int64?, nexus::Problem>
+    {
+        string $t = $text ?? '';
+        if ($t->empty()) {
+            return .ok(null);
+        }
+        int64 $ns = guard Params::span($t) else {
+            return .error(.invalid([nexus::FieldError($field, 'span', "'{$t}' is no span: give a number and s, m, h or d, like 14d")]));
+        };
+        int64 $s = $ns / 1000000000;
+        if ($s <= 0) {
+            return .error(.invalid([nexus::FieldError($field, 'span', 'a span is at least one second')]));
+        }
+        return .ok($s);
+    }
+}

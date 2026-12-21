@@ -3,9 +3,10 @@ namespace Sediment::Tools;
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
 use Sediment::Query::{Params, Render};
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::StatsArgs;
 
 /**
  * One service's numbers per day (UTC), newest first, one table row a day: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention; the totals above the table. Days without traffic are left out.

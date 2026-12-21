@@ -1,0 +1,13 @@
+namespace Sediment::Pipeline;
+
+use Sediment::Store::Block;
+
+/**
+ * A block ready to be written, still in its service's order by `ordinal`.
+ */
+public struct Encoded
+{
+    public int64 $service;
+    public uint64 $ordinal;
+    public Block $block;
+}

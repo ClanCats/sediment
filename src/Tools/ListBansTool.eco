@@ -1,0 +1,60 @@
+namespace Sediment::Tools;
+
+use Sediment::Actions::Guard::ListBans;
+use Sediment::Types::BanFilter;
+
+
+use Sediment::Services::ActorService;
+
+use Sediment::Services::BanService;
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::BansArgs;
+
+/**
+ * Guard's bans, newest first, one table row each: what is banned (an actor such as an IP address,
+ * or a range), by hand or by which rule, active or released, since and until when. `state` is
+ * `active` (the default), `released` or `all`; `q` finds part of a value. Admins only. get_actor
+ * says why an actor was banned.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListBansTool : nexus::mcp::Tool
+{
+    private BanService $bans;
+    private ActorService $actors;
+
+    public constructor(BanService $bans, ActorService $actors)
+    {
+        $this->bans = $bans;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload, BansArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        BanFilter $f = BanFilter();
+        if ($in->state != 'active' && $in->state != 'released' && $in->state != 'all') {
+            return .error(.invalid([nexus::FieldError('state', 'oneOf', 'state is active, released or all')]));
+        }
+        $f->state = $in->state;
+        $f->kind = $in->kind;
+        $f->q = $in->q;
+        $f->before = $in->before;
+        $f->limit = $in->limit;
+        json::Value $page = try ListBans::page($this->bans, $this->actors, $f);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json($page));
+        }
+        json::Value $rows = $page->get('bans') ?? json::arr();
+        string $notes = '';
+        if ($rows->count() == 0) {
+            $notes = "no bans here\n";
+        }
+        int64? $next = $page->get('next')?->asInt();
+        if ($next != null) {
+            int64 $n = guard $next;
+            $notes->append("next: before={$n}\n");
+        }
+        array<string> $hoist = ['kind', 'state', 'source'];
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'bans', Guarded::dated($rows), Views::BAN, $in->fields, Shaper(Shaped::CLIP), $hoist, $none, $notes, 'name a field in fields to get it whole'));
+    }
+}

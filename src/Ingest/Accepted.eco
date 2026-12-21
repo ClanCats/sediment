@@ -1,0 +1,15 @@
+namespace Sediment::Ingest;
+
+public struct Accepted
+{
+    public int64 $count;
+    public uint64 $first;
+    public uint64 $last;
+    public bool $duplicate;
+    public int64 $redactions;
+
+    /**
+     * What its events weigh, as quotas count them.
+     */
+    public int64 $bytes = 0;
+}

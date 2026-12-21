@@ -1,0 +1,15 @@
+namespace Sediment::Query;
+
+/**
+ * A block a query may have to open.
+ */
+public struct Candidate
+{
+    public int64 $service;
+    public string $path;
+    public int64 $offset;
+    public int64 $length;
+    public int64 $minT;
+    public int64 $maxT;
+    public int64 $raw;
+}

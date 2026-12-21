@@ -59,7 +59,7 @@ public class TokenCreate : nexus::Command
         nexus::Payload $payload = $kernel->background('command', 'token:create');
         result<string, nexus::Problem> $made;
         if ($list) {
-            $made = $payload->get<Sediment::Guard::BlocklistTokens>()->issue(0, $in->value('name'));
+            $made = $payload->get<Sediment::Services::BlocklistTokens>()->issue(0, $in->value('name'));
         } else if (!$service->empty()) {
             $made = $payload->get<Keys>()->issue($service, $in->value('name'));
         } else {

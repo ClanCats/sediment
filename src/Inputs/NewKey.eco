@@ -1,0 +1,14 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new ingest token.
+ */
+#[nexus::input]
+public struct NewKey
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    public string $service;
+
+    #[nexus::rule: { trim: true, max: 100 }]
+    public string $name = '';
+}

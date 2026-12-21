@@ -1,0 +1,18 @@
+namespace Sediment::Guard;
+
+use nexus::http::AddressRange;
+use Sediment::Filter::Regex;
+
+/**
+ * One thing a field is compared with. `text` is lowered for text and globs; a list holds the
+ * indexes of its items.
+ */
+public struct Pattern
+{
+    public PatternKind $kind;
+    public string $text = '';
+    public float64 $number = 0.0;
+    public Regex? $re = null;
+    public AddressRange? $range = null;
+    public array<int64> $items = [];
+}

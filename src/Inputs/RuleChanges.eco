@@ -1,0 +1,38 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a rule; only what is given changes. `release_after: "never"` keeps its bans until
+ * released by hand; `within: ""` takes its window away.
+ */
+#[nexus::input]
+public struct RuleChanges
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string? $name = null;
+
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string? $when = null;
+
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $within = null;
+
+    #[nexus::rule: { trim: true, max: 4000 }]
+    public string? $unless = null;
+
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
+    public string? $kind = null;
+
+    public array<string>? $services = null;
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['ban', 'watch'] }]
+    public string? $mode = null;
+
+    #[nexus::name: 'release_after']
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $releaseAfter = null;
+
+    public bool? $enabled = null;
+
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string? $note = null;
+}

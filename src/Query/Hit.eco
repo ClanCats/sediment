@@ -1,0 +1,12 @@
+namespace Sediment::Query;
+
+use Sediment::Codec::Event;
+
+/**
+ * An event that matched, with its service.
+ */
+public struct Hit
+{
+    public int64 $service;
+    public Event $event;
+}

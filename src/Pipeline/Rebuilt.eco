@@ -1,0 +1,48 @@
+namespace Sediment::Pipeline;
+
+use Sediment::Store::Scan;
+
+/**
+ * What a rebuild found, and what it could not use.
+ */
+public struct Rebuilt
+{
+    public int64 $segments = 0;
+    public int64 $blocks = 0;
+
+    /**
+     * Where the catalog it replaced went; empty when there was none.
+     */
+    public string $setAside = '';
+
+    /**
+     * Everything left out or started empty, one sentence each.
+     */
+    public array<string> $problems = [];
+}
+
+/**
+ * The seqs a segment's blocks span.
+ */
+internal struct Seqs
+{
+    public uint64 $first = 0;
+    public uint64 $last = 0;
+}
+
+/**
+ * One segment file as a scan worker read it.
+ */
+internal struct Scanned
+{
+    public usize $index;
+    public string $path;
+    public Scan? $scan = null;
+
+    /**
+     * Each block's events as codec 1 frames, in bytes, in the scan's order.
+     */
+    public array<int64> $frames = [];
+
+    public array<string> $problems = [];
+}

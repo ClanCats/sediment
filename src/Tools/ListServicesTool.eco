@@ -2,9 +2,10 @@ namespace Sediment::Tools;
 
 use Sediment::Actions::Services::ListServices;
 use Sediment::Catalog::Catalog;
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Services::Directory;
 use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::ServicesArgs;
 
 /**
  * The services you may read, one table row each: name, retention_days (0: the server's default), quota_bytes_day (0: none), filter level, events stored, raw and stored bytes, the compression ratio, bytes expired by retention and the newest event's time. Service names are what the other tools take.

@@ -1,9 +1,10 @@
 namespace Sediment::Tools;
 
 use Sediment::Codec::Clock;
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::{Params, Search};
 use Sediment::Services::Directory;
+use Sediment::Inputs::TraceArgs;
 
 /**
  * Every event of one trace (a request, job or build), oldest first, across services, over all time unless `at` or `window` narrow it. Each block's Bloom filter says whether it can hold the trace, so only blocks that may are read.

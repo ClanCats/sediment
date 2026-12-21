@@ -1,0 +1,26 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::AllowService;
+
+/**
+ * `DELETE /v1/admin/guard/allow/{id}`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class DeleteAllowed : nexus::Action
+{
+    private AllowService $allow;
+
+    public constructor(AllowService $allow)
+    {
+        $this->allow = $allow;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        bool $gone = try $this->allow->remove($id);
+        if (!$gone) {
+            return .error(.notFound("allow list entry {$id}"));
+        }
+        return .ok(nexus::Response::noContent());
+    }
+}

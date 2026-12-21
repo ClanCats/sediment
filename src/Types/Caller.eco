@@ -1,0 +1,45 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::User;
+
+/**
+ * Who is reading, put by `RequireUser`: the user, their credential, and the services they may see.
+ */
+public struct Caller
+{
+    public User $user;
+    public nexus::auth::Identity $identity;
+
+    /**
+     * The ids of every service this user may read.
+     */
+    public array<int64> $visible = [];
+
+    public const function sees(int64 $service) : bool
+    {
+        foreach ($this->visible as $v) {
+            if ($v == $service) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether this user may read every service in `$services`.
+     */
+    public const function seesAll(const array<int64>& $services) : bool
+    {
+        foreach ($services as $s) {
+            if (!$this->sees($s)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public const function admin() : bool
+    {
+        return $this->user->admin();
+    }
+}

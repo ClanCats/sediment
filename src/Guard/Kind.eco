@@ -1,0 +1,16 @@
+namespace Sediment::Guard;
+
+/**
+ * What a node of a compiled rule is. Event nodes look at one event; aggregate nodes (`count`,
+ * `seen`) look at how many of an actor's events in the window matched.
+ */
+public enum Kind : uint8
+{
+    case all = 0;
+    case any = 1;
+    case negate = 2;
+    case compare = 3;
+    case exists = 4;
+    case truth = 5;
+    case count = 6;
+}

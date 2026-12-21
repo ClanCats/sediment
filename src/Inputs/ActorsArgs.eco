@@ -1,0 +1,40 @@
+namespace Sediment::Inputs;
+
+/**
+ * The actors to list.
+ */
+#[nexus::input]
+public struct ActorsArgs
+{
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * `last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first).
+     */
+    #[nexus::rule: { trim: true, lower: true }]
+    public string $sort = 'last_seen';
+
+    /**
+     * The days `recent` counts, 1 to 90.
+     */
+    public int64 $days = 1;
+
+    /**
+     * The most actors to list, 1 to 500.
+     */
+    #[nexus::rule: { min: 1, max: 500 }]
+    public int64 $limit = 50;
+
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

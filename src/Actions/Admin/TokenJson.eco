@@ -1,0 +1,22 @@
+namespace Sediment::Actions::Admin;
+
+/**
+ * A stored token as the token lists show it: never its hash.
+ */
+public struct TokenJson
+{
+    public static function of(const nexus::auth::StoredToken& $t) : json::Value
+    {
+        json::Value $o = json::object();
+        $o['id'] = $t->id;
+        $o['name'] = $t->name;
+        $o['created_at'] = $t->createdAt->unix_secs();
+        if ($t->expiresAt != null) {
+            std::time::timestamp $e = guard $t->expiresAt;
+            $o['expires_at'] = $e->unix_secs();
+        } else {
+            $o['expires_at'] = json::Value::nil();
+        }
+        return $o;
+    }
+}

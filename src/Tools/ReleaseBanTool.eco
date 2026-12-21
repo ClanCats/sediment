@@ -1,0 +1,29 @@
+namespace Sediment::Tools;
+
+use Sediment::Services::BanService;
+use Sediment::DB::Model::Ban;
+use Sediment::Types::Caller;
+use Sediment::Shape::{Shaped, Shaper};
+use Sediment::Inputs::ReleaseArgs;
+
+/**
+ * Releases a ban by hand (its id, from list_bans): the actor leaves the blocklist, and the ban
+ * stays in its history with who released it and why. Admins only, and only when the person asks.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ReleaseBanTool : nexus::mcp::Tool
+{
+    private BanService $bans;
+
+    public constructor(BanService $bans)
+    {
+        $this->bans = $bans;
+    }
+
+    public function handle(nexus::Payload& $payload, ReleaseArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Ban $b = try $this->bans->release($in->id, $in->note, $c->user->id);
+        return .ok(Shaped::one(Guarded::dated($b->toJson()), 'all', '', Shaper(0), ''));
+    }
+}

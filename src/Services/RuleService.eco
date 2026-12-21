@@ -1,0 +1,66 @@
+namespace Sediment::Services;
+
+use std::time;
+use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
+use Sediment::Guard::Changes;
+use Sediment::Guard::RuleBook;
+
+/**
+ * Keeping rules: each is compiled before it is kept, so one that does not compile is refused with
+ * the place it goes wrong and never reaches Guard.
+ */
+public class RuleService
+{
+    private RuleRepository $rules;
+    private Changes $changes;
+
+    public constructor(RuleRepository $rules, Changes $changes)
+    {
+        $this->rules = $rules;
+        $this->changes = $changes;
+    }
+
+    public function all() : result<array<Rule>, carbon::Error>
+    {
+        return $this->rules->find()->order(asc: RuleTable::$name)->get();
+    }
+
+    public function get(int64 $id) : result<Rule?, carbon::Error>
+    {
+        return $this->rules->find()->get($id);
+    }
+
+    /**
+     * Keeps `$r`, a new rule when it was never saved, after it compiled and when no other rule has
+     * its name.
+     */
+    public function save(Rule& $r) : status<nexus::Problem>
+    {
+        guard RuleBook::compile($r) else ($e) {
+            return .error(RuleBook::problem($e));
+        };
+        bool $taken = try $this->rules->find()->where(RuleTable::$name == $r->name)->where(RuleTable::$id != $r->id)->exists();
+        if ($taken) {
+            return .error(.conflict("there is a rule {$r->name} already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        if ($r->createdAt == 0) {
+            $r->createdAt = $now;
+        }
+        $r->updatedAt = $now;
+        try $this->rules->save($r);
+        $this->changes->ruled();
+        return .ok;
+    }
+
+    /**
+     * Removes rule `$id`; false when there is none. Its strikes stay: each one says which rule it
+     * was and what it said, and its bans are still released on time.
+     */
+    public function remove(int64 $id) : result<bool, carbon::Error>
+    {
+        uint64 $gone = try $this->rules->find()->where(RuleTable::$id == $id)->purge();
+        $this->changes->ruled();
+        return .ok($gone > 0);
+    }
+}

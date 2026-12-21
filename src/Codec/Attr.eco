@@ -1,0 +1,7 @@
+namespace Sediment::Codec;
+
+public struct Attr
+{
+    public string $key;
+    public Value $value;
+}

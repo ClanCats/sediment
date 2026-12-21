@@ -1,0 +1,34 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Inputs::ServiceChange;
+use Sediment::Services::Directory;
+
+/**
+ * `PATCH /v1/admin/services/{name}`: retention, quota, filter level, redaction rules and the actor
+ * attribute Guard tells actors apart by. Rules are compiled
+ * before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply
+ * to batches accepted from now on.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateService : nexus::Action
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $s = guard $this->directory->named($name) else {
+            return .error(.notFound("service {$name}"));
+        };
+        try ServiceEdit::apply($s, $in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind);
+        try $this->directory->update($s);
+        $now = guard $this->directory->byId($s->id) else {
+            return .error(.server('the service did not read back'));
+        };
+        return .ok(nexus::Response(json: $now->toJson()));
+    }
+}

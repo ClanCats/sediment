@@ -3,84 +3,6 @@ namespace Sediment::Ingest;
 use Sediment::Codec::{Attr, Clock, Event, Severity, Value};
 
 /**
- * A batch as a producer sent it, read into events.
- */
-public struct Parsed
-{
-    public string $producer = '';
-    public int64 $batch = 0;
-    public array<Event> $events = [];
-
-    /**
-     * What the batch says of every event in it (`resource`): null when it says nothing.
-     */
-    public json::Value? $resource = null;
-}
-
-/**
- * A batch's resource, read once: what it gives every event of the batch that leaves it out.
- */
-public struct Spread
-{
-    public string $instance = '';
-    public string $stream = '';
-    public string $trace = '';
-    public array<Attr> $attrs = [];
-
-    /**
-     * Where each key of `attrs` is in it.
-     */
-    public map<string, usize> $index = map<string, usize>();
-
-    /**
-     * The most bytes it adds to one event, counted as `Event::weight` counts them.
-     */
-    public const function weight() : usize
-    {
-        usize $n = $this->instance->size() + $this->stream->size() + $this->trace->size();
-        foreach ($this->attrs as const &$a) {
-            $n = $n + $a->key->size() + 8;
-            $n = $n + match ($a->value) {
-                .text($v) => $v->size(),
-                .json($raw) => $raw->size(),
-                else => 0 as usize,
-            };
-        }
-        return $n;
-    }
-}
-
-public enum ParseError
-{
-    case badJson(string $why);
-    case notABatch;
-    case badEvent(int64 $index, EventError $why);
-
-    /**
-     * The batch's `resource` (or the `X-Sediment-Resource` header) is not a JSON object.
-     */
-    case badResource;
-}
-
-/**
- * Why one event of a batch is not an event.
- */
-public enum EventError
-{
-    case notObject;
-
-    /**
-     * A line of NDJSON is not JSON.
-     */
-    case notJson(string $why);
-
-    /**
-     * The time field `$key` is neither RFC 3339 nor a unix number in range.
-     */
-    case badTime(string $key);
-}
-
-/**
  * Reads sediment's protocol: a JSON batch (`{"producer", "batch", "resource", "events": [...]}`
  * or a bare array of events), or NDJSON with one event per line.
  *
@@ -394,25 +316,4 @@ public struct Parse
         }
         return Clock::scaled($n, 1000000000);
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Ingest::ParseError& $e) : string
-{
-    return match ($e) {
-        .badJson($why) => "the body is not JSON: {$why}",
-        .notABatch => 'the body is neither a batch ({"events": [...]}) nor an array of events',
-        .badEvent($i, $why) => "event {$i}: {$why}",
-        .badResource => 'the resource is not a JSON object',
-    };
-}
-
-public function from(const Sediment::Ingest::EventError& $e) : string
-{
-    return match ($e) {
-        .notObject => 'an event is a JSON object',
-        .notJson($why) => "not JSON: {$why}",
-        .badTime($key) => "'{$key}' is not a time: give RFC 3339 or a unix number",
-    };
 }

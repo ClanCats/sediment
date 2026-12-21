@@ -1,0 +1,64 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Guard::{Actors, Listed};
+
+
+use Sediment::Services::BlocklistService;
+
+
+
+
+use Sediment::Metrics::Metrics;
+
+/**
+ * `GET /v1/guard/blocklist?kind=ip`: every actively banned actor (and range) of a kind, one a
+ * line, sorted, nothing else: for a firewall or a proxy that fetches it every few minutes with a
+ * list token. The answer carries an ETag; a fetch that sends it back in `If-None-Match` gets an
+ * empty 304 while nothing changed, and one that accepts gzip gets the list gzipped.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireListReader"]]
+public class GetBlocklist : nexus::Action
+{
+    private BlocklistService $list;
+    private Metrics $metrics;
+
+    public constructor(BlocklistService $list, Metrics $metrics)
+    {
+        $this->list = $list;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        string $kind = $payload->request->query->get('kind') ?? Actors::IP;
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        Listed $l = try $this->list->of($kind);
+        $this->metrics->blocklistFetches->add(1);
+        if (($payload->request->header('If-None-Match') ?? '') == $l->etag) {
+            $this->metrics->blocklistUnchanged->add(1);
+            $r = nexus::Response(304);
+            $r->header('ETag', $l->etag);
+            $r->header('Cache-Control', 'no-cache');
+            return .ok($r);
+        }
+        string $accepts = $payload->request->header('Accept-Encoding') ?? '';
+        bool $gzip = !$l->gzip->empty() && $accepts->contains('gzip');
+        string $bytes;
+        if ($gzip) {
+            $bytes = $l->gzip;
+        } else {
+            $bytes = $l->body;
+        }
+        $r = nexus::Response(200, mv $bytes, type: 'text/plain; charset=utf-8');
+        if ($gzip) {
+            $r->header('Content-Encoding', 'gzip');
+        }
+        $r->header('Vary', 'Accept-Encoding');
+        $r->header('ETag', $l->etag);
+        $r->header('Cache-Control', 'no-cache');
+        $r->header('X-Sediment-Count', "{$l->count}");
+        return .ok($r);
+    }
+}

@@ -1,0 +1,34 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * How full the disk is, as the keeper last measured it, for ingestion to refuse batches by and the
+ * admin page to show.
+ */
+public enum Fill
+{
+    /**
+     * Under the high-water mark.
+     */
+    case ok;
+
+    /**
+     * At or over `HIGH_WATER`: the oldest segments are expiring to make room.
+     */
+    case expiring;
+
+    /**
+     * At or over `CRITICAL`: ingestion answers 503 until the disk is under it again.
+     */
+    case full;
+}
+
+namespace str;
+
+public function from(const Sediment::Lifecycle::Fill& $f) : string
+{
+    return match ($f) {
+        .ok => 'ok',
+        .expiring => 'expiring',
+        .full => 'full',
+    };
+}

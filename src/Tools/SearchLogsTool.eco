@@ -1,10 +1,11 @@
 namespace Sediment::Tools;
 
 use Sediment::Actions::Query::Events;
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::{Page, Params, Query, Search};
 use Sediment::Services::Directory;
 use Sediment::Shape::Shaped;
+use Sediment::Inputs::SearchArgs;
 
 /**
  * Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers a table of events (time, sev, service, instance, trace, message, attrs as `k=v`; a value every event shares is written once above it), then `next: cursor=…` for the following page and `partial:` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).

@@ -1,0 +1,30 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::BlocklistTokens;
+
+
+
+
+use Sediment::Inputs::NewToken;
+use Sediment::Types::Caller;
+
+/**
+ * `POST /v1/admin/guard/tokens`: a new list token; its text is in this answer only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateListToken : nexus::Action
+{
+    private BlocklistTokens $tokens;
+
+    public constructor(BlocklistTokens $tokens)
+    {
+        $this->tokens = $tokens;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewToken> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        string $token = try $this->tokens->issue($c->user->id, $in->value->name);
+        return .ok(nexus::Response(json: json::object(['token' => $token, 'name' => $in->value->name]), status: 201));
+    }
+}

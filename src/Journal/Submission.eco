@@ -1,0 +1,7 @@
+namespace Sediment::Journal;
+
+public struct Submission
+{
+    public Record $record;
+    public Pending $pending;
+}

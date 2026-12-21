@@ -1,0 +1,47 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a service; only what is given changes.
+ */
+#[nexus::input]
+public struct ServiceChangeArgs
+{
+    /**
+     * The service's name (list_services).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $name;
+
+    /**
+     * Days its events are kept, 0 to 36500; 0 for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * `off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply.
+     */
+    public string? $filter = null;
+
+    /**
+     * Its redaction rules, replacing the ones it has: `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on.
+     */
+    public json::Value? $redact = null;
+    /**
+     * The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
+}

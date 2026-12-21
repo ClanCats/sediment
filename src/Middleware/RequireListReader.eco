@@ -1,6 +1,6 @@
 namespace Sediment::Middleware;
 
-use Sediment::Guard::BlocklistTokens;
+use Sediment::Services::BlocklistTokens;
 use Sediment::Services::Users;
 use Sediment::DB::Model::User;
 

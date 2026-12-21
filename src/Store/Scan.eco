@@ -1,0 +1,14 @@
+namespace Sediment::Store;
+
+public struct Scan
+{
+    public SegmentHeader $header;
+    public array<Located> $blocks;
+
+    /**
+     * Where the last intact block ends.
+     */
+    public int64 $end;
+
+    public int64 $size;
+}

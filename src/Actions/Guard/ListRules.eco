@@ -1,0 +1,29 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::RuleService;
+
+use Sediment::DB::Model::Rule;
+
+/**
+ * `GET /v1/admin/guard/rules`: every rule, by name.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListRules : nexus::Action
+{
+    private RuleService $rules;
+
+    public constructor(RuleService $rules)
+    {
+        $this->rules = $rules;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<Rule> $all = try $this->rules->all();
+        json::Value $out = json::arr();
+        foreach ($all as const &$r) {
+            $out[] = $r->toJson();
+        }
+        return .ok(nexus::Response(json: json::object(['rules' => $out])));
+    }
+}

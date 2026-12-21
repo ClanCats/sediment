@@ -8,104 +8,6 @@ use Sediment::Codec::{Clock, Out};
 use Sediment::Native::{File, FileError};
 
 /**
- * Why the journal did not start.
- */
-public enum JournalError
-{
-    /**
-     * Its first file could not be opened or synced.
-     */
-    case io(FileError $e);
-
-    /**
-     * Its thread did not start.
-     */
-    case thread(string $why);
-
-    #[implicit]
-    public static function from(FileError $e) : JournalError
-    {
-        return .io($e);
-    }
-}
-
-/**
- * What became of a batch handed to the journal.
- */
-public struct Ack
-{
-    public uint64 $first = 0;
-    public uint64 $last = 0;
-
-    /**
-     * The producer sent this batch before; nothing new was stored and `first`/`last` are the seqs
-     * it got then.
-     */
-    public bool $duplicate = false;
-}
-
-/**
- * Where an ingest request waits for the journal to sync its batch.
- */
-#[atomic]
-public class Pending
-{
-    // null until the journal decides
-    private thread::mutex<result<Ack, Refusal>?> $state = thread::mutex<result<Ack, Refusal>?>(null);
-    private thread::condition $cv = thread::condition();
-
-    public function resolve(result<Ack, Refusal> $outcome) : void
-    {
-        {
-            $g = $this->state->lock();
-            $g->value = $outcome;
-        }
-        $this->cv->notify();
-    }
-
-    public function wait() : result<Ack, Refusal>
-    {
-        $g = $this->state->lock();
-        while ($g->value == null) {
-            $this->cv->wait($g);
-        }
-        result<Ack, Refusal>? $held = $g->value;
-        result<Ack, Refusal> $outcome = guard $held;
-        return $outcome;
-    }
-}
-
-public struct Submission
-{
-    public Record $record;
-    public Pending $pending;
-}
-
-public enum Refusal
-{
-    /**
-     * Too many batches wait for the journal already; retry later.
-     */
-    case busy;
-
-    /**
-     * The journal is not running (not started, stopping, or stopped by a failure).
-     */
-    case down;
-
-    /**
-     * The journal stopped, on purpose or after a failure, before the batch was durable; nothing
-     * was stored.
-     */
-    case stopped;
-
-    /**
-     * Writing or syncing the journal failed; nothing was stored.
-     */
-    case unwritten(FileError $e);
-}
-
-/**
  * The write-ahead journal: where a batch becomes durable before it is acknowledged. One thread
  * takes batches from a bounded queue, gathers whatever is waiting into one group, drops batches
  * the producer already sent (by producer and batch number), gives the rest their seqs, appends
@@ -532,14 +434,4 @@ public class Journal
         $this->files->open($index);
         return .ok;
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Journal::JournalError& $e) : string
-{
-    return match ($e) {
-        .io($f) => "{$f}",
-        .thread($why) => "the journal thread did not start: {$why}",
-    };
 }

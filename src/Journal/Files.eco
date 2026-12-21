@@ -6,16 +6,6 @@ use Sediment::Codec::Clock;
 use Sediment::Native::File;
 
 /**
- * A journal file and, per service, the last seq it holds.
- */
-public struct Mark
-{
-    public int64 $index;
-    public fs::path $path;
-    public map<int64, uint64> $last = map<int64, uint64>();
-}
-
-/**
  * Which journal files exist and what they hold, so a file is deleted the moment every event in it
  * is in a published block, and not a moment before. The journal writes to the newest one; the
  * coordinator calls `reclaim` after each publication.

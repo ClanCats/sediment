@@ -1,0 +1,69 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Types::ActorFilter;
+use Sediment::Services::ActorService;
+
+
+
+
+/**
+ * `GET /v1/admin/guard/actors?kind=ip&q=203.0&sort=last_seen|events|strikes|recent&days=1&limit=100`:
+ * the actors Guard counted. `recent` is each one's events in the last `days` days (1 to 90), and
+ * `sort=recent` lists the busiest of those days first.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListActors : nexus::Action
+{
+    private ActorService $actors;
+
+    public constructor(ActorService $actors)
+    {
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        ActorFilter $f = try ListActors::filter($payload->request->query);
+        json::Value $out = try $this->actors->list($f);
+        return .ok(nexus::Response(json: json::object(['actors' => $out])));
+    }
+
+    /**
+     * The filter the query parameters `kind`, `q`, `sort`, `days` and `limit` say.
+     */
+    public static function filter(const nexus::Query& $p) : result<ActorFilter, nexus::Problem>
+    {
+        ActorFilter $f = ActorFilter();
+        string $sort = $p->get('sort') ?? 'last_seen';
+        if ($sort != 'last_seen' && $sort != 'events' && $sort != 'strikes' && $sort != 'recent') {
+            return .error(.invalid([nexus::FieldError('sort', 'oneOf', 'sort is last_seen, events, strikes or recent')]));
+        }
+        $f->sort = $sort;
+        $f->kind = $p->get('kind') ?? '';
+        $f->q = string::from(str::trim($p->get('q') ?? ''));
+        int64 $days = try ListActors::number($p, 'days', 1, 1, 90);
+        $f->days = $days;
+        int64 $limit = try ListActors::number($p, 'limit', 100, 1, 1000);
+        $f->limit = $limit;
+        return .ok($f);
+    }
+
+    /**
+     * Query parameter `$name` as a number from `$least` to `$most`, `$fallback` when it is not
+     * given.
+     */
+    public static function number(const nexus::Query& $p, const string& $name, int64 $fallback, int64 $least, int64 $most) : result<int64, nexus::Problem>
+    {
+        string $text = $p->get($name) ?? '';
+        if ($text->empty()) {
+            return .ok($fallback);
+        }
+        int64 $n = guard str::int($text) else {
+            return .error(.invalid([nexus::FieldError($name, 'int', "{$name} is {$least} to {$most}")]));
+        };
+        if ($n < $least || $n > $most) {
+            return .error(.invalid([nexus::FieldError($name, 'range', "{$name} is {$least} to {$most}")]));
+        }
+        return .ok($n);
+    }
+}

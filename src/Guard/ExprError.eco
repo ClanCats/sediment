@@ -1,0 +1,58 @@
+namespace Sediment::Guard;
+
+/**
+ * Why a rule's text does not compile, with the byte offset it went wrong at.
+ */
+public enum ExprError
+{
+    case empty;
+    case unexpected(usize $at, string $what);
+    case unclosed(usize $at);
+    case badRegex(usize $at, string $why);
+    case badRange(usize $at, string $range);
+    case badFlag(usize $at, string $flag);
+    case nested(usize $at);
+    case mixed(usize $at);
+    case notCount(usize $at);
+}
+
+/**
+ * What one token of a rule is.
+ */
+internal enum Tok : uint8
+{
+    case word = 0;
+    case text = 1;
+    case number = 2;
+    case op = 3;
+    case open = 4;
+    case close = 5;
+    case lbracket = 6;
+    case rbracket = 7;
+    case comma = 8;
+    case end = 9;
+}
+
+internal struct Token
+{
+    public Tok $kind;
+    public string $text;
+    public usize $at;
+}
+
+namespace str;
+
+public function from(const Sediment::Guard::ExprError& $e) : string
+{
+    return match ($e) {
+        .empty => 'the rule says nothing: write a condition like http.path == \'*.env*\'',
+        .unexpected($at, $what) => "'{$what}' at {$at} is not expected there",
+        .unclosed($at) => "the rule ends at {$at} before it is complete: a quote, a bracket or a comparison is not closed",
+        .badRegex($at, $why) => "the regex at {$at} does not compile: {$why}",
+        .badRange($at, $range) => "'{$range}' at {$at} is no address range: write cidr('10.0.0.0/8')",
+        .badFlag($at, $flag) => "'{$flag}' at {$at} is no flag: regex('...', 'i') ignores case, nothing else takes one",
+        .nested($at) => "count() and seen() at {$at} cannot go inside another count() or seen()",
+        .mixed($at) => 'a rule with count() or seen() compares counts: put event conditions inside them, like seen(http.path == \'*.env*\')',
+        .notCount($at) => "count() at {$at} must be compared with a number, like count() > 100",
+    };
+}

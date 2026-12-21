@@ -1,0 +1,21 @@
+namespace Sediment::Services;
+
+use Sediment::Catalog::CatalogError;
+
+public enum DirectoryError
+{
+    case badName(string $name);
+    case notFound(string $name);
+    case catalog(CatalogError $e);
+}
+
+namespace str;
+
+public function from(const Sediment::Services::DirectoryError& $e) : string
+{
+    return match ($e) {
+        .badName($n) => "'{$n}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'",
+        .notFound($n) => "there is no service '{$n}'",
+        .catalog($c) => "{$c}",
+    };
+}

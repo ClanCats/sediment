@@ -1,58 +1,6 @@
 namespace Sediment::Lifecycle;
 
 /**
- * How full the disk is, as the keeper last measured it, for ingestion to refuse batches by and the
- * admin page to show.
- */
-public enum Fill
-{
-    /**
-     * Under the high-water mark.
-     */
-    case ok;
-
-    /**
-     * At or over `HIGH_WATER`: the oldest segments are expiring to make room.
-     */
-    case expiring;
-
-    /**
-     * At or over `CRITICAL`: ingestion answers 503 until the disk is under it again.
-     */
-    case full;
-}
-
-namespace str;
-
-public function from(const Sediment::Lifecycle::Fill& $f) : string
-{
-    return match ($f) {
-        .ok => 'ok',
-        .expiring => 'expiring',
-        .full => 'full',
-    };
-}
-
-namespace Sediment::Lifecycle;
-
-/**
- * Bytes in use out of a total: the file system's, or sediment's own against `DISK_BUDGET`.
- */
-public struct Usage
-{
-    public int64 $used;
-    public int64 $total;
-
-    /**
-     * Whether it is at or over `$percent` of the total.
-     */
-    public const function over(int64 $percent) : bool
-    {
-        return $this->total > 0 && $this->used * 100 >= $percent * $this->total;
-    }
-}
-
-/**
  * The keeper's last word on the disk, shared with every request thread.
  */
 #[atomic]

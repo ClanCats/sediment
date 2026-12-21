@@ -1,0 +1,93 @@
+namespace Sediment::Codec;
+
+/**
+ * Bytes being written: little-endian integers, LEB128 varints, zigzag for signed ones, and
+ * length-prefixed strings. Every on-disk format in sediment is built from these, never from a
+ * struct's memory layout.
+ */
+public struct Out
+{
+    public string $bytes = '';
+
+    public function u8(uint8 $v) : void
+    {
+        $this->bytes->push($v);
+    }
+
+    public function u16(uint16 $v) : void
+    {
+        $this->le($v as uint64, 2);
+    }
+
+    public function u32(uint32 $v) : void
+    {
+        $this->le($v as uint64, 4);
+    }
+
+    public function u64(uint64 $v) : void
+    {
+        $this->le($v, 8);
+    }
+
+    public function i64(int64 $v) : void
+    {
+        $this->le($v as uint64, 8);
+    }
+
+    public function f64(float64 $v) : void
+    {
+        $this->le(mem::bit_cast<uint64, float64>($v), 8);
+    }
+
+    /**
+     * An unsigned LEB128 varint: seven bits a byte, the high bit set on every byte but the last.
+     */
+    public function uvar(uint64 $v) : void
+    {
+        uint64 $x = $v;
+        while ($x >= 128) {
+            $this->bytes->push((($x & 127) | 128) as uint8);
+            $x = $x >> 7;
+        }
+        $this->bytes->push($x as uint8);
+    }
+
+    /**
+     * A signed varint, zigzag first so small negatives stay small.
+     */
+    public function svar(int64 $v) : void
+    {
+        $this->uvar(zigzag($v));
+    }
+
+    /**
+     * `$s` with its length in front as a varint.
+     */
+    public function blob(const string& $s) : void
+    {
+        $this->uvar($s->size() as uint64);
+        $this->bytes->append($s);
+    }
+
+    /**
+     * `$s` as it is, no length.
+     */
+    public function raw(const string& $s) : void
+    {
+        $this->bytes->append($s);
+    }
+
+    public const function size() : usize
+    {
+        return $this->bytes->size();
+    }
+
+    private function le(uint64 $v, usize $n) : void
+    {
+        usize $i = 0;
+        while ($i < $n) {
+            $this->bytes->push((($v >> (($i * 8) as uint64)) & 255) as uint8);
+            $i++;
+        }
+    }
+}

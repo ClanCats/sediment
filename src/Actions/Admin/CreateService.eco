@@ -1,0 +1,32 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Inputs::NewService;
+use Sediment::Services::Directory;
+
+/**
+ * `POST /v1/admin/services`: makes a service (an ingest token for an unknown one makes it too).
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateService : nexus::Action
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewService> $in) : result<nexus::Response, nexus::Problem>
+    {
+        if ($this->directory->named($in->value->name) != null) {
+            return .error(.conflict("there is a service {$in->value->name} already"));
+        }
+        $s = guard $this->directory->ensure($in->value->name) else ($e) {
+            return match ($e) {
+                .catalog($c) => .error($c),
+                else => .error(.invalid([nexus::FieldError('name', 'name', "{$e}")])),
+            };
+        };
+        return .ok(nexus::Response(json: $s->toJson(), status: 201));
+    }
+}

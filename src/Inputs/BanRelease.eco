@@ -1,0 +1,11 @@
+namespace Sediment::Inputs;
+
+/**
+ * A ban released by hand.
+ */
+#[nexus::input]
+public struct BanRelease
+{
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string $note = '';
+}

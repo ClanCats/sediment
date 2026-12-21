@@ -1,0 +1,51 @@
+namespace Sediment::Tools;
+
+use Sediment::Codec::Clock;
+
+
+
+
+/**
+ * What the Guard tools share: times as people read them.
+ */
+public struct Guarded
+{
+    /**
+     * `$doc` with its unix-second times as `2026-12-16 09:12:03` UTC, nested ones too, for the
+     * text answers.
+     */
+    public static function dated(const json::Value& $doc) : json::Value
+    {
+        if ($doc->isArray()) {
+            json::Value $out = json::arr();
+            foreach ($doc->asArray() ?? array<json::Value>() as const &$item) {
+                $out[] = Guarded::dated($item);
+            }
+            return $out;
+        }
+        if (!$doc->isObject()) {
+            return $doc->clone();
+        }
+        json::Value $o = json::object();
+        array<string> $times = ['created_at', 'updated_at', 'banned_at', 'last_strike_at', 'releases_at', 'released_at', 'first_seen', 'last_seen', 'at'];
+        foreach ($doc->members() as $k => const &$v) {
+            bool $time = false;
+            foreach ($times as const &$t) {
+                if ($t == $k) {
+                    $time = true;
+                }
+            }
+            int64? $secs = $v->asInt();
+            if ($time && $secs != null) {
+                int64 $s = guard $secs;
+                $o[$k] = json::str(EventTable::time(Clock::format($s * 1000000000), false));
+            } else if ($k == 'evidence') {
+                // the events are as they were kept; their times are text already
+                $o[$k] = $v->clone();
+            } else {
+                $o[$k] = Guarded::dated($v);
+            }
+        }
+        return $o;
+    }
+}

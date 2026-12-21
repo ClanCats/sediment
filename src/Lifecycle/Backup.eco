@@ -7,31 +7,6 @@ use Sediment::Native::{Crc, File};
 use Sediment::Store::SegmentPaths;
 
 /**
- * One file of a backup: where it is under the backup folder, its size and its crc32c.
- */
-public struct Copied
-{
-    public string $path;
-    public int64 $bytes;
-    public uint32 $crc;
-}
-
-/**
- * What a backup holds, and what it had to leave out.
- */
-public struct Taken
-{
-    public array<Copied> $files = [];
-    public int64 $segments = 0;
-
-    /**
-     * Segments retired by the running server between the catalog copy and their file's: their
-     * events are missing from this backup.
-     */
-    public array<int64> $vanished = [];
-}
-
-/**
  * A backup of a data folder, taken beside a running server, and its restore.
  *
  * The journal files are copied first, then the catalog (`VACUUM INTO`, one consistent snapshot),

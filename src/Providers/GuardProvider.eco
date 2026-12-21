@@ -2,8 +2,17 @@ namespace Sediment::Providers;
 
 use container::Container;
 use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, CreateRule, DeleteAllowed, DeleteRule, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ListRules, ReleaseBan, RevokeListToken, TestRule, UpdateRule};
+
 use Sediment::Config::SedimentConfig;
-use Sediment::Guard::{ActorService, AllowList, AllowService, BanService, Blocklist, BlocklistTokens, Changes, RuleService};
+use Sediment::Guard::{AllowList, Changes};
+
+
+use Sediment::Services::BlocklistTokens;
+use Sediment::Services::BlocklistService;
+use Sediment::Services::ActorService;
+use Sediment::Services::AllowService;
+use Sediment::Services::RuleService;
+use Sediment::Services::BanService;
 use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Query::Search;
@@ -32,7 +41,7 @@ public class GuardProvider : nexus::Provider
         $app->bind<ActorService>(scoped: (Container $c) => ActorService($c->get<ActorRepository>(), $c->get<ActorDayRepository>(), $c->get<StrikeRepository>(), $c->get<BanService>(), $c->get<AllowList>(), $c->get<Directory>()));
 
         $app->bind<RequireListReader>(scoped: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
-        $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<Blocklist>(), $c->get<Metrics>()))
+        $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<BlocklistService>(), $c->get<Metrics>()))
             ->route([.get], '/v1/guard/blocklist');
         $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>(), $c->get<ActorService>()))
             ->route([.get], '/v1/admin/guard/bans');

@@ -1,0 +1,30 @@
+namespace Sediment::Ingest;
+
+/**
+ * Why one event of a batch is not an event.
+ */
+public enum EventError
+{
+    case notObject;
+
+    /**
+     * A line of NDJSON is not JSON.
+     */
+    case notJson(string $why);
+
+    /**
+     * The time field `$key` is neither RFC 3339 nor a unix number in range.
+     */
+    case badTime(string $key);
+}
+
+namespace str;
+
+public function from(const Sediment::Ingest::EventError& $e) : string
+{
+    return match ($e) {
+        .notObject => 'an event is a JSON object',
+        .notJson($why) => "not JSON: {$why}",
+        .badTime($key) => "'{$key}' is not a time: give RFC 3339 or a unix number",
+    };
+}

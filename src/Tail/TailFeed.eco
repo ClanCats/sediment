@@ -7,59 +7,6 @@ use Sediment::Query::{Hit, Query, Render};
 use Sediment::Services::Directory;
 
 /**
- * What one tail subscriber wants: the services it may see (and asked for), and the query's
- * severity, trace, attribute and text filters. Times are ignored: a tail is always now.
- */
-public struct Filter
-{
-    public Query $query;
-
-    /**
-     * The services this subscriber gets events of; empty gets none.
-     */
-    public array<int64> $services = [];
-
-    public const function wants(int64 $service, const Event& $e, const string& $needle) : bool
-    {
-        foreach ($this->services as $s) {
-            if ($s == $service) {
-                return $this->query->matches($e, $needle);
-            }
-        }
-        return false;
-    }
-}
-
-/**
- * One accepted event in the ring, with its service and what it costs in memory.
- */
-internal struct Entry
-{
-    public int64 $service;
-    public Event $event;
-    public int64 $weight;
-}
-
-/**
- * One open tail: its stream and its filter, with the needle worked out once.
- */
-internal struct Subscriber
-{
-    public nexus::EventStream $stream;
-    public Filter $filter;
-    public string $needle;
-}
-
-internal enum TailJob
-{
-    case group(array<Entry> $entries);
-    case join(nexus::EventStream $stream, Filter $filter, uint64 $after, int64 $backlog);
-    case leave(int64 $id);
-    case floor(uint64 $seq);
-    case closeAll;
-}
-
-/**
  * The live tail. The journal thread hands every accepted group here (`take`) right after its
  * fsync, before any block is cut, so a tail shows events seconds before a query can. One thread
  * of its own keeps the newest events in a ring bounded by `SEDIMENT_TAIL_BYTES` and sends each new

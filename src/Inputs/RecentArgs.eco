@@ -1,0 +1,53 @@
+namespace Sediment::Inputs;
+
+/**
+ * The newest accepted events.
+ */
+#[nexus::input]
+public struct RecentArgs
+{
+    /**
+     * Service names, comma separated; every service you may read when empty.
+     */
+    public string $service = '';
+
+    /**
+     * The least severity: trace, debug, info, warn, error or fatal.
+     */
+    public string $sev = '';
+
+    /**
+     * A substring of the message or of a text attribute, case ignored.
+     */
+    public string $q = '';
+
+    public string $trace = '';
+
+    /**
+     * Instances (hosts) to keep, comma separated: an event's `instance`. Every instance when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $instance = '';
+
+    /**
+     * How many, 1 to 500.
+     */
+    public int64 $limit = 50;
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

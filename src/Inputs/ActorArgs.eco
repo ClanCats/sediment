@@ -1,0 +1,25 @@
+namespace Sediment::Inputs;
+
+/**
+ * One actor: its id, or its value and kind.
+ */
+#[nexus::input]
+public struct ActorArgs
+{
+    /**
+     * The actor's id (list_actors, list_bans).
+     */
+    public int64 $id = 0;
+
+    /**
+     * Or its value, like `203.0.113.7`.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $value = '';
+
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = 'ip';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

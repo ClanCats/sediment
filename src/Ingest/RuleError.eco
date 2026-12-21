@@ -1,0 +1,28 @@
+namespace Sediment::Ingest;
+
+use Sediment::Filter::RegexError;
+
+/**
+ * Why a service's redaction rules do not compile; the admin's to fix.
+ */
+public enum RuleError
+{
+    case notJson(string $why);
+    case notArray;
+    case noPattern(int64 $index);
+    case emptyPattern(int64 $index);
+    case badPattern(int64 $index, RegexError $e);
+}
+
+namespace str;
+
+public function from(const Sediment::Ingest::RuleError& $e) : string
+{
+    return match ($e) {
+        .notJson($why) => "the rules are not JSON: {$why}",
+        .notArray => 'the rules are a JSON array',
+        .noPattern($i) => "rule {$i} has no pattern",
+        .emptyPattern($i) => "rule {$i} has an empty pattern",
+        .badPattern($i, $re) => "rule {$i}: {$re}",
+    };
+}

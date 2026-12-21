@@ -1,0 +1,34 @@
+namespace Sediment::Native;
+
+use std::fs;
+
+/**
+ * An exclusive lock on a file, held until the last reference goes, so two servers never share one
+ * data folder.
+ */
+public class Lock
+{
+    private int32 $fd;
+
+    private constructor(int32 $fd)
+    {
+        $this->fd = $fd;
+    }
+
+    destructor()
+    {
+        if ($this->fd >= 0) {
+            sed_close($this->fd);
+        }
+    }
+
+    public static function take(const fs::path& $path) : result<Lock, FileError>
+    {
+        string $p = "{$path}";
+        int32 $fd = sed_lock($p->cstr());
+        if ($fd < 0) {
+            return .error(FileError('lock', $p, 0 - $fd));
+        }
+        return .ok(Lock($fd));
+    }
+}

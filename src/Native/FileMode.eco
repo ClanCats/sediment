@@ -1,0 +1,8 @@
+namespace Sediment::Native;
+
+public enum FileMode
+{
+    case read;
+    case append;
+    case readWrite;
+}

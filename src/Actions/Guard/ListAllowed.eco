@@ -1,0 +1,28 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::AllowService;
+use Sediment::DB::Model::Allowed;
+
+/**
+ * `GET /v1/admin/guard/allow`: the actors and ranges no rule bans.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListAllowed : nexus::Action
+{
+    private AllowService $allow;
+
+    public constructor(AllowService $allow)
+    {
+        $this->allow = $allow;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<Allowed> $all = try $this->allow->all();
+        json::Value $out = json::arr();
+        foreach ($all as const &$a) {
+            $out[] = $a->toJson();
+        }
+        return .ok(nexus::Response(json: json::object(['allow' => $out])));
+    }
+}

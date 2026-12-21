@@ -1,0 +1,32 @@
+namespace Sediment::Tools;
+
+use Sediment::Actions::Admin::ServiceEdit;
+use Sediment::Types::Caller;
+use Sediment::Services::{Directory, Service};
+use Sediment::Inputs::ServiceChangeArgs;
+
+/**
+ * Changes a service's retention, daily quota, filter level or redaction rules; only what is given changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateServiceTool : nexus::mcp::Tool
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, ServiceChangeArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        if ($in->retentionDays == null && $in->quotaBytesDay == null && $in->redact == null && $in->filter == null && $in->actorAttr == null && $in->actorKind == null) {
+            return .error(.badRequest('give what to change: retention_days, quota_bytes_day, filter, redact, actor_attr or actor_kind'));
+        }
+        Service $s = try Manage::service($this->directory, $c, $in->name);
+        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
+        try $this->directory->update($s);
+        return Manage::answer($this->directory, $s, '');
+    }
+}

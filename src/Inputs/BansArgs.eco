@@ -1,0 +1,46 @@
+namespace Sediment::Inputs;
+
+/**
+ * The bans to list.
+ */
+#[nexus::input]
+public struct BansArgs
+{
+    /**
+     * `active` (the default: in force now), `released` or `all`.
+     */
+    #[nexus::rule: { trim: true, lower: true }]
+    public string $state = 'active';
+
+    /**
+     * Only this kind of actor, like `ip`; every kind when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text, like `203.0.113`.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * Only bans older than this id: the `next: before=` of the page before.
+     */
+    public int64 $before = 0;
+
+    /**
+     * The most bans to list, 1 to 500.
+     */
+    #[nexus::rule: { min: 1, max: 500 }]
+    public int64 $limit = 50;
+
+    /**
+     * Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

@@ -1,0 +1,89 @@
+namespace Sediment::Guard;
+
+use std::thread;
+use Sediment::DB::Model::{Allowed, AllowedRepository, AllowedTable};
+
+/**
+ * The allow list as read from the database, at one version of `Changes`.
+ */
+internal struct Kept
+{
+    public int64 $version = 0;
+    public array<Allowed> $rows = [];
+}
+
+/**
+ * The allow list in memory, because Guard asks for every actor it judges: read once with a session
+ * of its own, read again when it changed. Shared by every thread.
+ */
+#[atomic]
+public class AllowList
+{
+    private carbon::DB $db;
+    private Changes $changes;
+    private thread::mutex<Kept> $kept = thread::mutex<Kept>(Kept());
+
+    public constructor(carbon::DB $db, Changes $changes)
+    {
+        $this->db = $db;
+        $this->changes = $changes;
+    }
+
+    /**
+     * The entries of kind `$kind`. A list that cannot be read allows nobody.
+     */
+    public function of(const string& $kind) : array<AllowedEntry>
+    {
+        int64 $v = $this->changes->allow();
+        array<Allowed> $rows = [];
+        bool $fresh = false;
+        {
+            $held = $this->kept->lock();
+            if ($held->value->version == $v) {
+                $rows = $held->value->rows;
+                $fresh = true;
+            }
+        }
+        if (!$fresh) {
+            AllowedRepository $repo = guard $this->db->scoped()->repo<AllowedRepository>() else ($e) {
+                nexus::Logger::process()->warn('guard could not read its allow list', ['error' => "{$e}"]);
+                return [];
+            };
+            array<Allowed> $read = guard $repo->find()->order(asc: AllowedTable::$value)->get() else ($e) {
+                nexus::Logger::process()->warn('guard could not read its allow list', ['error' => "{$e}"]);
+                return [];
+            };
+            $rows = $read;
+            $held = $this->kept->lock();
+            $held->value = Kept($v, $rows);
+        }
+        array<AllowedEntry> $out = [];
+        foreach ($rows as const &$a) {
+            if ($a->kind == $kind) {
+                $out[] = AllowedEntry($a->kind, $a->value);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Whether actor `$value` of kind `$kind` is on the allow list, itself or in a range.
+     */
+    public function holds(const string& $kind, const string& $value) : bool
+    {
+        return AllowList::within($this->of($kind), $kind, $value);
+    }
+
+    /**
+     * Whether `$entries` hold actor `$value`.
+     */
+    public static function within(const array<AllowedEntry>& $entries, const string& $kind, const string& $value) : bool
+    {
+        foreach ($entries as const &$a) {
+            if (Actors::holds($kind, $a->value, $value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

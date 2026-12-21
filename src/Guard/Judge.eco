@@ -3,41 +3,6 @@ namespace Sediment::Guard;
 use Sediment::Codec::{Clock, Event};
 
 /**
- * A rule's verdict on one actor, before it is kept as a strike: when (unix seconds, the time of the event that made it),
- * which rule as it said then, and the evidence: for each thing it counted, how many and a few of
- * the events.
- */
-public struct Verdict
-{
-    public int64 $ruleId;
-    public string $ruleName;
-    public string $ruleExpr;
-    public string $mode;
-    public int64? $releaseAfter;
-    public string $kind;
-    public string $value;
-    public int64 $at;
-    public json::Value $evidence;
-}
-
-/**
- * What one rule counted of one actor in its window: fixed windows of the rule's length, the
- * current one from `start` and the one before, which the estimate weighs by how much of it is
- * still inside a window ending now. Per signal: the counts, how many matched since the last
- * strike, and the first and the newest few events.
- */
-internal struct Track
-{
-    public int64 $start = 0;
-    public int64 $last = 0;
-    public array<int64> $prev = [];
-    public array<int64> $cur = [];
-    public array<int64> $total = [];
-    public array<array<json::Value>> $first = [];
-    public array<array<json::Value>> $newest = [];
-}
-
-/**
  * Decides when a rule strikes, event by event, as Guard sees them or as a dry run replays them.
  * A rule without `count` or `seen` strikes on an event that matches it, at most once a minute per
  * actor. One with them counts each actor's matching events in a sliding window of `within`,

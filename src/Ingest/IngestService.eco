@@ -8,44 +8,6 @@ use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, Service};
 
-public struct Accepted
-{
-    public int64 $count;
-    public uint64 $first;
-    public uint64 $last;
-    public bool $duplicate;
-    public int64 $redactions;
-
-    /**
-     * What its events weigh, as quotas count them.
-     */
-    public int64 $bytes = 0;
-}
-
-public enum IngestError
-{
-    case tooLarge(int64 $index, int64 $size, int64 $limit);
-
-    /**
-     * The batch's resource, given to each of its `$events`, would add more than `$limit` bytes.
-     */
-    case resourceTooLarge(int64 $events, int64 $size, int64 $limit);
-    case bad(string $why);
-    case busy;
-    case down;
-
-    /**
-     * The disk is at its critical mark; nothing is taken until it is under it again.
-     */
-    case full;
-
-    /**
-     * The service sent its `quota_bytes_day` today; it may send again in `$retryAfter` seconds.
-     */
-    case overQuota(int64 $retryAfter);
-    case failed(string $why);
-}
-
 /**
  * Takes a parsed batch for a service: gives every event what the batch's resource says, names
  * where an event without an instance came from (the producer, else the sender's address), checks
@@ -238,20 +200,4 @@ public class IngestService
         }
         return .ok(Accepted($count, $ack->first, $ack->last, $ack->duplicate, $redactions, $weight));
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Ingest::IngestError& $e) : string
-{
-    return match ($e) {
-        .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
-        .resourceTooLarge($events, $size, $limit) => "the resource, {$size} bytes on each of {$events} events, comes to more than {$limit}",
-        .bad($why) => $why,
-        .busy => 'busy',
-        .down => 'ingestion is not running',
-        .full => 'the disk is full',
-        .overQuota($secs) => "over the service's daily quota; retry in {$secs} s",
-        .failed($why) => $why,
-    };
 }

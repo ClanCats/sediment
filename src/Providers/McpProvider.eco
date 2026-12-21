@@ -3,12 +3,32 @@ namespace Sediment::Providers;
 use container::Container;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
-use Sediment::Guard::{ActorService, AllowList, BanService, RuleService};
+use Sediment::Guard::AllowList;
+use Sediment::Services::ActorService;
+
+use Sediment::Services::RuleService;
+use Sediment::Services::BanService;
 use Sediment::Middleware::AdminToolGate;
 use Sediment::Query::Search;
 use Sediment::Services::{Directory, Keys, TokenService, Users};
 use Sediment::Tail::TailFeed;
 use Sediment::Tools::{BanActorTool, CreateIngestTokenTool, CreateServiceTool, GetActorTool, GetTraceTool, ListActorsTool, ListBansTool, ListGuardRulesTool, ListIngestTokensTool, ListServicesTool, ReleaseBanTool, RevokeIngestTokenTool, SearchLogsTool, ServiceStatsTool, TailRecentTool, TestGuardRuleTool, UpdateServiceTool};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /**
  * The logs as MCP tools at `/mcp`, for Claude and other assistants, behind the same users and

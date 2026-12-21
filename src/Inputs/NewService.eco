@@ -1,0 +1,11 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new service.
+ */
+#[nexus::input]
+public struct NewService
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    public string $name;
+}

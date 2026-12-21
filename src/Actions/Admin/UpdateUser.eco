@@ -1,0 +1,58 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Inputs::UserChange;
+use Sediment::Types::Caller;
+use Sediment::Services::{Directory, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
+
+/**
+ * `PATCH /v1/admin/users/{id}`: role, services, password. An admin cannot take away their own
+ * admin role, so there is always one left.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateUser : nexus::Action
+{
+    private Users $users;
+    private Directory $directory;
+
+    public constructor(Users $users, Directory $directory)
+    {
+        $this->users = $users;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<UserChange> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        User? $found = try $this->users->byId($id);
+        User $u = guard $found else {
+            return .error(.notFound("user {$id}"));
+        };
+        Role $role = $u->role();
+        if ($in->value->role != null) {
+            string $r = guard $in->value->role;
+            $asked = try Access::role($r);
+            $role = $asked;
+        }
+        if ($id == $c->user->id && $role != Role::admin) {
+            return .error(.conflict('you cannot take away your own admin role'));
+        }
+        array<int64> $services = $u->services();
+        if ($in->value->services != null) {
+            array<string> $names = guard $in->value->services;
+            array<int64> $ids = try Access::services($this->directory, $names);
+            $services = $ids;
+        }
+        try $this->users->setAccess($id, $role, $services);
+        if ($in->value->password != null) {
+            string $pw = guard $in->value->password;
+            try $this->users->setPassword($id, $pw);
+        }
+        User? $read = try $this->users->byId($id);
+        User $back = guard $read else {
+            return .error(.server('the user did not read back'));
+        };
+        return .ok(nexus::Response(json: Access::json($back, $this->directory)));
+    }
+}

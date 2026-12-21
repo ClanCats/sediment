@@ -1,6 +1,6 @@
 namespace Sediment::Tools;
 
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 
 /**

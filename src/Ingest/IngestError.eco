@@ -1,0 +1,41 @@
+namespace Sediment::Ingest;
+
+public enum IngestError
+{
+    case tooLarge(int64 $index, int64 $size, int64 $limit);
+
+    /**
+     * The batch's resource, given to each of its `$events`, would add more than `$limit` bytes.
+     */
+    case resourceTooLarge(int64 $events, int64 $size, int64 $limit);
+    case bad(string $why);
+    case busy;
+    case down;
+
+    /**
+     * The disk is at its critical mark; nothing is taken until it is under it again.
+     */
+    case full;
+
+    /**
+     * The service sent its `quota_bytes_day` today; it may send again in `$retryAfter` seconds.
+     */
+    case overQuota(int64 $retryAfter);
+    case failed(string $why);
+}
+
+namespace str;
+
+public function from(const Sediment::Ingest::IngestError& $e) : string
+{
+    return match ($e) {
+        .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
+        .resourceTooLarge($events, $size, $limit) => "the resource, {$size} bytes on each of {$events} events, comes to more than {$limit}",
+        .bad($why) => $why,
+        .busy => 'busy',
+        .down => 'ingestion is not running',
+        .full => 'the disk is full',
+        .overQuota($secs) => "over the service's daily quota; retry in {$secs} s",
+        .failed($why) => $why,
+    };
+}

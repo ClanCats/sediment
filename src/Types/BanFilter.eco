@@ -1,0 +1,14 @@
+namespace Sediment::Types;
+
+/**
+ * Which bans to list: by state (`active`, `released` or `all`), kind, a part of the value, and
+ * older than id `before` for the next page.
+ */
+public struct BanFilter
+{
+    public string $state = 'active';
+    public string $kind = '';
+    public string $q = '';
+    public int64 $before = 0;
+    public int64 $limit = 100;
+}

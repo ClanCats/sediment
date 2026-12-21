@@ -1,0 +1,132 @@
+namespace Sediment::Codec;
+
+/**
+ * How events are framed in the journal and in raw blocks: each one relative to a base time,
+ * ingest time and seq, so the common case is a handful of bytes before the message.
+ */
+public struct Frame
+{
+    public const uint8 HAS_LEVEL = 1;
+    public const uint8 HAS_INSTANCE = 2;
+    public const uint8 HAS_STREAM = 4;
+    public const uint8 HAS_TRACE = 8;
+    public const uint8 HAS_ATTRS = 16;
+
+    public const uint8 TEXT = 1;
+    public const uint8 INT = 2;
+    public const uint8 FLOAT = 3;
+    public const uint8 BOOL_FALSE = 4;
+    public const uint8 BOOL_TRUE = 5;
+    public const uint8 NONE = 6;
+    public const uint8 JSON = 7;
+
+    public static function write(Out& $out, const Event& $e, int64 $baseT, int64 $baseIngest, uint64 $baseSeq) : void
+    {
+        uint8 $flags = 0;
+        if (!$e->level->empty()) { $flags = $flags | Frame::HAS_LEVEL; }
+        if (!$e->instance->empty()) { $flags = $flags | Frame::HAS_INSTANCE; }
+        if (!$e->stream->empty()) { $flags = $flags | Frame::HAS_STREAM; }
+        if (!$e->trace->empty()) { $flags = $flags | Frame::HAS_TRACE; }
+        if (!$e->attrs->empty()) { $flags = $flags | Frame::HAS_ATTRS; }
+        $out->u8($flags);
+        $out->u8($e->severity->value());
+        $out->svar($e->t - $baseT);
+        $out->svar($e->ingest - $baseIngest);
+        $out->uvar($e->seq - $baseSeq);
+        if (($flags & Frame::HAS_LEVEL) != 0) { $out->blob($e->level); }
+        if (($flags & Frame::HAS_INSTANCE) != 0) { $out->blob($e->instance); }
+        if (($flags & Frame::HAS_STREAM) != 0) { $out->blob($e->stream); }
+        if (($flags & Frame::HAS_TRACE) != 0) { $out->blob($e->trace); }
+        $out->blob($e->message);
+        if (($flags & Frame::HAS_ATTRS) != 0) {
+            $out->uvar($e->attrs->count() as uint64);
+            foreach ($e->attrs as const &$a) {
+                $out->blob($a->key);
+                Frame::value($out, $a->value);
+            }
+        }
+    }
+
+    public static function value(Out& $out, const Value& $v) : void
+    {
+        match ($v) {
+            .text($s) => {
+                $out->u8(Frame::TEXT);
+                $out->blob($s);
+            },
+            .int($i) => {
+                $out->u8(Frame::INT);
+                $out->svar($i);
+            },
+            .float($f) => {
+                $out->u8(Frame::FLOAT);
+                $out->f64($f);
+            },
+            .bool($b) => {
+                if ($b) {
+                    $out->u8(Frame::BOOL_TRUE);
+                } else {
+                    $out->u8(Frame::BOOL_FALSE);
+                }
+            },
+            .none => {
+                $out->u8(Frame::NONE);
+            },
+            .json($raw) => {
+                $out->u8(Frame::JSON);
+                $out->blob($raw);
+            },
+        };
+    }
+
+    /**
+     * The next event of `$in`; check `$in->ok()` after, a bad frame leaves it bad.
+     */
+    public static function read(In& $in, int64 $baseT, int64 $baseIngest, uint64 $baseSeq) : Event
+    {
+        $e = Event();
+        uint8 $flags = $in->u8();
+        Severity? $sev = Severity::from($in->u8());
+        if ($sev == null) {
+            $in->fail();
+        }
+        $e->severity = $sev ?? Severity::info;
+        $e->t = $baseT + $in->svar();
+        $e->ingest = $baseIngest + $in->svar();
+        $e->seq = $baseSeq + $in->uvar();
+        if (($flags & Frame::HAS_LEVEL) != 0) { $e->level = $in->blob(); }
+        if (($flags & Frame::HAS_INSTANCE) != 0) { $e->instance = $in->blob(); }
+        if (($flags & Frame::HAS_STREAM) != 0) { $e->stream = $in->blob(); }
+        if (($flags & Frame::HAS_TRACE) != 0) { $e->trace = $in->blob(); }
+        $e->message = $in->blob();
+        if (($flags & Frame::HAS_ATTRS) != 0) {
+            uint64 $n = $in->uvar();
+            // every attribute takes at least two bytes, so a count past that is damage
+            if ($n > ($in->left() / 2) as uint64) {
+                $in->fail();
+                return $e;
+            }
+            uint64 $i = 0;
+            while ($i < $n && $in->ok()) {
+                string $key = $in->blob();
+                $e->attrs[] = Attr($key, Frame::readValue($in));
+                $i++;
+            }
+        }
+        return $e;
+    }
+
+    public static function readValue(In& $in) : Value
+    {
+        uint8 $kind = $in->u8();
+        if ($kind == Frame::TEXT) { return .text($in->blob()); }
+        if ($kind == Frame::INT) { return .int($in->svar()); }
+        if ($kind == Frame::FLOAT) { return .float($in->f64()); }
+        if ($kind == Frame::BOOL_FALSE) { return .bool(false); }
+        if ($kind == Frame::BOOL_TRUE) { return .bool(true); }
+        if ($kind == Frame::NONE) { return .none; }
+        if ($kind == Frame::JSON) { return .json($in->blob()); }
+        $in->fail();
+        return .none;
+    }
+}

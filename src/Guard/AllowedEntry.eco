@@ -1,0 +1,10 @@
+namespace Sediment::Guard;
+
+/**
+ * One entry of the allow list as the judging threads keep it: values only, no model.
+ */
+public struct AllowedEntry
+{
+    public string $kind;
+    public string $value;
+}

@@ -1,37 +1,5 @@
 namespace Sediment::Native;
 
-internal extern struct ZstdCCtx;
-internal extern struct ZstdDCtx;
-
-internal extern {
-    function sed_zstd_bound(uint64 $n) : uint64;
-    function sed_zstd_cctx_new() : ptr<ZstdCCtx>;
-    function sed_zstd_cctx_free(ptr<ZstdCCtx> $ctx) : void;
-    function sed_zstd_dctx_new() : ptr<ZstdDCtx>;
-    function sed_zstd_dctx_free(ptr<ZstdDCtx> $ctx) : void;
-    function sed_zstd_compress(ptr<ZstdCCtx> $ctx, ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap, int32 $level) : int64;
-    function sed_zstd_decompress(ptr<ZstdDCtx> $ctx, ptr<const uint8> $in, uint64 $n, ptr<uint8> $out, uint64 $cap) : int64;
-    function sed_zstd_max_level() : int32;
-}
-
-public enum ZstdError
-{
-    /**
-     * zstd would not compress: a level out of range, or no memory.
-     */
-    case refused;
-
-    /**
-     * The bytes are not a valid zstd frame.
-     */
-    case corrupt;
-
-    /**
-     * The frame would decompress to more than the limit the caller set.
-     */
-    case tooBig(uint64 $limit);
-}
-
 /**
  * zstd through c/zstd.c. Decompressing always takes the most the caller expects, so a damaged or
  * hostile block can never become a large buffer.
@@ -94,68 +62,4 @@ public struct Zstd
     {
         return sed_zstd_max_level();
     }
-}
-
-/**
- * A zstd compression context for one thread that compresses block after block: zstd's tables are
- * allocated once, not for every block. The output is the same as `Zstd::compress`'s. Never shared
- * between threads.
- */
-public class Compressor
-{
-    private ptr<ZstdCCtx> $ctx;
-
-    public constructor()
-    {
-        $this->ctx = sed_zstd_cctx_new();
-    }
-
-    destructor()
-    {
-        if ($this->ctx != null) {
-            sed_zstd_cctx_free($this->ctx);
-        }
-    }
-
-    public function compress(const string& $raw, int32 $level) : result<string, ZstdError>
-    {
-        return Zstd::pack($this->ctx, $raw, $level);
-    }
-}
-
-/**
- * A zstd decompression context for one thread that reads block after block. Never shared between
- * threads.
- */
-public class Decompressor
-{
-    private ptr<ZstdDCtx> $ctx;
-
-    public constructor()
-    {
-        $this->ctx = sed_zstd_dctx_new();
-    }
-
-    destructor()
-    {
-        if ($this->ctx != null) {
-            sed_zstd_dctx_free($this->ctx);
-        }
-    }
-
-    public function decompress(const string& $frame, usize $size) : result<string, ZstdError>
-    {
-        return Zstd::unpack($this->ctx, $frame, $size);
-    }
-}
-
-namespace str;
-
-public function from(const Sediment::Native::ZstdError& $e) : string
-{
-    return match ($e) {
-        .refused => 'zstd refused to compress',
-        .corrupt => 'not a valid zstd frame',
-        .tooBig($limit) => "the frame decompresses to more than {$limit} bytes",
-    };
 }

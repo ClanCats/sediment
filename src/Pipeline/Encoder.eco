@@ -7,16 +7,6 @@ use Sediment::Query::Bloom;
 use Sediment::Store::{Block, BlockHeader};
 
 /**
- * A block ready to be written, still in its service's order by `ordinal`.
- */
-public struct Encoded
-{
-    public int64 $service;
-    public uint64 $ordinal;
-    public Block $block;
-}
-
-/**
  * Turns a job's events into a block: the header's ranges and severity mask, the payload (frames or
  * columns through zstd, whichever is smaller, as `SEDIMENT_CODEC` allows), and the Bloom filter of
  * its traces and attribute values. Several run at once, each on a thread of its own.

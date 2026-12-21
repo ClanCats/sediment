@@ -7,72 +7,6 @@ use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Filter::Level;
 
 /**
- * A source of logs, named once and referred to by its id everywhere else: in tokens, journal
- * records, segments and blocks.
- */
-public struct Service
-{
-    public int64 $id;
-    public string $name;
-
-    /**
-     * Days its events are kept; zero means `SEDIMENT_RETENTION_DAYS`.
-     */
-    public int64 $retentionDays = 0;
-
-    /**
-     * Raw bytes a day it may send; zero means no quota.
-     */
-    public int64 $quotaBytesDay = 0;
-
-    /**
-     * Its redaction rules as JSON: `[{"pattern": "...", "replace": "..."}]`.
-     */
-    public string $redact = '[]';
-
-    public int64 $createdAt = 0;
-
-    /**
-     * How hard secrets are kept out of its events, before its rules apply.
-     */
-    public Level $filter = Level::quick;
-
-    /**
-     * The attribute that says which actor sent an event (`http.ip`), for Guard; empty leaves the
-     * service out of Guard.
-     */
-    public string $actorAttr = '';
-
-    /**
-     * The kind of actor `actorAttr` names, like `ip` or `user`. Services of one kind share their
-     * actors, so an address seen by nginx and by the app is one actor.
-     */
-    public string $actorKind = 'ip';
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'name' => $this->name,
-            'retention_days' => $this->retentionDays,
-            'quota_bytes_day' => $this->quotaBytesDay,
-            'redact' => json::parse($this->redact)->or(json::arr()),
-            'filter' => $this->filter->name(),
-            'actor_attr' => $this->actorAttr,
-            'actor_kind' => $this->actorKind,
-            'created_at' => $this->createdAt,
-        ]);
-    }
-}
-
-public enum DirectoryError
-{
-    case badName(string $name);
-    case notFound(string $name);
-    case catalog(CatalogError $e);
-}
-
-/**
  * The services, kept in the catalog and cached in memory, because ingestion asks for one on
  * every batch. Each one's name and settings are also written beside its segments
  * (`segments/<id>/service.json`) whenever they change, so a rebuild can name the services again
@@ -291,15 +225,4 @@ public class Directory
         Level $filter = Level::parse($st->text(6) ?? 'quick') ?? Level::quick;
         return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0, $filter, $st->text(7) ?? '', $st->text(8) ?? 'ip');
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Services::DirectoryError& $e) : string
-{
-    return match ($e) {
-        .badName($n) => "'{$n}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'",
-        .notFound($n) => "there is no service '{$n}'",
-        .catalog($c) => "{$c}",
-    };
 }

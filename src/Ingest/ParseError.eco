@@ -1,0 +1,25 @@
+namespace Sediment::Ingest;
+
+public enum ParseError
+{
+    case badJson(string $why);
+    case notABatch;
+    case badEvent(int64 $index, EventError $why);
+
+    /**
+     * The batch's `resource` (or the `X-Sediment-Resource` header) is not a JSON object.
+     */
+    case badResource;
+}
+
+namespace str;
+
+public function from(const Sediment::Ingest::ParseError& $e) : string
+{
+    return match ($e) {
+        .badJson($why) => "the body is not JSON: {$why}",
+        .notABatch => 'the body is neither a batch ({"events": [...]}) nor an array of events',
+        .badEvent($i, $why) => "event {$i}: {$why}",
+        .badResource => 'the resource is not a JSON object',
+    };
+}

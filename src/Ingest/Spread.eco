@@ -1,0 +1,36 @@
+namespace Sediment::Ingest;
+
+use Sediment::Codec::Attr;
+
+/**
+ * A batch's resource, read once: what it gives every event of the batch that leaves it out.
+ */
+public struct Spread
+{
+    public string $instance = '';
+    public string $stream = '';
+    public string $trace = '';
+    public array<Attr> $attrs = [];
+
+    /**
+     * Where each key of `attrs` is in it.
+     */
+    public map<string, usize> $index = map<string, usize>();
+
+    /**
+     * The most bytes it adds to one event, counted as `Event::weight` counts them.
+     */
+    public const function weight() : usize
+    {
+        usize $n = $this->instance->size() + $this->stream->size() + $this->trace->size();
+        foreach ($this->attrs as const &$a) {
+            $n = $n + $a->key->size() + 8;
+            $n = $n + match ($a->value) {
+                .text($v) => $v->size(),
+                .json($raw) => $raw->size(),
+                else => 0 as usize,
+            };
+        }
+        return $n;
+    }
+}

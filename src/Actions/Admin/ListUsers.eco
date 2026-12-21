@@ -1,0 +1,74 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Services::{Directory, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
+
+/**
+ * Role and service names from an admin's request, checked.
+ */
+internal struct Access
+{
+    public static function role(const string& $text) : result<Role, nexus::Problem>
+    {
+        $role = guard Role::parse($text) else {
+            return .error(.invalid([nexus::FieldError('role', 'role', 'a role is admin or reader')]));
+        };
+        return .ok($role);
+    }
+
+    public static function services(Directory $directory, const array<string>& $names) : result<array<int64>, nexus::Problem>
+    {
+        array<int64> $out = [];
+        foreach ($names as const &$n) {
+            $s = guard $directory->named($n) else {
+                return .error(.invalid([nexus::FieldError('services', 'service', "there is no service '{$n}'")]));
+            };
+            $out[] = $s->id;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * A user as the admin pages show them: with the names of the services they are limited to.
+     */
+    public static function json(const User& $u, Directory $directory) : json::Value
+    {
+        json::Value $o = Users::json($u);
+        json::Value $names = json::arr();
+        foreach ($u->services() as $id) {
+            $s = guard $directory->byId($id) else {
+                continue;
+            };
+            $names[] = $s->name;
+        }
+        $o['service_names'] = $names;
+        return $o;
+    }
+}
+
+/**
+ * `GET /v1/admin/users`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListUsers : nexus::Action
+{
+    private Users $users;
+    private Directory $directory;
+
+    public constructor(Users $users, Directory $directory)
+    {
+        $this->users = $users;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<User> $all = try $this->users->all();
+        json::Value $out = json::arr();
+        foreach ($all as const &$u) {
+            $out[] = Access::json($u, $this->directory);
+        }
+        return .ok(nexus::Response(json: json::object(['users' => $out])));
+    }
+}

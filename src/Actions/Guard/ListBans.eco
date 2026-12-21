@@ -1,0 +1,91 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Types::BanFilter;
+use Sediment::Services::ActorService;
+
+
+use Sediment::Services::BanService;
+use Sediment::DB::Model::Ban;
+
+/**
+ * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
+ * bans, newest first. `next` is the `before` of the next page, null on the last.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListBans : nexus::Action
+{
+    private BanService $bans;
+    private ActorService $actors;
+
+    public constructor(BanService $bans, ActorService $actors)
+    {
+        $this->bans = $bans;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        BanFilter $f = try ListBans::filter($payload->request->query);
+        json::Value $out = try ListBans::page($this->bans, $this->actors, $f);
+        return .ok(nexus::Response(json: $out));
+    }
+
+    /**
+     * The filter the query parameters `state`, `kind`, `q`, `before` and `limit` (1 to 1000) say.
+     */
+    public static function filter(const nexus::Query& $p) : result<BanFilter, nexus::Problem>
+    {
+        BanFilter $f = BanFilter();
+        string $state = $p->get('state') ?? 'active';
+        if ($state != 'active' && $state != 'released' && $state != 'all') {
+            return .error(.invalid([nexus::FieldError('state', 'oneOf', 'state is active, released or all')]));
+        }
+        $f->state = $state;
+        $f->kind = $p->get('kind') ?? '';
+        $f->q = string::from(str::trim($p->get('q') ?? ''));
+        string $before = $p->get('before') ?? '';
+        if (!$before->empty()) {
+            int64 $b = guard str::int($before) else {
+                return .error(.invalid([nexus::FieldError('before', 'int', 'before is a ban id')]));
+            };
+            $f->before = $b;
+        }
+        string $limit = $p->get('limit') ?? '';
+        if (!$limit->empty()) {
+            int64 $l = guard str::int($limit) else {
+                return .error(.invalid([nexus::FieldError('limit', 'int', 'limit is 1 to 1000')]));
+            };
+            if ($l < 1 || $l > 1000) {
+                return .error(.invalid([nexus::FieldError('limit', 'range', 'limit is 1 to 1000')]));
+            }
+            $f->limit = $l;
+        }
+        return .ok($f);
+    }
+
+    /**
+     * One page of bans as `{"bans": [...], "next": <id>|null}`, each with the id of its actor
+     * (`actor_id`, null for a range or an address Guard never saw).
+     */
+    public static function page(BanService $bans, ActorService $actors, const BanFilter& $f) : result<json::Value, nexus::Problem>
+    {
+        array<Ban> $found = try $bans->list($f);
+        map<string, int64> $ids = try $actors->ids($found);
+        json::Value $list = json::arr();
+        foreach ($found as const &$b) {
+            json::Value $o = $b->toJson();
+            string $key = "{$b->kind}\n{$b->value}";
+            if ($ids->has($key)) {
+                $o['actor_id'] = $ids->get($key);
+            } else {
+                $o['actor_id'] = json::Value::nil();
+            }
+            $list[] = $o;
+        }
+        json::Value $next = json::Value::nil();
+        if (($found->count() as int64) == $f->limit && !$found->empty()) {
+            $next = json::Value::int($found[$found->count() - 1]->id);
+        }
+        return .ok(json::object(['bans' => $list, 'next' => $next]));
+    }
+}

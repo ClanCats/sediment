@@ -10,25 +10,6 @@ use Sediment::Pipeline::{Coordinator, Encoder, Ids, Job};
 use Sediment::Store::{BlockHeader, Blocks, OpenSegment, SegmentPaths};
 
 /**
- * What one compaction did.
- */
-public struct Compacted
-{
-    public int64 $service;
-    public int64 $segment;
-    public array<int64> $from = [];
-    public int64 $blocksIn = 0;
-    public int64 $bytesIn = 0;
-    public int64 $blocksOut = 0;
-    public int64 $bytesOut = 0;
-
-    /**
-     * When it was swapped in, unix seconds.
-     */
-    public int64 $at = 0;
-}
-
-/**
  * Rewrites sealed segments into fewer, bigger, harder compressed blocks, on a thread of its own
  * and a catalog connection of its own, in the `COMPACT_AT` hours. A segment wants it while a block
  * in it is below `COMPACT_LEVEL` or two or more are under half of `COMPACT_BLOCK_BYTES`; a run of

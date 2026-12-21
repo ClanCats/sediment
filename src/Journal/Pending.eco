@@ -1,0 +1,34 @@
+namespace Sediment::Journal;
+
+use std::thread;
+
+/**
+ * Where an ingest request waits for the journal to sync its batch.
+ */
+#[atomic]
+public class Pending
+{
+    // null until the journal decides
+    private thread::mutex<result<Ack, Refusal>?> $state = thread::mutex<result<Ack, Refusal>?>(null);
+    private thread::condition $cv = thread::condition();
+
+    public function resolve(result<Ack, Refusal> $outcome) : void
+    {
+        {
+            $g = $this->state->lock();
+            $g->value = $outcome;
+        }
+        $this->cv->notify();
+    }
+
+    public function wait() : result<Ack, Refusal>
+    {
+        $g = $this->state->lock();
+        while ($g->value == null) {
+            $this->cv->wait($g);
+        }
+        result<Ack, Refusal>? $held = $g->value;
+        result<Ack, Refusal> $outcome = guard $held;
+        return $outcome;
+    }
+}

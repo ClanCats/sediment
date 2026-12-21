@@ -5,33 +5,6 @@ use Sediment::Codec::{Attr, Event, Value};
 use Sediment::Filter::{Filter, Level, Regex, RegexError};
 
 /**
- * Why a service's redaction rules do not compile; the admin's to fix.
- */
-public enum RuleError
-{
-    case notJson(string $why);
-    case notArray;
-    case noPattern(int64 $index);
-    case emptyPattern(int64 $index);
-    case badPattern(int64 $index, RegexError $e);
-}
-
-/**
- * One redaction rule: every match of `pattern` (POSIX extended) becomes `replace`.
- */
-public struct Rule
-{
-    public Regex $pattern;
-    public string $replace;
-}
-
-internal struct Compiled
-{
-    public string $source;
-    public array<Rule> $rules;
-}
-
-/**
  * Keeps secrets out of every event before it reaches the journal: first the service's filter
  * level (sediment-filter: secret keys at quick, secrets written into the text too at heavy), then
  * its own redaction rules over the message, every text attribute and every JSON attribute. Only
@@ -196,17 +169,4 @@ public class Redactor
         $held->value[$service] = Compiled($json, $rules);
         return $rules;
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Ingest::RuleError& $e) : string
-{
-    return match ($e) {
-        .notJson($why) => "the rules are not JSON: {$why}",
-        .notArray => 'the rules are a JSON array',
-        .noPattern($i) => "rule {$i} has no pattern",
-        .emptyPattern($i) => "rule {$i} has an empty pattern",
-        .badPattern($i, $re) => "rule {$i}: {$re}",
-    };
 }

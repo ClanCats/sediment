@@ -9,6 +9,7 @@ use Sediment::Tail::TailFeed;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Middleware::{RequireAdmin, RequireUser};
+
 use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;

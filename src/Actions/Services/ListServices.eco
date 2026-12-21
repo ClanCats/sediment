@@ -1,7 +1,7 @@
 namespace Sediment::Actions::Services;
 
 use Sediment::Catalog::Catalog;
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::Render;
 use Sediment::Services::{Directory, Service};
 

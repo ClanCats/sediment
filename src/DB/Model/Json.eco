@@ -1,0 +1,18 @@
+namespace Sediment::DB::Model;
+
+/**
+ * Small helpers for the models' JSON.
+ */
+public struct Json
+{
+    /**
+     * A nullable integer as JSON: a number, or null.
+     */
+    public static function num(int64? $v) : json::Value
+    {
+        int64 $n = guard $v else {
+            return json::Value::nil();
+        };
+        return json::Value::int($n);
+    }
+}

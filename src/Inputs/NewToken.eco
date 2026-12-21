@@ -1,0 +1,11 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new personal token.
+ */
+#[nexus::input]
+public struct NewToken
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string $name;
+}
