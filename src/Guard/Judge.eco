@@ -37,12 +37,10 @@ public class Judge
         }
     }
 
-    /**
-     * How many actor windows are kept.
-     */
-    public const function tracked() : int64
+    // whether rule `$c`'s `unless` excuses `$e`
+    private static function excused(const Compiled& $c, const Event& $e, const string& $service) : bool
     {
-        return $this->tracks->count() as int64;
+        return ($c->unless?->matches($e, $service)) ?? false;
     }
 
     /**
@@ -51,18 +49,13 @@ public class Judge
      */
     public function see(const Compiled& $c, const string& $service, const string& $attr, const string& $kind, const string& $value, const Event& $e) : Verdict?
     {
-        if ($c->unless != null) {
-            Program $u = guard $c->unless;
-            if ($u->test($u->root, $e, $service)) {
-                return null;
-            }
-        }
+        // `when` first: most events fail it, and `unless` only excuses events that match
         const Program& $p = $c->when;
-        string $key = "{$c->rule->id}\n{$kind}\n{$value}";
         if (!$p->aggregate) {
-            if (!$p->test($p->root, $e, $service)) {
+            if (!$p->matches($e, $service) || Judge::excused($c, $e, $service)) {
                 return null;
             }
+            string $key = "{$c->rule->id}\n{$kind}\n{$value}";
             if ($this->struck->has($key) && $e->t - $this->struck->get($key) < Judge::GAP && $e->t >= $this->struck->get($key)) {
                 return null;
             }
@@ -87,9 +80,10 @@ public class Judge
                 $any = true;
             }
         }
-        if (!$any) {
+        if (!$any || Judge::excused($c, $e, $service)) {
             return null;
         }
+        string $key = "{$c->rule->id}\n{$kind}\n{$value}";
         int64 $span = $c->rule->withinSecs * 1000000000;
         if (!$this->tracks->has($key)) {
             Track $fresh = Track();

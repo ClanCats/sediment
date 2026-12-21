@@ -1,6 +1,7 @@
 namespace Sediment::Expr;
 
 use Sediment::Codec::{Event, Value};
+use Sediment::Query::Render;
 
 /**
  * The fields a rule reads off an event, as text: its own (`message`, `level`, `severity`,
@@ -78,21 +79,9 @@ public struct Fields
     public static function text(const Value& $v) : string?
     {
         return match ($v) {
-            .text($s) => $s,
-            .int($i) => "{$i}",
-            .float($f) => json::dump(json::Value::float($f)),
-            .bool($b) => Fields::yes($b),
             .none => null,
-            .json($raw) => $raw,
+            else => Render::value($v),
         };
-    }
-
-    private static function yes(bool $b) : string
-    {
-        if ($b) {
-            return 'true';
-        }
-        return 'false';
     }
 
     // `$path` into `$doc`: a member whose name is the whole rest first, then one segment at a time

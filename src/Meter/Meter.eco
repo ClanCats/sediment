@@ -54,7 +54,6 @@ public class Meter
         int64 $n = $blocks->count() as int64;
         if ($this->state->queued->load() + $n > $this->most) {
             $this->metrics->meterDropped->add($n);
-            $this->state->dropped->add($n);
             $this->state->behind->store(true);
             return;
         }

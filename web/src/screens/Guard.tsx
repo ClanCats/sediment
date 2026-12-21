@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { MagnifyingGlass, Plus, Prohibit, Trash } from '@phosphor-icons/react'
 import { errorText } from '@/lib/api'
@@ -10,10 +10,11 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Empty, Failure, Field, LineTabs, Loading, Page, Toolbar } from '@/components/kit/frame'
 import { Secret } from '@/components/kit/Secret'
+import { Confirm } from '@/components/kit/Confirm'
+import { Segments, Tag, head, th } from '@/components/kit/table'
 import { RulesTab } from './GuardRules'
 
 type Section = 'bans' | 'actors' | 'rules' | 'allow' | 'tokens'
@@ -52,27 +53,14 @@ export function Guard() {
   )
 }
 
-export const th = 'py-2 pr-4 font-normal'
-export const head = 'border-b border-border text-left font-mono text-[10.5px] tracking-wider text-faint uppercase'
-
-/** A row of choices, one of them on: a compact segmented control. */
-export function Segments<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { id: T; label: string }[] }) {
-  return (
-    <div className="flex h-7 items-stretch rounded-xs border border-border p-px" role="radiogroup">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          role="radio"
-          aria-checked={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={cn('rounded-[2px] px-2.5 text-[12px] transition-colors', value === o.id ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
+// `value` once it stopped changing for `ms`: a search asks the server once the typing pauses
+function useSettled<T>(value: T, ms = 250): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return settled
 }
 
 /** A search box for part of a value. */
@@ -82,15 +70,6 @@ function Search({ value, onChange, placeholder }: { value: string; onChange: (v:
       <MagnifyingGlass size={13} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint" />
       <Input className="h-7 w-[220px] pl-7 font-mono text-[12px]" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
-  )
-}
-
-/** A small label: `ban` red, `watch` and `allowed` neutral. */
-export function Tag({ tone, children }: { tone: 'negative' | 'warning' | 'positive' | 'neutral' | 'signal'; children: React.ReactNode }) {
-  return (
-    <span className="inline-flex h-5 items-center rounded-xs px-1.5 font-mono text-[11px]" style={{ background: `var(--tag-${tone}-bg)`, color: `var(--tag-${tone}-ink)` }}>
-      {children}
-    </span>
   )
 }
 
@@ -112,7 +91,7 @@ export function until(b: GuardBan): string {
 function BansTab() {
   const [state, setState] = useState<'active' | 'released' | 'all'>('active')
   const [q, setQ] = useState('')
-  const bans = useBans(state, q.trim())
+  const bans = useBans(state, useSettled(q.trim()))
   const fresh = useNewIds(bans.data)
   const [banning, setBanning] = useState(false)
   const [releasing, setReleasing] = useState<GuardBan | null>(null)
@@ -306,7 +285,7 @@ type Sort = 'last_seen' | 'recent' | 'events' | 'strikes'
 function ActorsTab() {
   const [sort, setSort] = useState<Sort>('last_seen')
   const [q, setQ] = useState('')
-  const actors = useActors(sort, q.trim())
+  const actors = useActors(sort, useSettled(q.trim()))
   const go = useNavigate()
   return (
     <>
@@ -541,20 +520,14 @@ function TokensTab() {
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke this token?</AlertDialogTitle>
-            <AlertDialogDescription>Whatever fetches the list with it gets 401 from its next fetch on, and keeps the list it fetched last.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => revoking && revoke.mutate(revoking)}>
-              Revoke
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Confirm
+        open={!!revoking}
+        onClose={() => setRevoking(null)}
+        title="Revoke this token?"
+        description="Whatever fetches the list with it gets 401 from its next fetch on, and keeps the list it fetched last."
+        action="Revoke"
+        onConfirm={() => revoking && revoke.mutate(revoking)}
+      />
     </>
   )
 }

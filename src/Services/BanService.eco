@@ -98,6 +98,22 @@ public class BanService
     }
 
     /**
+     * Which of `$values` (of kind `$kind`) have an active ban, in one query.
+     */
+    public function banned(const string& $kind, const array<string>& $values) : result<map<string, bool>, nexus::Problem>
+    {
+        map<string, bool> $out = map<string, bool>();
+        if ($values->empty()) {
+            return .ok($out);
+        }
+        array<Ban> $found = try $this->bans->find()->readonly()->active()->where(BanTable::$kind == $kind)->where(BanTable::$value in $values)->get();
+        foreach ($found as const &$b) {
+            $out[$b->value] = true;
+        }
+        return .ok($out);
+    }
+
+    /**
      * Every ban of `$value`, active or not, newest first: an actor's history.
      */
     public function of(const string& $kind, const string& $value) : result<array<Ban>, nexus::Problem>

@@ -1,9 +1,0 @@
-namespace Sediment::Inputs;
-
-/**
- * Nothing.
- */
-#[nexus::input]
-public struct NoArgs
-{
-}

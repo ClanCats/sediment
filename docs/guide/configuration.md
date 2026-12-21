@@ -210,6 +210,16 @@ Where the [TCP line intake](./line-intake.md) listens, such as `127.0.0.1:3291`.
 
 The most connections the line intake keeps open at once. Default `1024`.
 
+## The self log
+
+#### SEDIMENT_SELF_LOG
+
+The service sediment keeps [its own log](./monitoring.md#the-log) in while it serves, as well as writing it to stdout or stderr. sediment makes the service when it does not exist yet. Default `sediment`. Empty turns it off.
+
+#### SEDIMENT_SELF_LOG_LEVEL
+
+The least level of sediment's own log that goes into that service: `trace`, `debug`, `info`, `warn` or `error`. The access line of every request answered below 500 is left out at any level, so producer traffic doesn't fill the service. A 5xx access line is a warning and is kept. Default `info`.
+
 ## Testing
 
 #### SEDIMENT_FAULT

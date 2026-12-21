@@ -1,0 +1,243 @@
+namespace Sediment::Intake;
+
+use std::thread;
+use Sediment::Codec::{Attr, Clock, Event, Severity, Value};
+use Sediment::Ingest::{Accepted, IngestError, IngestService, Parsed};
+
+/**
+ * Sediment's own log, stored in a service of its own. Tapped into the root logger, it turns every
+ * entry at its least level or above into an event and queues it; a committer thread of its own
+ * hands what is queued to ingestion every 200 ms. Writing only queues, because entries come from
+ * every thread, the journal's too, and the journal is what a commit waits on.
+ *
+ * Entries from before `start` stay queued, so what recovery logs before the journal exists is
+ * stored by the first commit. Once more than `CAP` events wait, new ones are dropped and counted;
+ * a batch ingestion keeps refusing is dropped too. The committer logs only on the untapped logger
+ * it was given, so nothing it says comes back to it.
+ */
+#[atomic]
+public class SelfLog : nexus::log::Sink
+{
+    public const usize CAP = 10000;
+    public const int32 EVERY = 200;
+    public const int32 TRIES = 20;
+    public const int64 QUIET = 60000000000;
+
+    private nexus::log::Level $least;
+    private nexus::Logger $log;
+    private thread::mutex<array<Event>> $queue = thread::mutex<array<Event>>(array<Event>());
+    private thread::handle? $committer = null;
+    private atomic<bool> $closed = atomic<bool>(false);
+    private atomic<bool> $stopping = atomic<bool>(false);
+    private atomic<int64> $dropped = atomic<int64>(0);
+    private atomic<int64> $stored = atomic<int64>(0);
+
+    /**
+     * A sink keeping entries at `$least` or above. `$log` must be untapped: the committer reports
+     * on it.
+     */
+    public constructor(nexus::log::Level $least, nexus::Logger $log)
+    {
+        $this->least = $least;
+        $this->log = $log;
+    }
+
+    /**
+     * Queues entry `$e` as an event, unless it is below the least level, an access line of an
+     * answered request, or there is no room.
+     */
+    public function write(const nexus::log::Entry& $e) : void
+    {
+        if ($this->closed->load() || !SelfLog::wanted($e, $this->least)) {
+            return;
+        }
+        Event $event = SelfLog::event($e);
+        thread::locked<array<Event>> $held = $this->queue->lock();
+        if ($held->value->count() >= SelfLog::CAP) {
+            $this->dropped->add(1);
+            return;
+        }
+        $held->value->push(mv $event);
+    }
+
+    /**
+     * Nothing: what is queued goes out on the committer, and `stop` drains it.
+     */
+    public function flush() : void
+    {
+    }
+
+    /**
+     * Starts the committer, storing into service `$service` through `$ingest`.
+     */
+    public function start(IngestService $ingest, int64 $service) : status<string>
+    {
+        SelfLog $self = $this;
+        thread::handle $c = guard thread::spawn(function[$self, $ingest, $service]() : void {
+            $self->run($ingest, $service);
+        }) else ($e) {
+            return .error($e->message());
+        };
+        $this->committer = $c;
+        return .ok;
+    }
+
+    /**
+     * Stops taking entries, commits what is queued and joins the committer. Safe to call when it
+     * never started.
+     */
+    public function stop() : void
+    {
+        $this->closed->store(true);
+        $this->stopping->store(true);
+        thread::handle? $c = $this->committer;
+        if ($c == null) {
+            return;
+        }
+        thread::handle $h = guard $c;
+        $h->join();
+        $this->committer = null;
+        int64 $dropped = $this->dropped->load();
+        if ($dropped > 0) {
+            $this->log->warn('sediment: self log dropped events', ['events' => $dropped]);
+        }
+    }
+
+    /**
+     * How many events were stored, and how many dropped.
+     */
+    public const function stored() : int64
+    {
+        return $this->stored->load();
+    }
+
+    public const function dropped() : int64
+    {
+        return $this->dropped->load();
+    }
+
+    /**
+     * Whether entry `$e` goes in: at `$least` or above, and not the access line of a request
+     * answered below 500, which the kernel writes at info with `ms` and `action`.
+     */
+    public static function wanted(const nexus::log::Entry& $e, nexus::log::Level $least) : bool
+    {
+        if ($e->level->value() < $least->value()) {
+            return false;
+        }
+        if ($e->level == nexus::log::Level::info && $e->fields->get('ms') != null && $e->fields->get('action') != null) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Entry `$e` as an event: `req` becomes the trace, the span an attribute, every other field
+     * an attribute of its own type.
+     */
+    public static function event(const nexus::log::Entry& $e) : Event
+    {
+        Event $out = Event();
+        $out->t = $e->at->unix_nanos();
+        $out->severity = Severity::parse($e->level->name()) ?? Severity::info;
+        $out->message = $e->message;
+        string $span = $e->span();
+        if (!$span->empty()) {
+            $out->attrs[] = Attr('span', .text($span));
+        }
+        foreach ($e->all()->items as const &$f) {
+            if ($f->key == 'req') {
+                $out->trace = $f->value->text();
+                continue;
+            }
+            $out->attrs[] = Attr($f->key, SelfLog::value($f->value));
+        }
+        return $out;
+    }
+
+    /**
+     * Field value `$v` as an attribute value of its own type; durations and times as the text
+     * nexus writes for them, raw JSON as JSON.
+     */
+    public static function value(const nexus::log::Value& $v) : Value
+    {
+        return match ($v) {
+            .str($s) => .text($s),
+            .int($n) => .int($n),
+            .uint($n) => .int($n as int64),
+            .float($n) => .float($n),
+            .bool($b) => .bool($b),
+            .duration($d) => .text($v->text()),
+            .time($at) => .text($v->text()),
+            .raw($j) => .json($j),
+        };
+    }
+
+    /**
+     * The committer thread: every `EVERY` milliseconds what is queued into the journal, until
+     * stopped, then once more.
+     */
+    internal function run(IngestService $ingest, int64 $service) : void
+    {
+        int64 $warned = 0;
+        while (true) {
+            bool $last = $this->stopping->load();
+            $this->commit($ingest, $service, $this->take(), $last, $warned);
+            if ($last) {
+                break;
+            }
+            thread::sleep(SelfLog::EVERY);
+        }
+    }
+
+    /**
+     * What is queued, leaving the queue empty.
+     */
+    private function take() : array<Event>
+    {
+        thread::locked<array<Event>> $held = $this->queue->lock();
+        array<Event> $out = array<Event>();
+        $out->take_from($held->value);
+        return $out;
+    }
+
+    /**
+     * Batch `$events` into the journal, waiting a little while it is busy, down or full; dropped
+     * after that, or at once when stopping. A drop is reported at most once a minute.
+     */
+    private function commit(IngestService $ingest, int64 $service, mv array<Event> $events, bool $last, int64& $warned) : void
+    {
+        int64 $count = $events->count() as int64;
+        if ($count == 0) {
+            return;
+        }
+        int32 $tries = 0;
+        while (true) {
+            Parsed $batch = Parsed();
+            $batch->events = $events;
+            result<Accepted, IngestError> $r = $ingest->accept($service, mv $batch, '');
+            if ($r->has_value()) {
+                $this->stored->add($count);
+                return;
+            }
+            bool $again = match ($r->failure()) {
+                .busy => true,
+                .down => true,
+                .full => true,
+                else => false,
+            };
+            $tries++;
+            if ($again && !$last && $tries < SelfLog::TRIES) {
+                thread::sleep(50);
+                continue;
+            }
+            $this->dropped->add($count);
+            int64 $now = Clock::now();
+            if ($now - $warned >= SelfLog::QUIET) {
+                $warned = $now;
+                $this->log->warn('sediment: self log dropped a batch', ['events' => $count, 'error' => "{$r->failure()}"]);
+            }
+            return;
+        }
+    }
+}

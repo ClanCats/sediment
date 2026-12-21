@@ -69,7 +69,6 @@ internal class MeterState
 {
     public atomic<int64> $queued = atomic<int64>(0);
     public atomic<bool> $behind = atomic<bool>(false);
-    public atomic<int64> $dropped = atomic<int64>(0);
     public atomic<bool> $catching = atomic<bool>(false);
     public atomic<bool> $stepping = atomic<bool>(false);
 
@@ -230,6 +229,10 @@ internal class MeterState
             $this->log->emit<MeterUnread>('the services', "{$e}");
             return;
         };
+        map<string, int64> $named = map<string, int64>();
+        foreach ($services as const &$svc) {
+            $named[$svc->name] = $svc->id;
+        }
         $this->defs = map<int64, Metric>();
         foreach ($all as $m) {
             $this->defs[$m->id] = $m;
@@ -260,12 +263,11 @@ internal class MeterState
             $w->keepHits = $m->keepHits;
             $w->every = $m->services->empty();
             foreach ($m->services as const &$name) {
-                Service? $found = $this->directory->named($name);
-                if ($found != null) {
-                    $w->services[] = ($found?->id) ?? 0;
+                if ($named->has($name)) {
+                    $w->services[] = $named->get($name);
                 }
             }
-            int64 $cutoff = $now - $m->backfillDays * 86400000000000;
+            int64 $cutoff = $now - $m->backfillDays * Clock::DAY;
             foreach ($services as const &$svc) {
                 if (!$w->covers($svc->id)) {
                     continue;
@@ -355,7 +357,7 @@ internal class MeterState
     {
         if ($this->behind->load()) {
             $this->behind->store(false);
-            $this->log->emit<MeterBehind>($this->dropped->load());
+            $this->log->emit<MeterBehind>($this->metrics->meterDropped->load());
             foreach ($this->progress as $k => &$p) {
                 $p->live = false;
             }

@@ -1,6 +1,7 @@
 namespace Sediment::Services;
 
 use std::time;
+use Sediment::Codec::Clock;
 use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 use Sediment::Guard::{AllowList, Changes, RuleBook, Spans, Trial};
 use Sediment::Inputs::{NewRule, RuleChanges, RuleTrial};
@@ -133,7 +134,7 @@ public class RuleService
         int64 $back = guard Params::span($in->from) else {
             return .error(.invalid([nexus::FieldError('from', 'span', "'{$in->from}' is no span: give a number and s, m, h or d, like 24h")]));
         };
-        if ($back <= 0 || $back > 30 * 86400000000000) {
+        if ($back <= 0 || $back > 30 * Clock::DAY) {
             return .error(.invalid([nexus::FieldError('from', 'range', 'a trial replays up to 30d')]));
         }
         Rule $r = Rule($name: 'trial', $expr: $in->when, $withinSecs: $within, $unlessExpr: $in->unless, $kind: $in->kind, $services: $in->services, $mode: 'watch');

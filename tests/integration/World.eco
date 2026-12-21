@@ -74,6 +74,8 @@ internal class World
             // compaction runs when a test says so, never by the clock
             'SEDIMENT_COMPACT_AT' => '',
             'NEXUS_APP_URL' => 'http://app',
+            // sediment's own log stays out of the services a test counts, unless it says otherwise
+            'SEDIMENT_SELF_LOG' => '',
         ];
         foreach ($extra as $k => const &$v) {
             $vars[$k] = $v;

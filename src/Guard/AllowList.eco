@@ -63,7 +63,7 @@ public class AllowList
         array<AllowedEntry> $out = [];
         foreach ($rows as const &$a) {
             if ($a->kind == $kind) {
-                $out[] = AllowedEntry($a->kind, $a->value);
+                $out[] = AllowedEntry($a->kind, $a->value, Actors::range($a->kind, $a->value));
             }
         }
         return $out;
@@ -74,16 +74,16 @@ public class AllowList
      */
     public function holds(const string& $kind, const string& $value) : bool
     {
-        return AllowList::within($this->of($kind), $kind, $value);
+        return AllowList::within($this->of($kind), $value);
     }
 
     /**
      * Whether `$entries` hold actor `$value`.
      */
-    public static function within(const array<AllowedEntry>& $entries, const string& $kind, const string& $value) : bool
+    public static function within(const array<AllowedEntry>& $entries, const string& $value) : bool
     {
         foreach ($entries as const &$a) {
-            if (Actors::holds($kind, $a->value, $value)) {
+            if ($a->holds($value)) {
                 return true;
             }
         }

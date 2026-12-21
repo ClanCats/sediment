@@ -1,10 +1,25 @@
 namespace Sediment::Guard;
 
+use nexus::http::AddressRange;
+
 /**
- * One entry of the allow list as the judging threads keep it: values only, no model.
+ * One entry of the allow list as the judging threads keep it: values only, no model, and a range
+ * parsed once.
  */
 public struct AllowedEntry
 {
     public string $kind;
     public string $value;
+    public AddressRange? $range = null;
+
+    /**
+     * Whether this entry holds actor `$value`: it is the actor, or a range around it.
+     */
+    public const function holds(const string& $value) : bool
+    {
+        if ($this->value == $value) {
+            return true;
+        }
+        return ($this->range?->holds($value)) ?? false;
+    }
 }

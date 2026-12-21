@@ -42,16 +42,6 @@ public class TokenService
         return $this->store->removeAll($subject);
     }
 
-    /**
-     * Removes every token named `$name`, as `web` for the browsers signed in.
-     */
-    public function removeNamed(const string& $name) : status<nexus::Problem>
-    {
-        AuthTokenRepository $repo = try $this->repo();
-        try $repo->find()->where(AuthTokenTable::$name == $name)->purge();
-        return .ok;
-    }
-
     public function prune(time::timestamp $now) : result<uint64, nexus::Problem>
     {
         return $this->store->prune($now);

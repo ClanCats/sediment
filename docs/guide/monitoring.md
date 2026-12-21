@@ -85,3 +85,16 @@ journalctl -u sediment -f
 ```
 
 Every start says what recovery replayed and cut, and every expiry, compaction and problem gets a line. When something looks wrong on the Server tab, the log usually says why.
+
+While it serves, sediment also keeps that log in a service of its own, `sediment`, so you can search, tail and trace it like any producer's log:
+
+```bash
+curl -s 'https://logs.example.com/v1/events?service=sediment&sev=warn&from=2h' -H "Authorization: Bearer $USER_TOKEN"
+```
+
+The access lines of answered requests stay out of it. 5xx access lines stay in, since they are warnings. [`SEDIMENT_SELF_LOG`](./configuration.md#sediment_self_log) names the service, or turns this off when empty. [`SEDIMENT_SELF_LOG_LEVEL`](./configuration.md#sediment_self_log_level) sets the least level. The service has the same retention, quota and redaction as every other service. A few cases never reach it:
+- lines from booting, before recovery starts;
+- lines from after the server has stopped;
+- lines from while ingestion refuses batches, for example when the disk is full.
+
+Those stay in the journal only, so journalctl is still the place to look when sediment itself is in trouble.

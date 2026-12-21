@@ -24,22 +24,28 @@ export function ratio(r: number | null | undefined): string {
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 
+/** A day as `Dec 14`. Local time. */
+export const monthDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+/** A time of day as `14:03`. Local time. */
+export const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
+
 /** An event time: `14:03:22.418` today, `Dec 14 14:03:22.418` before. Local time. */
 export function eventTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   const ms = iso.match(/\.(\d{1,3})/)?.[1]?.padEnd(3, '0') ?? '000'
-  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${ms}`
+  const time = `${clock(d)}:${pad(d.getSeconds())}.${ms}`
   const now = new Date()
-  if (d.toDateString() === now.toDateString()) return clock
-  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${clock}`
+  if (d.toDateString() === now.toDateString()) return time
+  return `${monthDay(d)} ${time}`
 }
 
 /** A unix seconds stamp as a date and time. */
 export function stamp(secs: number | null | undefined): string {
   if (!secs) return '–'
   const d = new Date(secs * 1000)
-  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} ${clock(d)}`
 }
 
 /** How long ago an RFC 3339 time was, roughly. */

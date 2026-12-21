@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { Brain, Flask, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { errorText } from '@/lib/api'
+import { errorText, fieldOf } from '@/lib/api'
 import { EMPTY, localInput, writeFilters } from '@/lib/filters'
 import { count, eventTime, stamp } from '@/lib/format'
 import { useMe } from '@/lib/me'
@@ -16,14 +16,14 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Empty, Failure, Field, LineTabs, Loading, Page, Toolbar } from '@/components/kit/frame'
 import { EventList } from '@/explore/EventList'
 import { EventDetail } from '@/explore/EventDetail'
 import { MetricChart } from '@/metrics/MetricChart'
 import { Sparkline } from '@/metrics/Sparkline'
 import { SPANS, amount, bucketLabel, change, windowOf } from '@/metrics/chart'
-import { Segments, Tag, head, th } from './Guard'
+import { Confirm } from '@/components/kit/Confirm'
+import { Segments, Tag, head, th } from '@/components/kit/table'
 
 /** Metrics: the list, or one metric (`/metrics/:id`) over time with the events it matched. */
 export function Metrics() {
@@ -219,20 +219,14 @@ function MetricView({ id }: { id: number }) {
         </Page>
       </div>
       {editing && <MetricDialog metric={m} onClose={() => setEditing(false)} />}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {m.name}?</AlertDialogTitle>
-            <AlertDialogDescription>Its counts, the events it pointed to, the rate it learned and its episodes go with it. The events themselves stay in the logs. Turning it off keeps it instead.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => remove.mutate(m.id, { onSuccess: () => go('/metrics') })}>
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Confirm
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete ${m.name}?`}
+        description="Its counts, the events it pointed to, the rate it learned and its episodes go with it. The events themselves stay in the logs. Turning it off keeps it instead."
+        action="Delete"
+        onConfirm={() => remove.mutate(m.id, { onSuccess: () => go('/metrics') })}
+      />
     </div>
   )
 }
@@ -353,7 +347,7 @@ function MetricDialog({ metric, onClose }: { metric: Metric | null; onClose: () 
 
   const fail = (err: unknown) => {
     setError(errorText(err))
-    setField((err as { fields?: { field: string }[] }).fields?.[0]?.field ?? '')
+    setField(fieldOf(err))
   }
 
   async function keep(e: React.FormEvent) {

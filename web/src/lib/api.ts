@@ -97,6 +97,18 @@ export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method:
 export const put = <T,>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
 export const del = (path: string) => api<void>(path, { method: 'DELETE' })
 
+// every answer but a page of events holds its model or list in `data`: these hand back what it holds
+type Data<T> = { data: T }
+export const getData = <T,>(path: string) => get<Data<T>>(path).then((r) => r.data)
+export const postData = <T,>(path: string, body: unknown = {}) => post<Data<T>>(path, body).then((r) => r.data)
+export const patchData = <T,>(path: string, body: unknown) => patch<Data<T>>(path, body).then((r) => r.data)
+export const putData = <T,>(path: string, body: unknown) => put<Data<T>>(path, body).then((r) => r.data)
+
+/** The field a refused request names first; empty when it names none. */
+export function fieldOf(e: unknown): string {
+  return e instanceof ApiError ? (e.fields[0]?.field ?? '') : ''
+}
+
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.fields.length) return e.fields.map((f) => f.message || f.field).join(' · ')

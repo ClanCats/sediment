@@ -7,7 +7,8 @@ import type { GuardActorDetail, GuardBan, GuardSample, GuardStrike } from '@/lib
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Empty, Failure, Loading, Page, SettingRow, Toolbar } from '@/components/kit/frame'
-import { BanDialog, ReleaseDialog, Tag, until } from './Guard'
+import { BanDialog, ReleaseDialog, until } from './Guard'
+import { Tag } from '@/components/kit/table'
 
 /**
  * One actor: what Guard counted of it, day by day, and every ban it had, each with the strikes

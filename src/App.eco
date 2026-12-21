@@ -2,9 +2,9 @@ namespace Sediment;
 
 use std::fs;
 use Sediment::Catalog::Catalog;
-use Sediment::Config::{CompactionConfig, FaultConfig, IntakeConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig, TailConfig};
+use Sediment::Config::{CompactionConfig, FaultConfig, IntakeConfig, JournalConfig, LimitsConfig, SedimentConfig, SelfLogConfig, StorageConfig, TailConfig};
 use Sediment::Ingest::IngestService;
-use Sediment::Intake::LineIntake;
+use Sediment::Intake::{LineIntake, SelfLog};
 use Sediment::Pipeline::Engine;
 
 use Sediment::Providers::{AuthProvider, EventsProvider, GuardProvider, IngestProvider, KeysProvider, MetricsProvider, ServicesProvider, StatsProvider, SystemProvider, UsersProvider, WebProvider};
@@ -20,11 +20,13 @@ use Sediment::Logs::CatalogBroken;
  * sediment as an extension: it opens the catalog in the data folder, builds what the whole app
  * shares (the engine, the query readers, the live tail, the metrics) and registers the providers,
  * one per resource. Under `serve` it starts the engine (recovery first, then the write
- * path) and, with `SEDIMENT_INTAKE`, the line intake, and stops both when the server drains.
+ * path), with `SEDIMENT_INTAKE` the line intake, and with `SEDIMENT_SELF_LOG` the self log, which
+ * stores sediment's own log in a service of its own, and stops them when the server drains.
  */
 public class App : nexus::Extension
 {
     private LineIntake? $intake = null;
+    private SelfLog? $self = null;
 
     public function name() : string
     {
@@ -89,9 +91,26 @@ public class App : nexus::Extension
     public function start(nexus::Kernel $kernel, const nexus::Serve& $options) : status<nexus::BootError>
     {
         Engine $engine = $kernel->services->get<Engine>();
+        // tapped before the engine starts, so what recovery logs is kept until the journal takes it
+        SelfLogConfig $own = $kernel->services->get<SelfLogConfig>();
+        if (!$own->selfLog->empty()) {
+            if (!Directory::valid($own->selfLog)) {
+                return .error(.extension('sediment', "SEDIMENT_SELF_LOG '{$own->selfLog}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'"));
+            }
+            nexus::log::Level $least = guard nexus::log::Level::parse($own->selfLogLevel) else {
+                return .error(.extension('sediment', "SEDIMENT_SELF_LOG_LEVEL '{$own->selfLogLevel}' is none of trace, debug, info, warn and error"));
+            };
+            $sink = SelfLog($least, $kernel->log->untapped());
+            $kernel->log->tap($sink);
+            $this->self = $sink;
+        }
         guard $engine->start() else ($e) {
             return .error(.extension('sediment', "{$e}"));
         };
+        if ($this->self != null) {
+            SelfLog $tapped = guard $this->self;
+            $this->own($kernel, $tapped, $own->selfLog);
+        }
         $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
         IntakeConfig $config = $kernel->services->get<IntakeConfig>();
         if (!$config->intake->empty()) {
@@ -110,10 +129,31 @@ public class App : nexus::Extension
         // producers on the line intake first: what they still send goes into the journal
         $this->intake?->stop();
         $this->intake = null;
+        // then sediment's own log, while the journal still takes it
+        $this->self?->stop();
         $kernel->services->get<TailFeed>()->close();
         $kernel->services->get<Engine>()->stop();
         // the query readers last: nothing reads blocks any more
         $kernel->services->get<Sediment::Query::Search>()->close();
+    }
+
+    /**
+     * Starts self log `$self` into service `$name`, made when missing. When it cannot be, the self
+     * log stays off and sediment serves anyway: its log still goes to stdout or stderr.
+     */
+    private function own(nexus::Kernel $kernel, SelfLog $self, const string& $name) : void
+    {
+        nexus::Logger $log = $kernel->log->untapped();
+        $service = guard $kernel->services->get<Directory>()->ensure($name) else ($e) {
+            $self->stop();
+            $log->warn('sediment: self log is off', ['service' => $name, 'error' => "{$e}"]);
+            return;
+        };
+        guard $self->start($kernel->services->get<IngestService>(), $service->id) else ($e) {
+            $self->stop();
+            $log->warn('sediment: self log is off', ['service' => $name, 'error' => $e]);
+            return;
+        };
     }
 
     public function commands(nexus::Commands& $cmds) : void

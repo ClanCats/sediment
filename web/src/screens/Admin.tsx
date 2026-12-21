@@ -11,12 +11,13 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Empty, Failure, Field, LineTabs, Loading, Page, SettingRow, Toolbar } from '@/components/kit/frame'
 import { KeyValue, type Pair } from '@/components/kit/KeyValue'
 import { Led } from '@/components/kit/status'
 import { Secret } from '@/components/kit/Secret'
+import { Confirm } from '@/components/kit/Confirm'
+import { head, th } from '@/components/kit/table'
 
 type Section = 'users' | 'keys' | 'services' | 'server'
 
@@ -51,9 +52,6 @@ export function Admin() {
     </div>
   )
 }
-
-const th = 'py-2 pr-4 font-normal'
-const head = 'border-b border-border text-left font-mono text-[10.5px] tracking-wider text-faint uppercase'
 
 // ---- users --------------------------------------------------------------------------------------
 
@@ -117,26 +115,6 @@ function UsersTab() {
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
     </>
-  )
-}
-
-// a destructive step asked once more; Keep backs out
-function Confirm({ open, onClose, title, description, action, onConfirm }: { open: boolean; onClose: () => void; title: string; description: string; action: string; onConfirm: () => void }) {
-  return (
-    <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>
-            {action}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

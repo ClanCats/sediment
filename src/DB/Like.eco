@@ -1,0 +1,16 @@
+namespace Sediment::DB;
+
+/**
+ * LIKE patterns. hydrahon leaves escaping to the caller.
+ */
+public struct Like
+{
+    /**
+     * The pattern for values holding `$text`, its `\`, `%` and `_` characters to find as they are.
+     */
+    public static function holding(const string& $text) : string
+    {
+        string $plain = str::replace(str::replace(str::replace($text, '\\', '\\\\'), '%', '\\%'), '_', '\\_');
+        return "%{$plain}%";
+    }
+}

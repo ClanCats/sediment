@@ -132,7 +132,7 @@ public class SeriesService
             };
             $to = $asked;
         }
-        int64 $from = $now - 86400000000000;
+        int64 $from = $now - Clock::DAY;
         if (!$in->from->empty()) {
             int64 $asked = guard Params::time($in->from) else {
                 return .error(.invalid([nexus::FieldError('from', 'time', "'{$in->from}' is no time: RFC 3339, a unix number or an age like 2h")]));
@@ -245,7 +245,7 @@ public class SeriesService
         if ($seqs->empty()) {
             return .ok;
         }
-        array<StoredBlock> $blocks = try $this->catalog->rows<StoredBlock>(Stored::SELECT->concat(' AND b.last_seq >= ? AND b.first_seq <= ? ORDER BY b.first_seq'), [.int($service), .int($firstSeq as int64), .int($lastSeq as int64)], (const sqlite::Statement& $st) => StoredBlock($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, ($st->int(4) ?? 0) as uint64, ($st->int(5) ?? 0) as uint64, $st->int(6) ?? 0, $st->int(7) ?? 0));
+        array<StoredBlock> $blocks = try Stored::holding($this->catalog, $service, $firstSeq, $lastSeq);
         foreach ($blocks as const &$b) {
             $page->opened = $page->opened + 1;
             array<Event> $events = guard Stored::events($b, $files, $zstd) else ($e) {

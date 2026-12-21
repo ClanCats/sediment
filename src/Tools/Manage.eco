@@ -1,6 +1,5 @@
 namespace Sediment::Tools;
 
-use Sediment::Codec::Clock;
 use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Shape::{Shaped, Shaper, Views};
@@ -29,26 +28,7 @@ public struct Manage
      */
     public static function dated(const json::Value& $doc) : json::Value
     {
-        if ($doc->isArray()) {
-            json::Value $out = json::arr();
-            foreach ($doc->asArray() ?? array<json::Value>() as const &$item) {
-                $out[] = Manage::dated($item);
-            }
-            return $out;
-        }
-        if (!$doc->isObject()) {
-            return $doc->clone();
-        }
-        json::Value $o = $doc->clone();
-        array<string> $times = ['created_at', 'expires_at'];
-        foreach ($times as const &$k) {
-            int64? $secs = $doc->get($k)?->asInt();
-            if ($secs != null) {
-                int64 $t = guard $secs;
-                $o[$k] = json::str(EventTable::time(Clock::format($t * 1000000000), false));
-            }
-        }
-        return $o;
+        return Dated::of($doc, ['created_at', 'expires_at']);
     }
 
     /**

@@ -1,6 +1,7 @@
 namespace Sediment::Services;
 
 use Sediment::Codec::Clock;
+use Sediment::DB::Like;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, Strike, StrikeRepository, StrikeTable};
 use Sediment::Services::{Directory, Service};
 use Sediment::Services::BanService;
@@ -44,17 +45,19 @@ public class ActorService
      */
     public function list(const ActorFilter& $f) : result<ActorList, nexus::Problem>
     {
-        string $since = Clock::day(Clock::now() - ($f->days - 1) * 86400000000000);
+        string $since = Clock::day(Clock::now() - ($f->days - 1) * Clock::DAY);
         array<Actor> $found = [];
         if ($f->sort == 'recent') {
             // the busiest of those days first, read from the daily counts
             array<int64> $ids = try $this->busiest($since, $f);
             array<Actor> $some = try $this->actors->find()->where(ActorTable::$id in $ids)->get();
+            map<int64, Actor> $byId = map<int64, Actor>();
+            foreach ($some as const &$a) {
+                $byId[$a->id] = $a;
+            }
             foreach ($ids as $id) {
-                foreach ($some as const &$a) {
-                    if ($a->id == $id) {
-                        $found[] = $a;
-                    }
+                if ($byId->has($id)) {
+                    $found[] = $byId->get($id);
                 }
             }
         } else {
@@ -63,7 +66,7 @@ public class ActorService
                 $q = $q->where(ActorTable::$kind == $f->kind);
             }
             if (!$f->q->empty()) {
-                $q = $q->where(ActorTable::$value like ActorService::like($f->q));
+                $q = $q->where(ActorTable::$value like Like::holding($f->q));
             }
             if ($f->sort == 'events') {
                 $q = $q->order(desc: ActorTable::$events);
@@ -76,18 +79,29 @@ public class ActorService
             $found = $all;
         }
         map<int64, int64> $recent = try $this->recent($since, $found);
+        // the allow list and the bans once per kind, not once per actor
+        map<string, array<string>> $byKind = map<string, array<string>>();
+        foreach ($found as const &$a) {
+            if (!$byKind->has($a->kind)) {
+                $byKind[$a->kind] = [];
+            }
+            $byKind->at($a->kind)[] = $a->value;
+        }
         map<string, array<AllowedEntry>> $allowed = map<string, array<AllowedEntry>>();
+        map<string, map<string, bool>> $banned = map<string, map<string, bool>>();
+        foreach ($byKind as $kind => const &$values) {
+            $allowed[$kind] = $this->allow->of($kind);
+            map<string, bool> $b = try $this->bans->banned($kind, $values);
+            $banned[$kind] = mv $b;
+        }
         ActorList $out = ActorList($actors: $found);
         foreach ($found as const &$a) {
-            if (!$allowed->has($a->kind)) {
-                $allowed[$a->kind] = $this->allow->of($a->kind);
-            }
-            Ban? $ban = try $this->bans->current($a->kind, $a->value);
             int64 $n = 0;
             if ($recent->has($a->id)) {
                 $n = $recent->get($a->id);
             }
-            $out->facts[$a->id] = ActorFact($ban != null, $n, AllowList::within($allowed->get($a->kind), $a->kind, $a->value));
+            bool $isBanned = $banned->at($a->kind)->has($a->value);
+            $out->facts[$a->id] = ActorFact($isBanned, $n, AllowList::within($allowed->at($a->kind), $a->value));
         }
         return .ok($out);
     }
@@ -140,7 +154,7 @@ public class ActorService
         Actor $a = guard $found else {
             return .error(.notFound("actor {$id}"));
         };
-        string $since = Clock::day(Clock::now() - (ActorService::DAYS - 1) * 86400000000000);
+        string $since = Clock::day(Clock::now() - (ActorService::DAYS - 1) * Clock::DAY);
         array<ActorDay> $days = try $this->days->find()->where(ActorDayTable::$actorId == $id)->where(ActorDayTable::$day >= $since)->order(desc: ActorDayTable::$day)->order(asc: ActorDayTable::$serviceId)->get();
         array<int64> $seen = [];
         int64 $recent = 0;
@@ -196,7 +210,7 @@ public class ActorService
                 $sel->where($a->kind == $f->kind);
             }
             if (!$f->q->empty()) {
-                $sel->where($a->value like ActorService::like($f->q));
+                $sel->where($a->value like Like::holding($f->q));
             }
         }
         $sel->group([ActorDayTable::$actorId]);
@@ -240,12 +254,5 @@ public class ActorService
             $out[$c->int(0) ?? 0] = $c->int(1) ?? 0;
         }
         return .ok($out);
-    }
-
-    // a LIKE pattern for values holding `$text`, its `%` and `_` characters to find
-    private static function like(const string& $text) : string
-    {
-        string $plain = str::replace(str::replace(str::replace($text, '\\', '\\\\'), '%', '\\%'), '_', '\\_');
-        return "%{$plain}%";
     }
 }

@@ -4,9 +4,9 @@ use Sediment::Services::Users;
 use Sediment::DB::Model::User;
 
 /**
- * Keeps the tools that manage services and ingest tokens (`ADMIN`) to admins: anyone else gets a
+ * Keeps the tools that go through `RequireAdmin` to admins: anyone else gets a
  * `tools/list` without them, a `tools/call` of one refused before it runs, and an `initialize`
- * whose instructions say they read only. `RequireAdmin` on each of those tools refuses them too;
+ * whose instructions say they read only. `RequireAdmin` on each of those tools refuses them;
  * this gate only keeps a reader's assistant from seeing tools it may never call. An admin, and
  * every other request, goes on untouched.
  *
@@ -32,12 +32,9 @@ public class AdminToolGate : nexus::Middleware
     }
 
     /**
-     * The tools only admins may call.
+     * The middleware that makes a tool one only admins may call.
      */
-    public static function admin() : array<string>
-    {
-        return ['create_service', 'update_service', 'list_ingest_tokens', 'create_ingest_token', 'revoke_ingest_token', 'list_bans', 'list_actors', 'get_actor', 'list_guard_rules', 'test_guard_rule', 'ban_actor', 'release_ban', 'define_metric', 'update_metric', 'test_metric'];
-    }
+    public const string ADMIN = 'Sediment::Middleware::RequireAdmin';
 
     public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
     {
@@ -65,10 +62,10 @@ public class AdminToolGate : nexus::Middleware
         }
         if ($call->method == 'tools/call') {
             string $name = nexus::mcp::Call::text($call->params, 'name');
-            if (AdminToolGate::guarded($name)) {
+            if ($this->onlyAdmins($name)) {
                 // a tool error, which the model reads, rather than a protocol error
                 nexus::mcp::Content $c = nexus::mcp::Content();
-                $c->text("{$name} manages services and tokens and needs an admin; ask one to do it");
+                $c->text("{$name} needs an admin; ask one to do it");
                 $c->failed();
                 return nexus::mcp::Answer::result($call->id, $c->result());
             }
@@ -90,13 +87,22 @@ public class AdminToolGate : nexus::Middleware
         return $user->admin();
     }
 
-    /**
-     * Whether tool `$name` is one only admins may call.
-     */
-    public static function guarded(const string& $name) : bool
+    // whether tool `$name` is one only admins may call; an unknown one is the endpoint's to refuse
+    private const function onlyAdmins(const string& $name) : bool
     {
-        foreach (AdminToolGate::admin() as const &$a) {
-            if ($a == $name) {
+        nexus::mcp::ToolSpec $t = guard $this->tools->find($name) else {
+            return false;
+        };
+        return AdminToolGate::guarded($t);
+    }
+
+    /**
+     * Whether tool `$t` is one only admins may call: it goes through `RequireAdmin`.
+     */
+    public static function guarded(const nexus::mcp::ToolSpec& $t) : bool
+    {
+        foreach ($t->through as const &$m) {
+            if ($m->name == AdminToolGate::ADMIN) {
                 return true;
             }
         }
@@ -111,7 +117,7 @@ public class AdminToolGate : nexus::Middleware
     {
         json::Value $list = json::arr();
         foreach ($this->tools->all() as const &$t) {
-            if (!AdminToolGate::guarded($t->name)) {
+            if (!AdminToolGate::guarded($t)) {
                 $list[] = $t->entry();
             }
         }

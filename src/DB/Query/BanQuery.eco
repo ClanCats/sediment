@@ -1,5 +1,6 @@
 namespace Sediment::DB::Query;
 
+use Sediment::DB::Like;
 use Sediment::DB::Model::{Ban, BanRows, BanTable};
 
 /**
@@ -40,7 +41,6 @@ public struct BanQuery : carbon::Query<Ban, BanQuery>
      */
     public function matching(const string& $text) : BanQuery
     {
-        string $plain = str::replace(str::replace(str::replace($text, '\\', '\\\\'), '%', '\\%'), '_', '\\_');
-        return $this->where(BanTable::$value like "%{$plain}%");
+        return $this->where(BanTable::$value like Like::holding($text));
     }
 }

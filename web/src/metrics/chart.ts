@@ -1,5 +1,6 @@
 // The arithmetic of a metric chart: scales, ticks, paths and what counts as unusual. No DOM.
 
+import { clock, count, monthDay } from '@/lib/format'
 import type { Resolution, SeriesBucket } from '@/lib/types'
 
 /** The smallest of 1, 2, 2.5, 5 × 10^k at or above `v`, so axis steps read as round numbers. */
@@ -63,22 +64,20 @@ export function unusual(b: SeriesBucket, minDelta = 0): 'up' | 'down' | null {
   return null
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
-
 /** A bucket start (unix seconds) as its axis label: `14:05` for minutes and hours, `Dec 14` for days. */
 export function timeLabel(t: number, res: Resolution): string {
   const d = new Date(t * 1000)
-  if (res === 'day') return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  if (res === 'day') return monthDay(d)
+  return clock(d)
 }
 
 /** A bucket start as a tooltip says it: the day too, and the bucket's span. */
 export function bucketLabel(t: number, res: Resolution): string {
   const d = new Date(t * 1000)
-  const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const day = monthDay(d)
   if (res === 'day') return day
   const end = new Date((t + (res === 'hour' ? 3600 : 60)) * 1000)
-  return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}–${pad(end.getHours())}:${pad(end.getMinutes())}`
+  return `${day} ${clock(d)}–${clock(end)}`
 }
 
 /** About `want` evenly spaced bucket indexes to label on the x axis. */
@@ -100,12 +99,12 @@ export function change(ratio: number): string {
 /** An expected count as a readout: whole above 10, else one decimal. */
 export function amount(v: number | undefined): string {
   if (v === undefined) return '–'
-  return v >= 10 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1)
+  return v >= 10 ? count(Math.round(v)) : v.toFixed(1)
 }
 
 /** An axis value: whole numbers as they are, the rest with one decimal. */
 export function tick(v: number): string {
-  return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(1)
+  return Number.isInteger(v) ? count(v) : v.toFixed(1)
 }
 
 /** The RFC 3339 window of one bucket, for its events. */

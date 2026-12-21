@@ -5,7 +5,7 @@ use std::time;
 use Sediment::Codec::{Clock, Event, Severity};
 use Sediment::Expr::Fields;
 use Sediment::Config::GuardConfig;
-use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
+use Sediment::DB::Model::{Actor, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
 use Sediment::Metrics::Metrics;
@@ -336,7 +336,7 @@ internal class GuardState
             if ($e->severity->value() >= Severity::warn->value()) {
                 $d->warnings = $d->warnings + 1;
             }
-            if ($rules->empty() || AllowList::within($allowed, $kind, $value)) {
+            if ($rules->empty() || AllowList::within($allowed, $value)) {
                 continue;
             }
             foreach ($rules as const &$r) {
@@ -375,7 +375,7 @@ internal class GuardState
         $this->verdicts = [];
         $this->actors = map<string, Counted>();
         $this->days = map<string, DayCounted>();
-        Flush $f = guard Flush::of($s, $this->changes) else ($e) {
+        Flush $f = guard Flush::of($s) else ($e) {
             $this->log->emit<GuardUnwritten>("{$e}", 0);
             return;
         };
@@ -435,11 +435,25 @@ internal class GuardState
             if ($old->empty()) {
                 break;
             }
-            array<int64> $gone = [];
+            // the bans of the whole chunk in one query per kind, not one per actor
+            map<string, array<string>> $byKind = map<string, array<string>>();
             foreach ($old as const &$a) {
                 $after = $a->id;
-                bool $banned = try $bans->find()->of($a->kind, $a->value)->exists();
-                if (!$banned) {
+                if (!$byKind->has($a->kind)) {
+                    $byKind[$a->kind] = [];
+                }
+                $byKind->at($a->kind)[] = $a->value;
+            }
+            map<string, bool> $kept = map<string, bool>();
+            foreach ($byKind as $kind => const &$values) {
+                array<Ban> $found = try $bans->find()->readonly()->where(BanTable::$kind == $kind)->where(BanTable::$value in $values)->get();
+                foreach ($found as const &$b) {
+                    $kept["{$b->kind}\n{$b->value}"] = true;
+                }
+            }
+            array<int64> $gone = [];
+            foreach ($old as const &$a) {
+                if (!$kept->has("{$a->kind}\n{$a->value}")) {
                     $gone[] = $a->id;
                 }
             }
@@ -453,54 +467,48 @@ internal class GuardState
 
 /**
  * One flush of Guard's counts and verdicts, inside the transaction of Guard's session: the actors
- * read and written once each, a few hundred to a query.
+ * and their daily counts added to as upserts, a few hundred rows to a statement, like the meter's
+ * `CountWriter`.
  */
 internal class Flush
 {
+    public carbon::Connection $db;
     public ActorRepository $actors;
-    public ActorDayRepository $days;
     public StrikeRepository $strikes;
     public BanRepository $bans;
     public bool $banned = false;
 
-    public constructor(ActorRepository $actors, ActorDayRepository $days, StrikeRepository $strikes, BanRepository $bans)
+    public constructor(carbon::Connection $db, ActorRepository $actors, StrikeRepository $strikes, BanRepository $bans)
     {
+        $this->db = $db;
         $this->actors = $actors;
-        $this->days = $days;
         $this->strikes = $strikes;
         $this->bans = $bans;
     }
 
-    public static function of(carbon::Session $s, Changes $changes) : result<Flush, carbon::Error>
+    public static function of(carbon::Session $s) : result<Flush, carbon::Error>
     {
         ActorRepository $actors = try $s->repo<ActorRepository>();
-        ActorDayRepository $days = try $s->repo<ActorDayRepository>();
         StrikeRepository $strikes = try $s->repo<StrikeRepository>();
         BanRepository $bans = try $s->repo<BanRepository>();
-        return .ok(Flush($actors, $days, $strikes, $bans));
+        return .ok(Flush($s->connection(), $actors, $strikes, $bans));
     }
 
     public function write(const array<Counted>& $counted, const array<DayCounted>& $days, const array<Verdict>& $verdicts) : status<carbon::Error>
     {
-        map<string, Actor> $known = try $this->load($counted);
-        foreach ($counted as const &$c) {
-            string $key = "{$c->kind}\n{$c->value}";
-            if ($known->has($key)) {
-                Actor $a = $known[$key];
-                $a->events = $a->events + $c->events;
-                if ($c->first < $a->firstSeen) {
-                    $a->firstSeen = $c->first;
-                }
-                if ($c->last > $a->lastSeen) {
-                    $a->lastSeen = $c->last;
-                }
-                try $this->actors->save($a);
-            } else {
-                $made = try $this->actors->create(Actor($kind: $c->kind, $value: $c->value, $firstSeen: $c->first, $lastSeen: $c->last, $events: $c->events));
-                $known[$key] = $made;
+        // the strikes go onto the counted actors in the same statement as their events
+        map<string, int64> $struck = map<string, int64>();
+        foreach ($verdicts as const &$v) {
+            string $key = "{$v->kind}\n{$v->value}";
+            int64 $n = 0;
+            if ($struck->has($key)) {
+                $n = $struck->get($key);
             }
+            $struck[$key] = $n + 1;
         }
-        try $this->daily($known, $days);
+        try $this->upsertActors($counted, $struck);
+        map<string, int64> $ids = try $this->ids($counted);
+        try $this->upsertDays($ids, $days);
         foreach ($verdicts as const &$v) {
             int64? $banId = null;
             if ($v->mode == 'ban') {
@@ -509,20 +517,51 @@ internal class Flush
                 $this->banned = true;
             }
             try $this->strikes->create(Strike($kind: $v->kind, $value: $v->value, $banId: $banId, $ruleId: $v->ruleId, $ruleName: $v->ruleName, $ruleExpr: $v->ruleExpr, $mode: $v->mode, $at: $v->at, $evidence: $v->evidence));
-            string $key = "{$v->kind}\n{$v->value}";
-            if ($known->has($key)) {
-                Actor $a = $known[$key];
-                $a->strikes = $a->strikes + 1;
-                try $this->actors->save($a);
-            }
         }
         return .ok;
     }
 
-    // the actors among `$counted` that are kept already, by "kind\nvalue"
-    private function load(const array<Counted>& $counted) : result<map<string, Actor>, carbon::Error>
+    // adds `$counted` (and the strikes of `$struck` on them) to the actors, made when they are new
+    private function upsertActors(const array<Counted>& $counted, const map<string, int64>& $struck) : status<carbon::Error>
     {
-        map<string, Actor> $out = map<string, Actor>();
+        usize $i = 0;
+        while ($i < $counted->count()) {
+            hydrahon::Insert $q = hydrahon::Insert(into: ActorTable());
+            usize $in = 0;
+            while ($i < $counted->count() && $in < GuardState::CHUNK) {
+                const Counted& $c = $counted[$i];
+                string $key = "{$c->kind}\n{$c->value}";
+                hydrahon::Values $v = hydrahon::Values();
+                $v[ActorTable::$kind] = $c->kind;
+                $v[ActorTable::$value] = $c->value;
+                $v[ActorTable::$firstSeen] = $c->first;
+                $v[ActorTable::$lastSeen] = $c->last;
+                $v[ActorTable::$events] = $c->events;
+                int64 $strikes = 0;
+                if ($struck->has($key)) {
+                    $strikes = $struck->get($key);
+                }
+                $v[ActorTable::$strikes] = $strikes;
+                $q->row($v);
+                $i++;
+                $in++;
+            }
+            $q->conflict([ActorTable::$kind, ActorTable::$value]);
+            $q->update([
+                ActorTable::$events => ActorTable::$events + hydrahon::excluded(ActorTable::$events),
+                ActorTable::$strikes => ActorTable::$strikes + hydrahon::excluded(ActorTable::$strikes),
+                ActorTable::$firstSeen => hydrahon::raw<int64>('MIN(first_seen, excluded.first_seen)', []),
+                ActorTable::$lastSeen => hydrahon::raw<int64>('MAX(last_seen, excluded.last_seen)', []),
+            ]);
+            try $this->db->exec($q);
+        }
+        return .ok;
+    }
+
+    // the ids of the actors `$counted`, by "kind\nvalue"
+    private function ids(const array<Counted>& $counted) : result<map<string, int64>, carbon::Error>
+    {
+        map<string, int64> $out = map<string, int64>();
         map<string, array<string>> $byKind = map<string, array<string>>();
         foreach ($counted as const &$c) {
             if (!$byKind->has($c->kind)) {
@@ -538,65 +577,47 @@ internal class Flush
                     $some[] = $values[$i];
                     $i++;
                 }
-                array<Actor> $found = try $this->actors->find()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $some)->get();
-                foreach ($found as $a) {
-                    $out["{$a->kind}\n{$a->value}"] = $a;
+                array<Actor> $found = try $this->actors->find()->readonly()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $some)->get();
+                foreach ($found as const &$a) {
+                    $out["{$a->kind}\n{$a->value}"] = $a->id;
                 }
             }
         }
         return .ok($out);
     }
 
-    // adds `$days` to the daily counts of the actors in `$known`
-    private function daily(const map<string, Actor>& $known, const array<DayCounted>& $days) : status<carbon::Error>
+    // adds `$days` to the daily counts of the actors `$ids` names
+    private function upsertDays(const map<string, int64>& $ids, const array<DayCounted>& $days) : status<carbon::Error>
     {
-        array<int64> $ids = [];
-        array<string> $dates = [];
-        foreach ($days as const &$d) {
-            string $key = "{$d->kind}\n{$d->value}";
-            if (!$known->has($key)) {
-                continue;
-            }
-            $ids[] = $known->get($key)->id;
-            bool $have = false;
-            foreach ($dates as const &$x) {
-                if ($x == $d->day) {
-                    $have = true;
-                }
-            }
-            if (!$have) {
-                $dates[] = $d->day;
-            }
-        }
-        map<string, ActorDay> $rows = map<string, ActorDay>();
         usize $i = 0;
-        while ($i < $ids->count()) {
-            array<int64> $some = [];
-            while ($i < $ids->count() && $some->count() < GuardState::CHUNK) {
-                $some[] = $ids[$i];
+        while ($i < $days->count()) {
+            hydrahon::Insert $q = hydrahon::Insert(into: ActorDayTable());
+            usize $in = 0;
+            while ($i < $days->count() && $in < GuardState::CHUNK) {
+                const DayCounted& $d = $days[$i];
                 $i++;
+                string $key = "{$d->kind}\n{$d->value}";
+                if (!$ids->has($key)) {
+                    continue;
+                }
+                hydrahon::Values $v = hydrahon::Values();
+                $v[ActorDayTable::$actorId] = $ids->get($key);
+                $v[ActorDayTable::$day] = $d->day;
+                $v[ActorDayTable::$serviceId] = $d->service;
+                $v[ActorDayTable::$events] = $d->events;
+                $v[ActorDayTable::$warnings] = $d->warnings;
+                $q->row($v);
+                $in++;
             }
-            array<ActorDay> $found = try $this->days->find()->where(ActorDayTable::$actorId in $some)->where(ActorDayTable::$day in $dates)->get();
-            foreach ($found as $r) {
-                $rows["{$r->actorId}\n{$r->day}\n{$r->serviceId}"] = $r;
-            }
-        }
-        foreach ($days as const &$d) {
-            string $key = "{$d->kind}\n{$d->value}";
-            if (!$known->has($key)) {
+            if ($in == 0) {
                 continue;
             }
-            int64 $actor = $known->get($key)->id;
-            string $rk = "{$actor}\n{$d->day}\n{$d->service}";
-            if ($rows->has($rk)) {
-                ActorDay $r = $rows[$rk];
-                $r->events = $r->events + $d->events;
-                $r->warnings = $r->warnings + $d->warnings;
-                try $this->days->save($r);
-            } else {
-                $made = try $this->days->create(ActorDay($actorId: $actor, $day: $d->day, $serviceId: $d->service, $events: $d->events, $warnings: $d->warnings));
-                $rows[$rk] = $made;
-            }
+            $q->conflict([ActorDayTable::$actorId, ActorDayTable::$day, ActorDayTable::$serviceId]);
+            $q->update([
+                ActorDayTable::$events => ActorDayTable::$events + hydrahon::excluded(ActorDayTable::$events),
+                ActorDayTable::$warnings => ActorDayTable::$warnings + hydrahon::excluded(ActorDayTable::$warnings),
+            ]);
+            try $this->db->exec($q);
         }
         return .ok;
     }

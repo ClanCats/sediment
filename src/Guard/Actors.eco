@@ -136,21 +136,21 @@ public struct Actors
         if ($entry == $value) {
             return true;
         }
-        if ($kind != Actors::IP || $entry->find('/') >= $entry->size()) {
-            return false;
-        }
-        AddressRange $r = guard AddressRange::parse($entry) else {
+        AddressRange $r = guard Actors::range($kind, $entry) else {
             return false;
         };
         return $r->holds($value);
     }
 
     /**
-     * Whether `$entry` is a range rather than one actor.
+     * The range entry `$entry` of kind `$kind` stands for; null when it is one actor.
      */
-    public static function range(const string& $entry) : bool
+    public static function range(const string& $kind, const string& $entry) : AddressRange?
     {
-        return $entry->find('/') < $entry->size();
+        if ($kind != Actors::IP || $entry->find('/') >= $entry->size()) {
+            return null;
+        }
+        return AddressRange::parse($entry);
     }
 
     // whether 16 address bytes are an IPv4 address mapped into IPv6

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Flask, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
-import { errorText } from '@/lib/api'
+import { errorText, fieldOf } from '@/lib/api'
 import { arrive, useNewIds } from '@/lib/motion'
 import { count, eventTime, span, stamp } from '@/lib/format'
 import { useDeleteRule, useRules, useSaveRule, useServices, useToggleRule, useTrial, type RuleBody } from '@/lib/queries'
@@ -11,10 +11,10 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Empty, Failure, Field, Loading } from '@/components/kit/frame'
-import { Segments, Tag, head, th } from './Guard'
+import { Confirm } from '@/components/kit/Confirm'
+import { Segments, Tag, head, th } from '@/components/kit/table'
 import { Evidence } from './GuardActor'
 
 /** Rules worth starting from: each fills the form, to try before it is kept. */
@@ -100,20 +100,14 @@ export function RulesTab() {
         </table>
       )}
       {editing && <RuleDialog rule={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>It strikes no more. Its strikes and bans stay, and its bans still end on time. Turning it off keeps it for later instead.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => deleting && remove.mutate(deleting.id)}>
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Confirm
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.name}?`}
+        description="It strikes no more. Its strikes and bans stay, and its bans still end on time. Turning it off keeps it for later instead."
+        action="Delete"
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </>
   )
 }
@@ -145,7 +139,7 @@ function RuleDialog({ rule, onClose }: { rule: GuardRule | null; onClose: () => 
       onClose()
     } catch (err) {
       setError(errorText(err))
-      setField((err as { fields?: { field: string }[] }).fields?.[0]?.field ?? '')
+      setField(fieldOf(err))
     }
   }
 
@@ -156,7 +150,7 @@ function RuleDialog({ rule, onClose }: { rule: GuardRule | null; onClose: () => 
       await trial.mutateAsync({ when: form.when, within: form.within, unless: form.unless, kind: form.kind, services: form.services, from })
     } catch (err) {
       setError(errorText(err))
-      setField((err as { fields?: { field: string }[] }).fields?.[0]?.field ?? '')
+      setField(fieldOf(err))
     }
   }
 

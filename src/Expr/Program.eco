@@ -17,6 +17,14 @@ public struct Program
     public bool $aggregate = false;
 
     /**
+     * Whether `$e` (of service `$service`) matches the whole event expression.
+     */
+    public const function matches(const Event& $e, const string& $service) : bool
+    {
+        return $this->test($this->root, $e, $service);
+    }
+
+    /**
      * Whether `$e` (of service `$service`) matches the event expression at node `$at`.
      */
     public const function test(int64 $at, const Event& $e, const string& $service) : bool

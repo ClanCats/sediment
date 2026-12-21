@@ -1,9 +1,8 @@
 namespace Sediment::Guard;
 
-use std::time;
 use Sediment::Codec::Clock;
 use Sediment::DB::Model::Rule;
-use Sediment::Query::{Hit, Query, Search};
+use Sediment::Query::{Budget, Hit, Query, Search};
 use Sediment::Services::{Directory, Service};
 use Sediment::Types::TrialResult;
 use Sediment::Expr::Fields;
@@ -24,11 +23,8 @@ internal struct Watched
 internal class Found
 {
     public array<Verdict> $strikes = [];
-    public int64 $count = 0;
-    public int64 $scanned = 0;
     public int64 $allowed = 0;
     public map<string, bool> $actors = map<string, bool>();
-    public string $stopped = '';
 }
 
 /**
@@ -72,16 +68,10 @@ public struct Trial
         $q->newest = false;
         $judge = Judge($actors);
         $found = Found();
-        int64 $deadline = time::timestamp::now()->unix_secs() + Trial::SECONDS;
+        $budget = Budget(Trial::EVENTS, Trial::SECONDS);
         string $kind = $rule->kind;
-        array<string> $errors = try $search->stream($q, $ids, function[$c, $judge, $found, $watched, $allowed, $kind, $limit, $deadline](const Hit& $h) : bool {
-            $found->scanned = $found->scanned + 1;
-            if ($found->scanned >= Trial::EVENTS) {
-                $found->stopped = 'it read the most events a trial reads';
-                return false;
-            }
-            if ($found->scanned % 4096 == 0 && time::timestamp::now()->unix_secs() > $deadline) {
-                $found->stopped = 'it ran out of time';
+        array<string> $errors = try $search->stream($q, $ids, function[$c, $judge, $found, $watched, $allowed, $kind, $limit, $budget](const Hit& $h) : bool {
+            if (!$budget->step()) {
                 return false;
             }
             foreach ($watched as const &$w) {
@@ -95,17 +85,16 @@ public struct Trial
                     return true;
                 };
                 $found->actors[$value] = true;
-                if (AllowList::within($allowed, $kind, $value)) {
+                if (AllowList::within($allowed, $value)) {
                     $found->allowed = $found->allowed + 1;
                     return true;
                 }
                 Verdict? $s = $judge->see($c, $w->name, $w->attr, $kind, $value, $h->event);
                 if ($s != null) {
                     Verdict $made = guard $s;
-                    $found->count = $found->count + 1;
-                    $found->strikes[] = $made;
-                    if ($found->count >= $limit) {
-                        $found->stopped = 'it found the most strikes asked for';
+                    $found->strikes[] = mv $made;
+                    if ($found->strikes->count() as int64 >= $limit) {
+                        $budget->stopped = 'it found the most strikes asked for';
                         return false;
                     }
                 }
@@ -113,6 +102,6 @@ public struct Trial
             }
             return true;
         });
-        return .ok(TrialResult($strikes: $found->strikes, $scanned: $found->scanned, $actors: $found->actors->count() as int64, $allowed: $found->allowed, $stopped: $found->stopped, $from: $q->from, $problems: $errors));
+        return .ok(TrialResult($strikes: $found->strikes, $scanned: $budget->scanned, $actors: $found->actors->count() as int64, $allowed: $found->allowed, $stopped: $budget->stopped, $from: $q->from, $problems: $errors));
     }
 }

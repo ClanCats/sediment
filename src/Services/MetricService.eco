@@ -7,7 +7,7 @@ use Sediment::Expr::Program;
 use Sediment::Inputs::{MetricChanges, MetricTrial, NewMetric};
 use Sediment::DB::Model::MetricModel;
 use Sediment::Meter::{Changes, MetricError, TrainError, Trainer, Watch, When};
-use Sediment::Query::{Hit, Params, Query, Search};
+use Sediment::Query::{Budget, Hit, Params, Query, Search};
 use Sediment::Types::{Caller, MetricTrialResult, Training};
 
 /**
@@ -16,9 +16,7 @@ use Sediment::Types::{Caller, MetricTrialResult, Training};
 internal class TrialFound
 {
     public int64 $matched = 0;
-    public int64 $scanned = 0;
     public array<Hit> $samples = [];
-    public string $stopped = '';
 }
 
 /**
@@ -56,7 +54,7 @@ public class MetricService
     public function all(const Caller& $c) : result<array<Metric>, nexus::Problem>
     {
         array<Metric> $found = try $this->metrics->find()->readonly()->order(asc: MetricTable::$name)->get();
-        array<int64> $every = try $this->everyService();
+        map<string, int64> $every = try $this->everyService();
         array<Metric> $out = [];
         foreach ($found as $m) {
             if ($this->sees($c, $m, $every)) {
@@ -193,7 +191,7 @@ public class MetricService
         int64 $back = guard Params::span($in->from) else {
             return .error(.invalid([nexus::FieldError('from', 'span', "'{$in->from}' is no span: give a number and s, m, h or d, like 1h")]));
         };
-        if ($back <= 0 || $back > 7 * 86400000000000) {
+        if ($back <= 0 || $back > 7 * Clock::DAY) {
             return .error(.invalid([nexus::FieldError('from', 'range', 'a trial looks back up to 7d')]));
         }
         array<int64> $ids = [];
@@ -215,19 +213,24 @@ public class MetricService
         $q->newest = true;
         $found = TrialFound();
         int64 $limit = $in->limit;
-        int64 $deadline = time::timestamp::now()->unix_secs() + MetricService::SECONDS;
-        Directory $directory = $this->directory;
-        array<string> $errors = try $this->search->stream($q, $c->visible, function[$w, $found, $limit, $deadline, $directory](const Hit& $h) : bool {
-            $found->scanned = $found->scanned + 1;
-            if ($found->scanned >= MetricService::EVENTS) {
-                $found->stopped = 'it read the most events a trial reads';
+        $budget = Budget(MetricService::EVENTS, MetricService::SECONDS);
+        // the names once, not a directory lookup per event
+        map<int64, string> $names = map<int64, string>();
+        array<Service> $all = try $this->directory->all();
+        foreach ($all as const &$s) {
+            $names[$s->id] = $s->name;
+        }
+        array<string> $errors = try $this->search->stream($q, $c->visible, function[$w, $found, $limit, $budget, $names](const Hit& $h) : bool {
+            if (!$budget->step()) {
                 return false;
             }
-            if ($found->scanned % 4096 == 0 && time::timestamp::now()->unix_secs() > $deadline) {
-                $found->stopped = 'it ran out of time';
-                return false;
+            bool $matched = false;
+            if ($names->has($h->service)) {
+                $matched = $w->matches($h->event, $names->get($h->service));
+            } else {
+                $matched = $w->matches($h->event, "{$h->service}");
             }
-            if ($w->matches($h->event, $directory->nameOf($h->service))) {
+            if ($matched) {
                 $found->matched = $found->matched + 1;
                 if (($found->samples->count() as int64) < $limit) {
                     $found->samples[] = Hit($h->service, $h->event->detach());
@@ -235,24 +238,28 @@ public class MetricService
             }
             return true;
         });
-        return .ok(MetricTrialResult($matched: $found->matched, $scanned: $found->scanned, $samples: $found->samples, $from: $q->from, $stopped: $found->stopped, $problems: $errors));
+        return .ok(MetricTrialResult($matched: $found->matched, $scanned: $budget->scanned, $samples: $found->samples, $from: $q->from, $stopped: $budget->stopped, $problems: $errors));
     }
 
     /**
      * Whether `$c` may see `$m`: admins see every metric, others the ones counting only services
-     * they read (`$every` are the ids of all services, which a metric naming none counts).
+     * they read (`$every` are the ids of all services by name; a metric naming none counts them all).
      */
-    public function sees(const Caller& $c, const Metric& $m, const array<int64>& $every) : bool
+    public function sees(const Caller& $c, const Metric& $m, const map<string, int64>& $every) : bool
     {
         if ($c->admin()) {
             return true;
         }
         if ($m->services->empty()) {
-            return $c->seesAll($every);
+            foreach ($every as $name => $id) {
+                if (!$c->sees($id)) {
+                    return false;
+                }
+            }
+            return true;
         }
         foreach ($m->services as const &$name) {
-            Service? $s = $this->directory->named($name);
-            if ($s != null && !$c->sees(($s?->id) ?? 0)) {
+            if ($every->has($name) && !$c->sees($every->get($name))) {
                 return false;
             }
         }
@@ -273,21 +280,22 @@ public class MetricService
         Metric $m = guard $found else {
             return .error(.notFound($what));
         };
-        array<int64> $every = try $this->everyService();
+        map<string, int64> $every = try $this->everyService();
         if (!$this->sees($c, $m, $every)) {
             return .error(.notFound($what));
         }
         return .ok($m);
     }
 
-    private function everyService() : result<array<int64>, nexus::Problem>
+    // the id of every service, by name
+    private function everyService() : result<map<string, int64>, nexus::Problem>
     {
         array<Service> $all = try $this->directory->all();
-        array<int64> $ids = arr::room<int64>($all->count());
+        map<string, int64> $out = map<string, int64>();
         foreach ($all as const &$s) {
-            $ids[] = $s->id;
+            $out[$s->name] = $s->id;
         }
-        return .ok($ids);
+        return .ok($out);
     }
 
     // keeps `$m` after it compiled and when no other metric has its name
