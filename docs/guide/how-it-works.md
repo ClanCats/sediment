@@ -73,6 +73,7 @@ Everything above lives in one folder, `SEDIMENT_DATA` (`/var/lib/sediment` on a 
 | `journal/*.wal` | Accepted batches that are not yet in a published block. Deleted as soon as they are. |
 | `segments/<service>/<id>.seg` | The archive: a header, then self-describing, checksummed blocks. |
 | `segments/<service>/service.json` | The service's name and settings, rewritten on every change. |
+| `guard.sqlite` | [Guard](./guard.md)'s rules, actors, statistics, strikes, bans and allow list. Not part of the catalog, so a rebuild leaves it alone. |
 | `secret.key` | Signs browser sessions. Made at the first start unless `NEXUS_AUTH_KEY` is set. |
 | `LOCK` | Held by the running server, so two servers never share one folder. |
 

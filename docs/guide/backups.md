@@ -22,6 +22,7 @@ That copies the data folder into a new (or empty) folder while the server keeps 
 - every segment it names and the `service.json` files beside them,
 - the journal, so batches not yet in a block are not lost,
 - `secret.key`,
+- a consistent copy of `guard.sqlite`, [Guard](./guard.md)'s rules, bans and statistics, when there is one,
 - and a `manifest.json` with every file's size and checksum.
 
 It prints how many files, segments and bytes it copied. If it exits with `1`, the backup is not complete; most often a segment expired while it ran. Simply run it again.

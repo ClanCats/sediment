@@ -62,7 +62,7 @@ The lowest level sediment writes to its own log (default `info`), and its format
 
 #### SEDIMENT_DATA
 
-The folder that holds everything: the catalog, the journal, the segments and the secret key. Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
+The folder that holds everything: the catalog, the journal, the segments, the secret key and Guard's database. Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
 
 #### SEDIMENT_BLOCK_BYTES
 
@@ -151,6 +151,26 @@ What one search may cost: raw bytes decompressed, and time. Defaults `2147483648
 #### SEDIMENT_TAIL_BYTES
 
 How many raw bytes of recent events the live tail keeps for clients that resume. Default `67108864` (64 MiB).
+
+## Guard
+
+[Guard](./guard.md) runs only for services with an actor attribute. These settings tune it.
+
+#### SEDIMENT_GUARD_FLUSH
+
+How often Guard writes what it counted, and the strikes and bans its rules made. Default `2s`.
+
+#### SEDIMENT_GUARD_QUEUE
+
+The most events that may wait for Guard. Beyond it, Guard skips events (they are stored all the same), so it never holds up ingestion. Default `100000`.
+
+#### SEDIMENT_GUARD_ACTORS
+
+The most actors whose rule windows Guard keeps in memory. The idlest are forgotten first. Default `200000`.
+
+#### SEDIMENT_GUARD_KEEP_DAYS
+
+How many days of daily statistics per actor Guard keeps. Bans and strikes are kept for good. Default `90`.
 
 ## The line intake
 

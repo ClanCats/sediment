@@ -69,6 +69,7 @@ The rest is for dashboards and curiosity:
 - **Storage**: `sediment_codec_blocks` and `sediment_codec_stored_bytes` by codec, `sediment_segments` by state, `sediment_expired_bytes` by reason, `sediment_disk_used_bytes` and `sediment_disk_limit_bytes`.
 - **Compaction**: `sediment_compactions_total`, `sediment_compaction_bytes_total{direction}`.
 - **Queries**: `sediment_queries_total`, `sediment_query_blocks_total{result}` (read or skipped, which shows how much the Bloom filters save), `sediment_query_partial_total`.
+- **Guard**: `sediment_guard_events_total{result}` (seen, unnamed, dropped), `sediment_guard_strikes_total`, `sediment_guard_blocklist_fetches_total{result}` (changed, unchanged). See [Watching Guard](./guard.md#watching-guard).
 - **Live tail**: `sediment_tail_subscribers`.
 - **Line intake** (when it runs): `sediment_intake_*`.
 
