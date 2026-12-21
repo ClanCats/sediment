@@ -21,11 +21,7 @@ public class CreateUser : nexus::Action
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewUser> $in) : result<nexus::Response, nexus::Problem>
     {
-        $role = try Access::role($in->value->role);
-        array<int64> $services = try Access::services($this->directory, $in->value->services);
-        $u = try $this->users->create($in->value->email, $in->value->password, $role, $services);
-        User? $read = try $this->users->byId($u->id);
-        User $back = $read ?? $u;
-        return .ok(nexus::Response(json: Access::json($back, $this->directory), status: 201));
+        User $u = try $this->users->add($in->value);
+        return .ok(nexus::Response(json: Access::json($u, $this->directory), status: 201));
     }
 }

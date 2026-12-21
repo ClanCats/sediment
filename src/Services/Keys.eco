@@ -34,9 +34,57 @@ public class Keys
         };
         $t = nexus::auth::Token(fresh: Users::PREFIX);
         array<string> $scopes = [Keys::SCOPE];
-        $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofService($s->id), $name: $name, $scopes: $scopes, $createdAt: time::timestamp::now());
+        $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofService($s->id), $name: Keys::named($service, $name), $scopes: $scopes, $createdAt: time::timestamp::now());
         try $this->tokens->create($stored);
         return .ok($t->text());
+    }
+
+    /**
+     * The name a new ingest token for `$service` gets when it is given `$name`: the service's when
+     * none is given.
+     */
+    public static function named(const string& $service, const string& $name) : string
+    {
+        if ($name->empty()) {
+            return $service;
+        }
+        return $name;
+    }
+
+    /**
+     * Every ingest token, newest first; only service `$service`'s unless it is 0.
+     */
+    public function list(int64 $service) : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($all as const &$t) {
+            int64 $sid = guard Subject::parse($t->subject)->service() else {
+                continue;
+            };
+            if ($service != 0 && $sid != $service) {
+                continue;
+            }
+            $out[] = $t;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Removes ingest token `$id`, the one it was before; a personal token or a sign-in is no
+     * ingest token and stays.
+     */
+    public function revoke(const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
+    {
+        nexus::auth::StoredToken? $found = try $this->tokens->find($id);
+        nexus::auth::StoredToken $t = guard $found else {
+            return .error(.notFound("token {$id}"));
+        };
+        if (Subject::parse($t->subject)->service() == null) {
+            return .error(.notFound("ingest token {$id}"));
+        }
+        try $this->tokens->remove($id);
+        return .ok($t);
     }
 
     /**

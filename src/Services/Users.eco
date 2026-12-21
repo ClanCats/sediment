@@ -3,6 +3,7 @@ namespace Sediment::Services;
 use std::time;
 use Sediment::Auth::Subject;
 use Sediment::DB::Model::{User, UserRepository, UserService, UserServiceRepository, UserServiceTable, UserTable};
+use Sediment::Inputs::{NewUser, UserChange};
 use Sediment::Types::Role;
 
 /**
@@ -19,6 +20,7 @@ public class Users
     private UserRepository $users;
     private UserServiceRepository $access;
     private TokenService $tokens;
+    private Directory $directory;
     private nexus::auth::Passwords $passwords;
 
     /**
@@ -31,14 +33,99 @@ public class Users
      */
     private nexus::oauth::OAuthStore $oauth;
 
-    public constructor(UserRepository $users, UserServiceRepository $access, TokenService $tokens, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings, nexus::oauth::OAuthStore $oauth)
+    public constructor(UserRepository $users, UserServiceRepository $access, TokenService $tokens, Directory $directory, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings, nexus::oauth::OAuthStore $oauth)
     {
+        $this->directory = $directory;
         $this->oauth = $oauth;
         $this->users = $users;
         $this->access = $access;
         $this->tokens = $tokens;
         $this->passwords = $passwords;
         $this->endings = $endings;
+    }
+
+    /**
+     * A new user from what an admin gave.
+     */
+    public function add(const NewUser& $in) : result<User, nexus::Problem>
+    {
+        Role $role = Role::parse($in->role) ?? Role::reader;
+        array<int64> $services = try $this->ids($in->services);
+        return $this->create($in->email, $in->password, $role, $services);
+    }
+
+    /**
+     * Changes what `$in` gives of user `$id`, for admin `$by`, who may not take away their own
+     * admin role, so there is always one left. A new password signs the user out everywhere.
+     */
+    public function update(const User& $by, int64 $id, const UserChange& $in) : result<User, nexus::Problem>
+    {
+        User? $found = try $this->byId($id);
+        User $u = guard $found else {
+            return .error(.notFound("user {$id}"));
+        };
+        Role $role = Role::parse($in->role ?? '') ?? $u->role();
+        if ($id == $by->id && $role != Role::admin) {
+            return .error(.conflict('you cannot take away your own admin role'));
+        }
+        array<int64> $services = $u->services();
+        if ($in->services != null) {
+            array<string> $names = guard $in->services;
+            array<int64> $ids = try $this->ids($names);
+            $services = $ids;
+        }
+        try $this->setAccess($id, $role, $services);
+        if ($in->password != null) {
+            string $pw = guard $in->password;
+            try $this->setPassword($id, $pw);
+        }
+        User? $read = try $this->byId($id);
+        return .ok($read ?? $u);
+    }
+
+    /**
+     * Deletes user `$id` for admin `$by`, who may not delete themselves.
+     */
+    public function delete(const User& $by, int64 $id) : status<nexus::Problem>
+    {
+        if ($id == $by->id) {
+            return .error(.conflict('you cannot delete yourself'));
+        }
+        User? $found = try $this->byId($id);
+        if ($found == null) {
+            return .error(.notFound("user {$id}"));
+        }
+        return $this->remove($id);
+    }
+
+    /**
+     * The personal tokens of `$u`, newest first: sign-ins, which expire, are not among them.
+     */
+    public function tokensOf(const User& $u) : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->tokens->of(Subject::ofUser($u->id));
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($all as const &$t) {
+            if ($t->expiresAt == null) {
+                $out[] = $t;
+            }
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Revokes token `$id` of `$u`; another user's token is not found here.
+     */
+    public function revokeToken(const User& $u, const string& $id) : status<nexus::Problem>
+    {
+        nexus::auth::StoredToken? $found = try $this->tokens->find($id);
+        nexus::auth::StoredToken $t = guard $found else {
+            return .error(.notFound("token {$id}"));
+        };
+        if ($t->subject != Subject::ofUser($u->id)) {
+            return .error(.notFound("token {$id}"));
+        }
+        return $this->tokens->remove($id);
     }
 
     public function create(const string& $email, const string& $password, Role $role, const array<int64>& $services) : result<User, nexus::Problem>
@@ -202,6 +289,19 @@ public class Users
             'services' => $services,
             'created_at' => $u->createdAt,
         ]);
+    }
+
+    // the ids of the services named `$names`
+    private function ids(const array<string>& $names) : result<array<int64>, nexus::Problem>
+    {
+        array<int64> $out = [];
+        foreach ($names as const &$n) {
+            Service $s = guard $this->directory->named($n) else {
+                return .error(.invalid([nexus::FieldError('services', 'service', "there is no service '{$n}'")]));
+            };
+            $out[] = $s->id;
+        }
+        return .ok($out);
     }
 
     private function existing(int64 $id) : result<User, nexus::Problem>

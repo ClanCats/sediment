@@ -1,8 +1,7 @@
 namespace Sediment::Actions::Guard;
 
 use Sediment::Actions::Admin::TokenJson;
-use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::BlocklistTokens;
 
 
 
@@ -16,9 +15,9 @@ use Sediment::Services::TokenService;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListListTokens : nexus::Action
 {
-    private TokenService $tokens;
+    private BlocklistTokens $tokens;
 
-    public constructor(TokenService $tokens)
+    public constructor(BlocklistTokens $tokens)
     {
         $this->tokens = $tokens;
     }
@@ -28,9 +27,7 @@ public class ListListTokens : nexus::Action
         array<nexus::auth::StoredToken> $all = try $this->tokens->list();
         json::Value $out = json::arr();
         foreach ($all as const &$t) {
-            if (Subject::parse($t->subject)->blocklist()) {
-                $out[] = TokenJson::of($t);
-            }
+            $out[] = TokenJson::of($t);
         }
         return .ok(nexus::Response(json: json::object(['tokens' => $out])));
     }

@@ -2,7 +2,6 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Services::RuleService;
 
-
 /**
  * `DELETE /v1/admin/guard/rules/{id}`: the rule stops; its strikes and bans stay, and its bans are
  * still released on time.
@@ -17,12 +16,8 @@ public class DeleteRule : nexus::Action
         $this->rules = $rules;
     }
 
-    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, int64 $id) : status<nexus::Problem>
     {
-        bool $gone = try $this->rules->remove($id);
-        if (!$gone) {
-            return .error(.notFound("rule {$id}"));
-        }
-        return .ok(nexus::Response::noContent());
+        return $this->rules->remove($id);
     }
 }

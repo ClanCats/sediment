@@ -1,8 +1,7 @@
 namespace Sediment::Actions::Auth;
 
 use Sediment::Actions::Admin::TokenJson;
-use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::Users;
 use Sediment::Types::Caller;
 
 /**
@@ -12,23 +11,19 @@ use Sediment::Types::Caller;
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class ListTokens : nexus::Action
 {
-    private TokenService $tokens;
+    private Users $users;
 
-    public constructor(TokenService $tokens)
+    public constructor(Users $users)
     {
-        $this->tokens = $tokens;
+        $this->users = $users;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        string $me = Subject::ofUser($c->user->id);
-        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        array<nexus::auth::StoredToken> $all = try $this->users->tokensOf($c->user);
         json::Value $out = json::arr();
         foreach ($all as const &$t) {
-            if ($t->subject != $me || $t->expiresAt != null) {
-                continue;
-            }
             $out[] = TokenJson::of($t);
         }
         return .ok(nexus::Response(json: json::object(['tokens' => $out])));

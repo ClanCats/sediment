@@ -23,7 +23,7 @@ public class ReleaseBanTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ReleaseArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        Ban $b = try $this->bans->release($in->id, $in->note, $c->user->id);
+        Ban $b = try $this->bans->release($c->user, $in->id, $in->note);
         return .ok(Shaped::one(Guarded::dated($b->toJson()), 'all', '', Shaper(0), ''));
     }
 }

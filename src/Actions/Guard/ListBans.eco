@@ -1,5 +1,6 @@
 namespace Sediment::Actions::Guard;
 
+use Sediment::Inputs::BanListing;
 use Sediment::Types::BanFilter;
 use Sediment::Services::ActorService;
 
@@ -23,44 +24,11 @@ public class ListBans : nexus::Action
         $this->actors = $actors;
     }
 
-    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, nexus::QueryOf<BanListing> $q) : result<nexus::Response, nexus::Problem>
     {
-        BanFilter $f = try ListBans::filter($payload->request->query);
+        BanFilter $f = BanFilter($q->value->state, $q->value->kind, $q->value->q, $q->value->before, $q->value->limit);
         json::Value $out = try ListBans::page($this->bans, $this->actors, $f);
         return .ok(nexus::Response(json: $out));
-    }
-
-    /**
-     * The filter the query parameters `state`, `kind`, `q`, `before` and `limit` (1 to 1000) say.
-     */
-    public static function filter(const nexus::Query& $p) : result<BanFilter, nexus::Problem>
-    {
-        BanFilter $f = BanFilter();
-        string $state = $p->get('state') ?? 'active';
-        if ($state != 'active' && $state != 'released' && $state != 'all') {
-            return .error(.invalid([nexus::FieldError('state', 'oneOf', 'state is active, released or all')]));
-        }
-        $f->state = $state;
-        $f->kind = $p->get('kind') ?? '';
-        $f->q = string::from(str::trim($p->get('q') ?? ''));
-        string $before = $p->get('before') ?? '';
-        if (!$before->empty()) {
-            int64 $b = guard str::int($before) else {
-                return .error(.invalid([nexus::FieldError('before', 'int', 'before is a ban id')]));
-            };
-            $f->before = $b;
-        }
-        string $limit = $p->get('limit') ?? '';
-        if (!$limit->empty()) {
-            int64 $l = guard str::int($limit) else {
-                return .error(.invalid([nexus::FieldError('limit', 'int', 'limit is 1 to 1000')]));
-            };
-            if ($l < 1 || $l > 1000) {
-                return .error(.invalid([nexus::FieldError('limit', 'range', 'limit is 1 to 1000')]));
-            }
-            $f->limit = $l;
-        }
-        return .ok($f);
     }
 
     /**

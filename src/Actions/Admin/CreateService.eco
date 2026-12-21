@@ -1,5 +1,7 @@
 namespace Sediment::Actions::Admin;
 
+use Sediment::Services::Service;
+use Sediment::Types::ServiceSettings;
 use Sediment::Inputs::NewService;
 use Sediment::Services::Directory;
 
@@ -18,15 +20,7 @@ public class CreateService : nexus::Action
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewService> $in) : result<nexus::Response, nexus::Problem>
     {
-        if ($this->directory->named($in->value->name) != null) {
-            return .error(.conflict("there is a service {$in->value->name} already"));
-        }
-        $s = guard $this->directory->ensure($in->value->name) else ($e) {
-            return match ($e) {
-                .catalog($c) => .error($c),
-                else => .error(.invalid([nexus::FieldError('name', 'name', "{$e}")])),
-            };
-        };
+        Service $s = try $this->directory->create($in->value->name, ServiceSettings($in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind));
         return .ok(nexus::Response(json: $s->toJson(), status: 201));
     }
 }

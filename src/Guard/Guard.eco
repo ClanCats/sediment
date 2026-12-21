@@ -9,7 +9,6 @@ use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
 use Sediment::Metrics::Metrics;
 use Sediment::Services::Directory;
-use Sediment::Services::BanService;
 
 /**
  * One actor's events since the last flush, on their way to `guard_actors`. Times are unix seconds.
@@ -394,7 +393,7 @@ internal class GuardState
             nexus::Logger::process()->warn('guard could not release bans', ['error' => "{$e}"]);
             return;
         };
-        int64 $n = guard BanService($repo, $this->changes)->due($now) else ($e) {
+        int64 $n = guard BanWriter::due($repo, $this->changes, $now) else ($e) {
             nexus::Logger::process()->warn('guard could not release bans', ['error' => "{$e}"]);
             return;
         };
@@ -455,10 +454,10 @@ internal class Flush
     public ActorRepository $actors;
     public ActorDayRepository $days;
     public StrikeRepository $strikes;
-    public BanService $bans;
+    public BanRepository $bans;
     public bool $banned = false;
 
-    public constructor(ActorRepository $actors, ActorDayRepository $days, StrikeRepository $strikes, BanService $bans)
+    public constructor(ActorRepository $actors, ActorDayRepository $days, StrikeRepository $strikes, BanRepository $bans)
     {
         $this->actors = $actors;
         $this->days = $days;
@@ -472,7 +471,7 @@ internal class Flush
         ActorDayRepository $days = try $s->repo<ActorDayRepository>();
         StrikeRepository $strikes = try $s->repo<StrikeRepository>();
         BanRepository $bans = try $s->repo<BanRepository>();
-        return .ok(Flush($actors, $days, $strikes, BanService($bans, $changes)));
+        return .ok(Flush($actors, $days, $strikes, $bans));
     }
 
     public function write(const array<Counted>& $counted, const array<DayCounted>& $days, const array<Verdict>& $verdicts) : status<carbon::Error>
@@ -499,7 +498,7 @@ internal class Flush
         foreach ($verdicts as const &$v) {
             int64? $banId = null;
             if ($v->mode == 'ban') {
-                int64 $id = try $this->bans->struck($v);
+                int64 $id = try BanWriter::struck($this->bans, $v);
                 $banId = $id;
                 $this->banned = true;
             }

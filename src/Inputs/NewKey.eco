@@ -6,9 +6,15 @@ namespace Sediment::Inputs;
 #[nexus::input]
 public struct NewKey
 {
-    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    /**
+     * The service it sends as (list_services); made, with the server's defaults, when there is none of that name.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
     public string $service;
 
+    /**
+     * A name that says where it is used, like `shop-api prod` or `nightly import`; the service's name when empty.
+     */
     #[nexus::rule: { trim: true, max: 100 }]
     public string $name = '';
 }

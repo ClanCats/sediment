@@ -35,6 +35,37 @@ public class BlocklistTokens
     }
 
     /**
+     * Every list token, newest first.
+     */
+    public function list() : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($all as const &$t) {
+            if (Subject::parse($t->subject)->blocklist()) {
+                $out[] = $t;
+            }
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Revokes list token `$id`: whatever fetches the list with it gets 401 from then on. Another
+     * kind of token is not found here.
+     */
+    public function revoke(const string& $id) : status<nexus::Problem>
+    {
+        nexus::auth::StoredToken? $found = try $this->tokens->find($id);
+        nexus::auth::StoredToken $t = guard $found else {
+            return .error(.notFound("list token {$id}"));
+        };
+        if (!Subject::parse($t->subject)->blocklist()) {
+            return .error(.notFound("list token {$id}"));
+        }
+        return $this->tokens->remove($id);
+    }
+
+    /**
      * Whether `$id` is a list token's identity: a list reader's subject with the `blocklist` scope.
      */
     public static function reads(const nexus::auth::Identity& $id) : bool

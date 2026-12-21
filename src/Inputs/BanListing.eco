@@ -1,0 +1,24 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which bans to list, from the query string: `state`, `kind`, `q` (part of a value), `before` (the
+ * `next` of the page before) and `limit`.
+ */
+#[nexus::input]
+public struct BanListing
+{
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['active', 'released', 'all'] }]
+    public string $state = 'active';
+
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    #[nexus::rule: { min: 0 }]
+    public int64 $before = 0;
+
+    #[nexus::rule: { min: 1, max: 1000 }]
+    public int64 $limit = 100;
+}

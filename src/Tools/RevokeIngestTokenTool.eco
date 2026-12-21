@@ -1,8 +1,7 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Admin::RevokeKey;
 use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::Keys;
 use Sediment::Services::Directory;
 use Sediment::Shape::Shaped;
 use Sediment::Inputs::TokenIdArgs;
@@ -13,18 +12,18 @@ use Sediment::Inputs::TokenIdArgs;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeIngestTokenTool : nexus::mcp::Tool
 {
-    private TokenService $tokens;
+    private Keys $keys;
     private Directory $directory;
 
-    public constructor(TokenService $tokens, Directory $directory)
+    public constructor(Keys $keys, Directory $directory)
     {
-        $this->tokens = $tokens;
+        $this->keys = $keys;
         $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload, TokenIdArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        nexus::auth::StoredToken $t = guard RevokeKey::revoke($this->tokens, $in->id) else ($e) {
+        nexus::auth::StoredToken $t = guard $this->keys->revoke($in->id) else ($e) {
             return match ($e) {
                 .notFound($what) => .error(.badRequest("there is no ingest token {$in->id}; list_ingest_tokens names the ids (not the token's text)")),
                 else => .error($e),

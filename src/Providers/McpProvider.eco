@@ -1,16 +1,13 @@
 namespace Sediment::Providers;
 
 use container::Container;
-use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
-use Sediment::Guard::AllowList;
 use Sediment::Services::ActorService;
 
 use Sediment::Services::RuleService;
 use Sediment::Services::BanService;
 use Sediment::Middleware::AdminToolGate;
 use Sediment::Query::Search;
-use Sediment::Services::{Directory, Keys, TokenService, Users};
+use Sediment::Services::{Directory, Keys, StatsService, Users};
 use Sediment::Tail::TailFeed;
 use Sediment::Tools::{BanActorTool, CreateIngestTokenTool, CreateServiceTool, GetActorTool, GetTraceTool, ListActorsTool, ListBansTool, ListGuardRulesTool, ListIngestTokensTool, ListServicesTool, ReleaseBanTool, RevokeIngestTokenTool, SearchLogsTool, ServiceStatsTool, TailRecentTool, TestGuardRuleTool, UpdateServiceTool};
 
@@ -51,9 +48,9 @@ public class McpProvider : nexus::Provider
             ->offer('search_logs', title: 'Search logs', readOnly: true);
         $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>()))
             ->offer('get_trace', title: 'Show a trace', readOnly: true);
-        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<Catalog>()))
+        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<StatsService>()))
             ->offer('list_services', title: 'List services', readOnly: true);
-        $app->bindTool<ServiceStatsTool>((Container $c) => ServiceStatsTool($c->get<Directory>(), $c->get<Catalog>()))
+        $app->bindTool<ServiceStatsTool>((Container $c) => ServiceStatsTool($c->get<Directory>(), $c->get<StatsService>()))
             ->offer('service_stats', title: 'Show a service\'s daily numbers', readOnly: true);
         $app->bindTool<TailRecentTool>((Container $c) => TailRecentTool($c->get<TailFeed>(), $c->get<Directory>()))
             ->offer('tail_recent', title: 'Show the newest events', readOnly: true);
@@ -63,11 +60,11 @@ public class McpProvider : nexus::Provider
             ->offer('create_service', title: 'Create a service', destructive: false);
         $app->bindTool<UpdateServiceTool>((Container $c) => UpdateServiceTool($c->get<Directory>()))
             ->offer('update_service', title: 'Change a service', destructive: false, idempotent: true);
-        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<TokenService>(), $c->get<Directory>()))
+        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('list_ingest_tokens', title: 'List ingest tokens', readOnly: true);
         $app->bindTool<CreateIngestTokenTool>((Container $c) => CreateIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
-        $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<TokenService>(), $c->get<Directory>()))
+        $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
         $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>()))
             ->offer('list_bans', title: 'List Guard bans', readOnly: true);
@@ -77,7 +74,7 @@ public class McpProvider : nexus::Provider
             ->offer('get_actor', title: 'Show why an actor is banned', readOnly: true);
         $app->bindTool<ListGuardRulesTool>((Container $c) => ListGuardRulesTool($c->get<RuleService>()))
             ->offer('list_guard_rules', title: 'List Guard rules', readOnly: true);
-        $app->bindTool<TestGuardRuleTool>((Container $c) => TestGuardRuleTool($c->get<Search>(), $c->get<Directory>(), $c->get<AllowList>(), $c->get<SedimentConfig>()))
+        $app->bindTool<TestGuardRuleTool>((Container $c) => TestGuardRuleTool($c->get<RuleService>()))
             ->offer('test_guard_rule', title: 'Try a Guard rule on stored logs', readOnly: true);
         $app->bindTool<BanActorTool>((Container $c) => BanActorTool($c->get<BanService>()))
             ->offer('ban_actor', title: 'Ban an actor', destructive: false);

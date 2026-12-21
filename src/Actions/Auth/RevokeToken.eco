@@ -1,7 +1,6 @@
 namespace Sediment::Actions::Auth;
 
-use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::Users;
 use Sediment::Types::Caller;
 
 /**
@@ -10,23 +9,16 @@ use Sediment::Types::Caller;
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class RevokeToken : nexus::Action
 {
-    private TokenService $tokens;
+    private Users $users;
 
-    public constructor(TokenService $tokens)
+    public constructor(Users $users)
     {
-        $this->tokens = $tokens;
+        $this->users = $users;
     }
 
-    public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $t = guard $this->tokens->find($id)->or(null) else {
-            return .error(.notFound("token {$id}"));
-        };
-        if ($t->subject != Subject::ofUser($c->user->id)) {
-            return .error(.notFound("token {$id}"));
-        }
-        try $this->tokens->remove($id);
-        return .ok(nexus::Response::noContent());
+        return $this->users->revokeToken($c->user, $id);
     }
 }

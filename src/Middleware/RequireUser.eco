@@ -30,7 +30,7 @@ public class RequireUser : nexus::Middleware
             return $payload->fail($p);
         };
         User $u = guard $found else {
-            return nexus::Response(json: json::object(['error' => 'this token does not belong to a user']), status: 403);
+            return $payload->fail(.forbidden('this token does not belong to a user'));
         };
         array<int64> $visible = [];
         foreach ($this->directory->all()->or([]) as const &$s) {

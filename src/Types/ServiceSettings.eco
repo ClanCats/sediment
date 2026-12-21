@@ -1,0 +1,22 @@
+namespace Sediment::Types;
+
+/**
+ * Settings of a service to change; null leaves one as it is.
+ */
+public struct ServiceSettings
+{
+    public int64? $retentionDays = null;
+    public int64? $quotaBytesDay = null;
+    public json::Value? $redact = null;
+    public string? $filter = null;
+    public string? $actorAttr = null;
+    public string? $actorKind = null;
+
+    /**
+     * Whether it changes nothing.
+     */
+    public const function empty() : bool
+    {
+        return $this->retentionDays == null && $this->quotaBytesDay == null && $this->redact == null && $this->filter == null && $this->actorAttr == null && $this->actorKind == null;
+    }
+}

@@ -20,9 +20,13 @@ public class AllowService
         $this->changes = $changes;
     }
 
-    public function all() : result<array<Allowed>, carbon::Error>
+    /**
+     * The allow list, by kind and value.
+     */
+    public function all() : result<array<Allowed>, nexus::Problem>
     {
-        return $this->allowed->find()->order(asc: AllowedTable::$kind)->order(asc: AllowedTable::$value)->get();
+        array<Allowed> $out = try $this->allowed->find()->readonly()->order(asc: AllowedTable::$kind)->order(asc: AllowedTable::$value)->get();
+        return .ok($out);
     }
 
     /**
@@ -46,12 +50,15 @@ public class AllowService
     }
 
     /**
-     * Takes entry `$id` off the allow list; false when there is none.
+     * Takes entry `$id` off the allow list.
      */
-    public function remove(int64 $id) : result<bool, carbon::Error>
+    public function remove(int64 $id) : status<nexus::Problem>
     {
         uint64 $gone = try $this->allowed->find()->where(AllowedTable::$id == $id)->purge();
+        if ($gone == 0) {
+            return .error(.notFound("allow list entry {$id}"));
+        }
         $this->changes->allowed();
-        return .ok($gone > 0);
+        return .ok;
     }
 }

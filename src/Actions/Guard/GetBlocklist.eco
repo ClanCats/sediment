@@ -30,16 +30,13 @@ public class GetBlocklist : nexus::Action
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        string $kind = $payload->request->query->get('kind') ?? Actors::IP;
-        if (!Actors::kind($kind)) {
-            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
-        }
-        Listed $l = try $this->list->of($kind);
+        Listed $l = try $this->list->of($payload->request->query->get('kind') ?? Actors::IP);
+        string $etag = "\"{$l->tag}\"";
         $this->metrics->blocklistFetches->add(1);
-        if (($payload->request->header('If-None-Match') ?? '') == $l->etag) {
+        if (($payload->request->header('If-None-Match') ?? '') == $etag) {
             $this->metrics->blocklistUnchanged->add(1);
             $r = nexus::Response(304);
-            $r->header('ETag', $l->etag);
+            $r->header('ETag', $etag);
             $r->header('Cache-Control', 'no-cache');
             return .ok($r);
         }
@@ -56,7 +53,7 @@ public class GetBlocklist : nexus::Action
             $r->header('Content-Encoding', 'gzip');
         }
         $r->header('Vary', 'Accept-Encoding');
-        $r->header('ETag', $l->etag);
+        $r->header('ETag', $etag);
         $r->header('Cache-Control', 'no-cache');
         $r->header('X-Sediment-Count', "{$l->count}");
         return .ok($r);

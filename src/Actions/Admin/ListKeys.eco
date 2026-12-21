@@ -1,8 +1,7 @@
 namespace Sediment::Actions::Admin;
 
 use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
-use Sediment::Services::Directory;
+use Sediment::Services::{Directory, Keys};
 
 /**
  * `GET /v1/admin/keys`: every ingest token, with its service.
@@ -10,18 +9,18 @@ use Sediment::Services::Directory;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListKeys : nexus::Action
 {
-    private TokenService $tokens;
+    private Keys $keys;
     private Directory $directory;
 
-    public constructor(TokenService $tokens, Directory $directory)
+    public constructor(Keys $keys, Directory $directory)
     {
-        $this->tokens = $tokens;
+        $this->keys = $keys;
         $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try ListKeys::all($this->tokens, $this->directory, 0);
+        json::Value $out = try ListKeys::all($this->keys, $this->directory, 0);
         return .ok(nexus::Response(json: json::object(['keys' => $out])));
     }
 
@@ -29,17 +28,12 @@ public class ListKeys : nexus::Action
      * Every ingest token, newest first, with its service's name; only service `$service`'s unless
      * it is 0. What `GET /v1/admin/keys` and the MCP tool `list_ingest_tokens` answer.
      */
-    public static function all(TokenService $tokens, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
+    public static function all(Keys $keys, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
     {
-        array<nexus::auth::StoredToken> $all = try $tokens->list();
+        array<nexus::auth::StoredToken> $all = try $keys->list($service);
         json::Value $out = json::arr();
         foreach ($all as const &$t) {
-            int64 $sid = guard Subject::parse($t->subject)->service() else {
-                continue;
-            };
-            if ($service != 0 && $sid != $service) {
-                continue;
-            }
+            int64 $sid = Subject::parse($t->subject)->service() ?? 0;
             json::Value $o = TokenJson::of($t);
             $o['service'] = $directory->nameOf($sid);
             $out[] = $o;

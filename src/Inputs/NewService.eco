@@ -1,11 +1,47 @@
 namespace Sediment::Inputs;
 
 /**
- * A new service.
+ * A new service, and its settings.
  */
 #[nexus::input]
 public struct NewService
 {
-    #[nexus::rule: { trim: true, notBlank: true, max: 64 }]
+    /**
+     * The service's name: 1 to 64 of a-z, 0-9, `.`, `-` and `_`, starting with a letter or digit, like `billing` or `shop-api`. Written in lower case.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
     public string $name;
+
+    /**
+     * Days its events are kept; 0 or none for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send, like `500000000` for 500 MB; 0 or none for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * How hard secrets are kept out of its events before its own rules apply: `off`, `quick` (the default: secret-looking keys) or `heavy` (also tokens inside text).
+     */
+    public string? $filter = null;
+
+    /**
+     * Redaction rules applied before events are stored, `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions.
+     */
+    public json::Value? $redact = null;
+    /**
+     * The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
 }

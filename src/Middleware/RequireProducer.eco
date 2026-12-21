@@ -22,7 +22,7 @@ public class RequireProducer : nexus::Middleware
             return $r;
         };
         int64 $service = guard Keys::serviceOf($id) else {
-            return nexus::Response(json: json::object(['error' => 'only an ingest token may send logs']), status: 403);
+            return $payload->fail(.forbidden('only an ingest token may send logs'));
         };
         $payload->put<Producer>(Producer($service));
         return $next->run($payload);

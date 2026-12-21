@@ -2,7 +2,7 @@ namespace Sediment::Tools;
 
 use Sediment::Services::{Directory, Keys};
 use Sediment::Shape::Shaped;
-use Sediment::Inputs::NewTokenArgs;
+use Sediment::Inputs::NewKey;
 
 /**
  * Makes an ingest token: the credential a producer (an app, sediment-ingest, a logging client) sends its logs with, as exactly one service and able to do nothing else. Makes the service too when there is none of that name. Admins only, and only when the person asks for a token. The answer holds the token's text, shown only this once, with ready commands to send with it.
@@ -19,16 +19,13 @@ public class CreateIngestTokenTool : nexus::mcp::Tool
         $this->directory = $directory;
     }
 
-    public function handle(nexus::Payload& $payload, NewTokenArgs $in) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, NewKey $in) : result<nexus::Response, nexus::Problem>
     {
         if (!Directory::valid($in->service)) {
             return .error(.invalid([nexus::FieldError('service', 'name', 'a service name is 1 to 64 of a-z, 0-9, ".", "-" and "_", starting with a letter or digit, like shop-api')]));
         }
         bool $made = $this->directory->named($in->service) == null;
-        string $name = $in->name;
-        if ($name->empty()) {
-            $name = $in->service;
-        }
+        string $name = Keys::named($in->service, $in->name);
         string $token = try $this->keys->issue($in->service, $name);
         string $origin = $payload->origin();
         json::Value $o = json::object();

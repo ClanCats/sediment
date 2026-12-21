@@ -1,7 +1,6 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::BlocklistTokens;
 
 
 
@@ -15,22 +14,15 @@ use Sediment::Services::TokenService;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeListToken : nexus::Action
 {
-    private TokenService $tokens;
+    private BlocklistTokens $tokens;
 
-    public constructor(TokenService $tokens)
+    public constructor(BlocklistTokens $tokens)
     {
         $this->tokens = $tokens;
     }
 
-    public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
     {
-        $t = guard $this->tokens->find($id)->or(null) else {
-            return .error(.notFound("list token {$id}"));
-        };
-        if (!Subject::parse($t->subject)->blocklist()) {
-            return .error(.notFound("list token {$id}"));
-        }
-        try $this->tokens->remove($id);
-        return .ok(nexus::Response::noContent());
+        return $this->tokens->revoke($id);
     }
 }

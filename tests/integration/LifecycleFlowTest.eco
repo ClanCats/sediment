@@ -245,7 +245,7 @@ test at_the_critical_mark_ingestion_answers_503_until_the_disk_is_under_it_again
 {
     $w = World();
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(96, 100));
-    expect($w->ingest->post('/v1/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('error')?->asStr() ?? '')->is('the disk is full; retry later');
+    expect($w->ingest->post('/v1/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('detail')?->asStr() ?? '')->is('the disk is full; retry later');
     expect($w->api->get('/v1/admin/stats')->status(200)->document()->get('disk_state')?->asStr() ?? '')->is('full');
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(10, 100));
     $w->send('{"events":[{"msg":"room again"}]}');

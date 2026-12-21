@@ -52,13 +52,10 @@ public struct Manage
     }
 
     /**
-     * Service `$s` read back after a change, as a write answers it.
+     * Service `$s`, just written, as a write answers it.
      */
     public static function answer(Directory $directory, const Service& $s, const string& $notes) : result<nexus::Response, nexus::Problem>
     {
-        $now = guard $directory->byId($s->id) else {
-            return .error(.server('the service did not read back'));
-        };
-        return .ok(Shaped::one(Manage::dated($now->toJson()), Views::SERVICE_ONE, '', Shaper(0), $notes));
+        return .ok(Shaped::one(Manage::dated($s->toJson()), Views::SERVICE_ONE, '', Shaper(0), $notes));
     }
 }

@@ -9,6 +9,16 @@ public enum IngestError
      */
     case resourceTooLarge(int64 $events, int64 $size, int64 $limit);
     case bad(string $why);
+
+    /**
+     * The body inflates to more than `$limit` bytes.
+     */
+    case inflatedTooLarge(int64 $limit);
+
+    /**
+     * A `Content-Encoding` other than gzip.
+     */
+    case encoding(string $given);
     case busy;
     case down;
 
@@ -32,6 +42,8 @@ public function from(const Sediment::Ingest::IngestError& $e) : string
         .tooLarge($index, $size, $limit) => "event {$index} is {$size} bytes, more than {$limit}",
         .resourceTooLarge($events, $size, $limit) => "the resource, {$size} bytes on each of {$events} events, comes to more than {$limit}",
         .bad($why) => $why,
+        .inflatedTooLarge($limit) => "the body inflates to more than {$limit} bytes",
+        .encoding($given) => "Content-Encoding '{$given}' is not taken; send gzip or nothing",
         .busy => 'busy',
         .down => 'ingestion is not running',
         .full => 'the disk is full',

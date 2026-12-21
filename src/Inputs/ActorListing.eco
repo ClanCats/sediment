@@ -1,0 +1,24 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which actors to list, from the query string: of a `kind`, whose value holds `q`, sorted by
+ * `last_seen`, `events`, `strikes` or `recent` (their events in the last `days` days).
+ */
+#[nexus::input]
+public struct ActorListing
+{
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['last_seen', 'events', 'strikes', 'recent'] }]
+    public string $sort = 'last_seen';
+
+    #[nexus::rule: { min: 1, max: 90 }]
+    public int64 $days = 1;
+
+    #[nexus::rule: { min: 1, max: 1000 }]
+    public int64 $limit = 100;
+}

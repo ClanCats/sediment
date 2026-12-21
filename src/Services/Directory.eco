@@ -1,5 +1,8 @@
 namespace Sediment::Services;
 
+use Sediment::Types::ServiceSettings;
+use Sediment::Ingest::Redactor;
+use Sediment::Guard::Actors;
 use std::fs;
 use std::thread;
 use std::time;
@@ -224,5 +227,111 @@ public class Directory
     {
         Level $filter = Level::parse($st->text(6) ?? 'quick') ?? Level::quick;
         return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0, $filter, $st->text(7) ?? '', $st->text(8) ?? 'ip');
+    }
+
+    /**
+     * A new service named `$name` with `$settings`, checked before anything is made, so a refused
+     * one leaves no service behind. One of that name already is a conflict.
+     */
+    public function create(const string& $name, const ServiceSettings& $settings) : result<Service, nexus::Problem>
+    {
+        if (!Directory::valid($name)) {
+            return .error(.invalid([nexus::FieldError('name', 'name', 'a service name is 1 to 64 of a-z, 0-9, ".", "-" and "_", starting with a letter or digit, like shop-api')]));
+        }
+        if ($this->named($name) != null) {
+            return .error(.conflict("there is a service {$name} already"));
+        }
+        Service $probe = Service(0, $name);
+        try Directory::apply($probe, $settings);
+        $s = guard $this->ensure($name) else ($e) {
+            return .error(Directory::problem($e));
+        };
+        if ($settings->empty()) {
+            return .ok($s);
+        }
+        try Directory::apply($s, $settings);
+        try $this->update($s);
+        return .ok($this->byId($s->id) ?? $s);
+    }
+
+    /**
+     * Changes service `$name` as `$settings` say.
+     */
+    public function change(const string& $name, const ServiceSettings& $settings) : result<Service, nexus::Problem>
+    {
+        Service $s = guard $this->named($name) else {
+            return .error(.notFound("service {$name}"));
+        };
+        try Directory::apply($s, $settings);
+        try $this->update($s);
+        return .ok($this->byId($s->id) ?? $s);
+    }
+
+    /**
+     * What `$e` is for a client: a name it gave that does not fit, or the catalog's problem.
+     */
+    public static function problem(const DirectoryError& $e) : nexus::Problem
+    {
+        return match ($e) {
+            .catalog($c) => nexus::Problem::from($c),
+            else => .invalid([nexus::FieldError('name', 'name', "{$e}")]),
+        };
+    }
+
+    /**
+     * Sets on `$s` what `$to` changes, each setting checked.
+     */
+    public static function apply(Service& $s, const ServiceSettings& $to) : status<nexus::Problem>
+    {
+        int64? $retentionDays = $to->retentionDays;
+        int64? $quotaBytesDay = $to->quotaBytesDay;
+        json::Value? $redact = $to->redact;
+        string? $filter = $to->filter;
+        string? $actorAttr = $to->actorAttr;
+        string? $actorKind = $to->actorKind;
+        if ($retentionDays != null) {
+            int64 $days = guard $retentionDays;
+            if ($days < 0 || $days > 36500) {
+                return .error(.invalid([nexus::FieldError('retention_days', 'range', 'retention is 0 (the default) to 36500 days')]));
+            }
+            $s->retentionDays = $days;
+        }
+        if ($quotaBytesDay != null) {
+            int64 $quota = guard $quotaBytesDay;
+            if ($quota < 0) {
+                return .error(.invalid([nexus::FieldError('quota_bytes_day', 'range', 'a quota is 0 (none) or more bytes')]));
+            }
+            $s->quotaBytesDay = $quota;
+        }
+        if ($redact != null) {
+            json::Value $rules = guard $redact;
+            string $text = json::dump($rules);
+            guard Redactor::compile($text) else ($why) {
+                return .error(.invalid([nexus::FieldError('redact', 'pattern', "{$why}")]));
+            };
+            $s->redact = $text;
+        }
+        if ($filter != null) {
+            string $wanted = guard $filter;
+            Level $level = guard Level::parse($wanted) else {
+                return .error(.invalid([nexus::FieldError('filter', 'level', 'the filter level is off, quick or heavy')]));
+            };
+            $s->filter = $level;
+        }
+        if ($actorAttr != null) {
+            string $attr = string::from(str::trim($actorAttr ?? ''));
+            if ($attr->size() > 200) {
+                return .error(.invalid([nexus::FieldError('actor_attr', 'max', 'an actor attribute is at most 200 bytes')]));
+            }
+            $s->actorAttr = $attr;
+        }
+        if ($actorKind != null) {
+            string $kind = string::from(str::trim($actorKind ?? ''));
+            if (!Actors::kind($kind)) {
+                return .error(.invalid([nexus::FieldError('actor_kind', 'kind', Actors::KIND_RULE)]));
+            }
+            $s->actorKind = $kind;
+        }
+        return .ok();
     }
 }

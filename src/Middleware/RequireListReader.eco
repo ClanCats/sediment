@@ -31,10 +31,10 @@ public class RequireListReader : nexus::Middleware
             return $payload->fail($p);
         };
         User $u = guard $found else {
-            return nexus::Response(json: json::object(['error' => 'only a list token or an admin may read the blocklist']), status: 403);
+            return $payload->fail(.forbidden('only a list token or an admin may read the blocklist'));
         };
         if (!$u->admin()) {
-            return nexus::Response(json: json::object(['error' => 'only a list token or an admin may read the blocklist']), status: 403);
+            return $payload->fail(.forbidden('only a list token or an admin may read the blocklist'));
         }
         return $next->run($payload);
     }

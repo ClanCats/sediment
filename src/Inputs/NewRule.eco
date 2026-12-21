@@ -26,6 +26,7 @@ public struct NewRule
     /**
      * The services it looks at; every service whose actors are of its kind when empty.
      */
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
     public array<string> $services = [];
 
     /**

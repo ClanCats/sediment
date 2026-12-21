@@ -26,12 +26,6 @@ public class ListActorsTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, ActorsArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        if ($in->sort != 'last_seen' && $in->sort != 'events' && $in->sort != 'strikes' && $in->sort != 'recent') {
-            return .error(.invalid([nexus::FieldError('sort', 'oneOf', 'sort is last_seen, events, strikes or recent')]));
-        }
-        if ($in->days < 1 || $in->days > 90) {
-            return .error(.invalid([nexus::FieldError('days', 'range', 'days is 1 to 90')]));
-        }
         ActorFilter $f = ActorFilter($in->kind, $in->q, $in->sort, $in->days, $in->limit);
         json::Value $rows = try $this->actors->list($f);
         if (Shaped::wantsJson($in->format, $in->fields)) {

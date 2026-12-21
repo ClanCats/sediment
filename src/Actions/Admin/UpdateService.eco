@@ -1,5 +1,7 @@
 namespace Sediment::Actions::Admin;
 
+use Sediment::Services::Service;
+use Sediment::Types::ServiceSettings;
 use Sediment::Inputs::ServiceChange;
 use Sediment::Services::Directory;
 
@@ -21,14 +23,7 @@ public class UpdateService : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
     {
-        $s = guard $this->directory->named($name) else {
-            return .error(.notFound("service {$name}"));
-        };
-        try ServiceEdit::apply($s, $in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind);
-        try $this->directory->update($s);
-        $now = guard $this->directory->byId($s->id) else {
-            return .error(.server('the service did not read back'));
-        };
-        return .ok(nexus::Response(json: $now->toJson()));
+        Service $s = try $this->directory->change($name, ServiceSettings($in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind));
+        return .ok(nexus::Response(json: $s->toJson()));
     }
 }

@@ -1,7 +1,6 @@
 namespace Sediment::Actions::Admin;
 
 use std::fs;
-use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
 use Sediment::Intake::IntakeStats;
@@ -10,7 +9,9 @@ use Sediment::Lifecycle::{Compacted, Usage};
 use Sediment::Native::Space;
 use Sediment::Pipeline::Engine;
 use Sediment::Query::Render;
+use Sediment::Services::StatsService;
 use Sediment::Tail::TailFeed;
+use Sediment::Types::{Tally, Volume};
 
 /**
  * `GET /v1/admin/stats`: the server's own state: whether the write path runs, the journal's
@@ -20,16 +21,16 @@ use Sediment::Tail::TailFeed;
 public class Stats : nexus::Action
 {
     private Engine $engine;
-    private Catalog $catalog;
+    private StatsService $stats;
     private TailFeed $tail;
     private Metrics $metrics;
     private SedimentConfig $config;
 
-    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    public constructor(Engine $engine, StatsService $stats, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
     {
         $this->metrics = $metrics;
         $this->engine = $engine;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
         $this->tail = $tail;
         $this->config = $config;
     }
@@ -41,48 +42,39 @@ public class Stats : nexus::Action
         $o['fault'] = $this->engine->fault()->tripped();
         $o['journal_queue'] = $this->engine->journal()?->depth() ?? 0;
         $o['journal_queue_limit'] = $this->config->journalQueue;
-        array<sqlite::Value> $none = [];
-        // the running totals the publishing keeps, not a pass over every block; stored bytes are
-        // whole blocks on disk: header, payload and Bloom filter
-        $st = try $this->catalog->select('SELECT COALESCE(SUM(blocks), 0), COALESCE(SUM(events), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes), 0), MAX(last_seq) FROM service_totals', $none);
-        try Catalog::next($st);
-        int64 $raw = $st->int(2) ?? 0;
-        int64 $stored = $st->int(3) ?? 0;
-        $o['blocks'] = $st->int(0) ?? 0;
-        $o['events'] = $st->int(1) ?? 0;
-        $o['raw_bytes'] = $raw;
-        $o['stored_bytes'] = $stored;
-        $o['ratio'] = Render::ratio($raw, $stored);
-        $o['published_seq'] = $st->int(4) ?? 0;
+        Volume $t = try $this->stats->total();
+        $o['blocks'] = $t->blocks;
+        $o['events'] = $t->events;
+        $o['raw_bytes'] = $t->raw;
+        $o['stored_bytes'] = $t->stored;
+        $o['ratio'] = Render::ratio($t->raw, $t->stored);
+        $o['published_seq'] = $t->lastSeq;
         // how each codec does: its share of the blocks and its ratio
         json::Value $codecs = json::arr();
-        $cs = try $this->catalog->select('SELECT codec, blocks, raw_bytes, stored_bytes FROM codec_totals ORDER BY codec', $none);
-        while (true) {
-            bool $row = try Catalog::next($cs);
-            if (!$row) {
-                break;
-            }
-            int64 $craw = $cs->int(2) ?? 0;
-            int64 $cstored = $cs->int(3) ?? 0;
-            $codecs[] = json::object(['codec' => $cs->int(0) ?? 0, 'blocks' => $cs->int(1) ?? 0, 'raw_bytes' => $craw, 'stored_bytes' => $cstored, 'ratio' => Render::ratio($craw, $cstored)]);
+        array<Tally> $rows1 = try $this->stats->codecs();
+        foreach ($rows1 as const &$c) {
+            $codecs[] = json::object(['codec' => str::int($c->label) ?? 0, 'blocks' => $c->count, 'raw_bytes' => $c->raw, 'stored_bytes' => $c->stored, 'ratio' => Render::ratio($c->raw, $c->stored)]);
         }
         $o['codecs'] = $codecs;
         // what was let go of in the last 30 days, by why
         json::Value $expired = json::arr();
-        array<sqlite::Value> $since = [.int(Clock::now() / 1000000000 - 30 * 86400)];
-        $ex = try $this->catalog->select('SELECT reason, COUNT(*), COALESCE(SUM(events), 0), COALESCE(SUM(stored_bytes), 0) FROM expired WHERE at >= ? GROUP BY reason ORDER BY reason', $since);
-        while (true) {
-            bool $row = try Catalog::next($ex);
-            if (!$row) {
-                break;
-            }
-            $expired[] = json::object(['reason' => $ex->text(0) ?? '', 'segments' => $ex->int(1) ?? 0, 'events' => $ex->int(2) ?? 0, 'stored_bytes' => $ex->int(3) ?? 0]);
+        array<Tally> $rows2 = try $this->stats->expired(Clock::now() / 1000000000 - 30 * 86400);
+        foreach ($rows2 as const &$e) {
+            $expired[] = json::object(['reason' => $e->label, 'segments' => $e->count, 'events' => $e->events, 'stored_bytes' => $e->stored]);
         }
         $o['expired_30d'] = $expired;
-        int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state IN (\'open\', \'sealed\')', $none)->or(null);
-        $o['segments'] = $segments ?? 0;
-        int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
-        $o['damaged_segments'] = $damaged ?? 0;
+        int64 $segments = 0;
+        int64 $damaged = 0;
+        array<Tally> $rows3 = try $this->stats->segments();
+        foreach ($rows3 as const &$g) {
+            if ($g->label == 'open' || $g->label == 'sealed') {
+                $segments = $segments + $g->count;
+            } else if ($g->label == 'damaged') {
+                $damaged = $g->count;
+            }
+        }
+        $o['segments'] = $segments;
+        $o['damaged_segments'] = $damaged;
         // what the disk guard last saw: sediment's own bytes against DISK_BUDGET, or the file
         // system's, and what it did about it
         Usage $u = $this->engine->pressure()->usage();

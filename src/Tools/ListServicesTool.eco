@@ -1,7 +1,7 @@
 namespace Sediment::Tools;
 
+use Sediment::Services::StatsService;
 use Sediment::Actions::Services::ListServices;
-use Sediment::Catalog::Catalog;
 use Sediment::Types::Caller;
 use Sediment::Services::Directory;
 use Sediment::Shape::{Shaped, Shaper, Views};
@@ -14,18 +14,18 @@ use Sediment::Inputs::ServicesArgs;
 public class ListServicesTool : nexus::mcp::Tool
 {
     private Directory $directory;
-    private Catalog $catalog;
+    private StatsService $stats;
 
-    public constructor(Directory $directory, Catalog $catalog)
+    public constructor(Directory $directory, StatsService $stats)
     {
         $this->directory = $directory;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
     }
 
     public function handle(nexus::Payload& $payload, ServicesArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ListServices::list($this->directory, $this->catalog, $c);
+        $out = try ListServices::list($this->directory, $this->stats, $c);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['services' => $out])));
         }

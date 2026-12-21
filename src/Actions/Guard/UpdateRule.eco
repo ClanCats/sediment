@@ -1,10 +1,8 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Services::RuleService;
-
 use Sediment::DB::Model::Rule;
 use Sediment::Inputs::RuleChanges;
-use Sediment::Services::Directory;
+use Sediment::Services::RuleService;
 
 /**
  * `PATCH /v1/admin/guard/rules/{id}`: only what is given changes. Bans it made keep their release
@@ -14,61 +12,15 @@ use Sediment::Services::Directory;
 public class UpdateRule : nexus::Action
 {
     private RuleService $rules;
-    private Directory $directory;
 
-    public constructor(RuleService $rules, Directory $directory)
+    public constructor(RuleService $rules)
     {
         $this->rules = $rules;
-        $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<RuleChanges> $in) : result<nexus::Response, nexus::Problem>
     {
-        Rule? $found = try $this->rules->get($id);
-        Rule $r = guard $found else {
-            return .error(.notFound("rule {$id}"));
-        };
-        try UpdateRule::apply($this->directory, $r, $in->value);
-        try $this->rules->save($r);
+        Rule $r = try $this->rules->update($id, $in->value);
         return .ok(nexus::Response(json: $r->toJson()));
-    }
-
-    public static function apply(Directory $directory, Rule $r, const RuleChanges& $in) : status<nexus::Problem>
-    {
-        if ($in->name != null) {
-            $r->name = $in->name ?? '';
-        }
-        if ($in->when != null) {
-            $r->expr = $in->when ?? '';
-        }
-        if ($in->within != null) {
-            int64 $w = try RuleForm::window($in->within);
-            $r->withinSecs = $w;
-        }
-        if ($in->unless != null) {
-            $r->unlessExpr = $in->unless ?? '';
-        }
-        if ($in->kind != null) {
-            $r->kind = $in->kind ?? '';
-        }
-        if ($in->services != null) {
-            array<string> $names = guard $in->services;
-            try RuleForm::services($directory, $names);
-            $r->services = $names;
-        }
-        if ($in->mode != null) {
-            $r->mode = $in->mode ?? '';
-        }
-        if ($in->releaseAfter != null) {
-            int64? $release = try RuleForm::release($in->releaseAfter ?? '');
-            $r->releaseAfter = $release;
-        }
-        if ($in->enabled != null) {
-            $r->enabled = $in->enabled ?? true;
-        }
-        if ($in->note != null) {
-            $r->note = $in->note ?? '';
-        }
-        return .ok;
     }
 }

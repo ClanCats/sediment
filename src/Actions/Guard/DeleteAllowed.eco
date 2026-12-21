@@ -15,12 +15,8 @@ public class DeleteAllowed : nexus::Action
         $this->allow = $allow;
     }
 
-    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, int64 $id) : status<nexus::Problem>
     {
-        bool $gone = try $this->allow->remove($id);
-        if (!$gone) {
-            return .error(.notFound("allow list entry {$id}"));
-        }
-        return .ok(nexus::Response::noContent());
+        return $this->allow->remove($id);
     }
 }

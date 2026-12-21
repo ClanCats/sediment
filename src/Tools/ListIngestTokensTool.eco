@@ -1,7 +1,7 @@
 namespace Sediment::Tools;
 
 use Sediment::Actions::Admin::ListKeys;
-use Sediment::Services::TokenService;
+use Sediment::Services::Keys;
 use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Shape::{Shaped, Shaper, Views};
@@ -13,12 +13,12 @@ use Sediment::Inputs::TokensArgs;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListIngestTokensTool : nexus::mcp::Tool
 {
-    private TokenService $tokens;
+    private Keys $keys;
     private Directory $directory;
 
-    public constructor(TokenService $tokens, Directory $directory)
+    public constructor(Keys $keys, Directory $directory)
     {
-        $this->tokens = $tokens;
+        $this->keys = $keys;
         $this->directory = $directory;
     }
 
@@ -30,7 +30,7 @@ public class ListIngestTokensTool : nexus::mcp::Tool
             Service $s = try Manage::service($this->directory, $c, $in->service);
             $service = $s->id;
         }
-        json::Value $rows = try ListKeys::all($this->tokens, $this->directory, $service);
+        json::Value $rows = try ListKeys::all($this->keys, $this->directory, $service);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['keys' => $rows])));
         }

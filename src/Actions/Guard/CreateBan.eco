@@ -4,7 +4,6 @@ use Sediment::Services::BanService;
 use Sediment::DB::Model::Ban;
 use Sediment::Inputs::NewBan;
 use Sediment::Types::Caller;
-use Sediment::Guard::Spans;
 
 /**
  * `POST /v1/admin/guard/bans`: bans an actor, or a range of addresses, by hand. `release_after`
@@ -23,8 +22,7 @@ public class CreateBan : nexus::Action
     public function handle(nexus::Payload& $payload, nexus::Body<NewBan> $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        int64? $after = try Spans::secs('release_after', $in->value->releaseAfter);
-        Ban $b = try $this->bans->ban($in->value->kind, $in->value->value, $in->value->note, $after, $c->user->id);
+        Ban $b = try $this->bans->ban($c->user, $in->value->kind, $in->value->value, $in->value->note, $in->value->releaseAfter);
         return .ok(nexus::Response(json: $b->toJson(), status: 201));
     }
 }

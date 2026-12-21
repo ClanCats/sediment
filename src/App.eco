@@ -18,7 +18,7 @@ use Sediment::Services::BlocklistService;
 
 use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::DB::Model::{UserRepository, UserServiceRepository};
-use Sediment::Services::{Directory, Keys, TokenService, Users};
+use Sediment::Services::{Directory, Keys, StatsService, TokenService, Users};
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
@@ -65,6 +65,7 @@ public class App : nexus::Extension
         $directory = Directory($catalog, $data);
         $s->bind<Catalog>(put: $catalog);
         $s->bind<Directory>(put: $directory);
+        $s->bind<StatsService>(put: StatsService($catalog));
         $app->bind<TokenService>(scoped: (Container $c) => TokenService($c->get<carbon::Session>()));
         $app->bind<Keys>(scoped: (Container $c) => Keys($c->get<Directory>(), $c->get<TokenService>()));
         // the queries reading blocks, which retired segments' files wait for
@@ -111,7 +112,7 @@ public class App : nexus::Extension
         }
         $app->bindRepository<UserRepository>();
         $app->bindRepository<UserServiceRepository>();
-        $app->bind<Users>(scoped: (Container $c) => Users($c->get<UserRepository>(), $c->get<UserServiceRepository>(), $c->get<TokenService>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>(), $c->get<nexus::oauth::OAuthStore>()));
+        $app->bind<Users>(scoped: (Container $c) => Users($c->get<UserRepository>(), $c->get<UserServiceRepository>(), $c->get<TokenService>(), $c->get<Directory>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>(), $c->get<nexus::oauth::OAuthStore>()));
         foreach ($this->providers() as const &$p) {
             $app->register($p);
         }

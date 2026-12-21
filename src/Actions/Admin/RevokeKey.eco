@@ -1,7 +1,6 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Auth::Subject;
-use Sediment::Services::TokenService;
+use Sediment::Services::Keys;
 
 /**
  * `DELETE /v1/admin/keys/{id}`: the producer using it gets 401 from its next batch.
@@ -9,32 +8,16 @@ use Sediment::Services::TokenService;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeKey : nexus::Action
 {
-    private TokenService $tokens;
+    private Keys $keys;
 
-    public constructor(TokenService $tokens)
+    public constructor(Keys $keys)
     {
-        $this->tokens = $tokens;
+        $this->keys = $keys;
     }
 
-    public function handle(nexus::Payload& $payload, string $id) : result<nexus::Response, nexus::Problem>
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
     {
-        try RevokeKey::revoke($this->tokens, $id);
-        return .ok(nexus::Response::noContent());
-    }
-
-    /**
-     * Removes ingest token `$id`, the one it was before; a personal token or a sign-in is no
-     * ingest token and stays.
-     */
-    public static function revoke(TokenService $tokens, const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
-    {
-        $t = guard $tokens->find($id)->or(null) else {
-            return .error(.notFound("token {$id}"));
-        };
-        if (Subject::parse($t->subject)->service() == null) {
-            return .error(.notFound("ingest token {$id}"));
-        }
-        try $tokens->remove($id);
-        return .ok($t);
+        try $this->keys->revoke($id);
+        return .ok;
     }
 }

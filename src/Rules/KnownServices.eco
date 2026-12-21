@@ -1,0 +1,26 @@
+namespace Sediment::Rules;
+
+use Sediment::Services::Directory;
+
+/**
+ * Service names that all name a service this server has.
+ */
+public class KnownServices : nexus::Rule<array<string>>
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function check(const array<string>& $names, nexus::Check $v) : void
+    {
+        foreach ($names as const &$n) {
+            if ($this->directory->named($n) == null) {
+                $v->fail('service', "there is no service {$n}");
+                return;
+            }
+        }
+    }
+}

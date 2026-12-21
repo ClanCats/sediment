@@ -18,6 +18,7 @@ public struct RuleTrial
     #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
     public string $kind = 'ip';
 
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
     public array<string> $services = [];
 
     /**
@@ -29,5 +30,6 @@ public struct RuleTrial
     /**
      * The most strikes to answer, 1 to 500.
      */
+    #[nexus::rule: { min: 1, max: 500 }]
     public int64 $limit = 200;
 }

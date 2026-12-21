@@ -13,7 +13,7 @@ use Sediment::Middleware::{RequireAdmin, RequireUser};
 use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
-use Sediment::Services::{Directory, Users};
+use Sediment::Services::{Directory, StatsService, Users};
 
 /**
  * Signing in, and reading logs.
@@ -36,9 +36,9 @@ public class QueryProvider : nexus::Provider
             ->route([.get], '/v1/events');
         $app->bindAction<Export>((Container $c) => Export($c->get<Search>(), $c->get<Directory>()))
             ->route([.get], '/v1/export');
-        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<Catalog>()))
+        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<StatsService>()))
             ->route([.get], '/v1/services');
-        $app->bindAction<ListInstances>((Container $c) => ListInstances($c->get<Directory>(), $c->get<Catalog>()))
+        $app->bindAction<ListInstances>((Container $c) => ListInstances($c->get<Directory>(), $c->get<StatsService>()))
             ->route([.get], '/v1/instances');
         $app->bindAction<Tail>((Container $c) => Tail($c->get<TailFeed>(), $c->get<Directory>()))
             ->route([.get], '/v1/tail');

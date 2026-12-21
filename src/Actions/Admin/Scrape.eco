@@ -1,13 +1,13 @@
 namespace Sediment::Actions::Admin;
 
-use std::fs;
-use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Intake::IntakeStats;
-use Sediment::Lifecycle::{Compactor, Fill};
+use Sediment::Lifecycle::Compactor;
 use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
+use Sediment::Services::{Directory, Service, StatsService};
 use Sediment::Tail::TailFeed;
+use Sediment::Types::{Tally, Volume};
 
 /**
  * `GET /metrics`: the server's counters and gauges in Prometheus' text format, for an admin token
@@ -18,15 +18,17 @@ use Sediment::Tail::TailFeed;
 public class Scrape : nexus::Action
 {
     private Engine $engine;
-    private Catalog $catalog;
+    private StatsService $stats;
+    private Directory $directory;
     private TailFeed $tail;
     private Metrics $metrics;
     private SedimentConfig $config;
 
-    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    public constructor(Engine $engine, StatsService $stats, Directory $directory, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
     {
         $this->engine = $engine;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
+        $this->directory = $directory;
         $this->tail = $tail;
         $this->metrics = $metrics;
         $this->config = $config;
@@ -59,53 +61,41 @@ public class Scrape : nexus::Action
         $out->head('sediment_journal_queue_limit', 'Batches that may wait before ingestion answers 503.', 'gauge');
         $out->line('sediment_journal_queue_limit', '', $this->config->journalQueue);
 
-        array<sqlite::Value> $none = [];
         $out->head('sediment_events', 'Events stored, by service.', 'gauge');
         $out->head('sediment_raw_bytes', 'Bytes stored as codec 1 frames would be, by service.', 'gauge');
         $out->head('sediment_stored_bytes', 'Bytes on disk in blocks, by service.', 'gauge');
         $out->head('sediment_published_seq', 'The last seq published, by service.', 'gauge');
-        $st = try $this->catalog->select('SELECT v.name, t.events, t.raw_bytes, t.stored_bytes, t.last_seq FROM service_totals t JOIN services v ON v.id = t.service_id ORDER BY v.name', $none);
-        while (true) {
-            bool $row = try Catalog::next($st);
-            if (!$row) {
-                break;
+        map<int64, Volume> $volumes = try $this->stats->volumes();
+        array<Service> $rows4 = try $this->directory->all();
+        foreach ($rows4 as const &$s) {
+            if (!$volumes->has($s->id)) {
+                continue;
             }
-            string $name = Prom::escape($st->text(0) ?? '');
+            Volume $v = $volumes->get($s->id);
+            string $name = Prom::escape($s->name);
             string $label = "service=\"{$name}\"";
-            $out->line('sediment_events', $label, $st->int(1) ?? 0);
-            $out->line('sediment_raw_bytes', $label, $st->int(2) ?? 0);
-            $out->line('sediment_stored_bytes', $label, $st->int(3) ?? 0);
-            $out->line('sediment_published_seq', $label, $st->int(4) ?? 0);
+            $out->line('sediment_events', $label, $v->events);
+            $out->line('sediment_raw_bytes', $label, $v->raw);
+            $out->line('sediment_stored_bytes', $label, $v->stored);
+            $out->line('sediment_published_seq', $label, $v->lastSeq);
         }
         $out->head('sediment_codec_blocks', 'Blocks stored, by codec (0 raw frames, 1 frames + zstd, 2 columns + zstd).', 'gauge');
         $out->head('sediment_codec_stored_bytes', 'Bytes on disk in blocks, by codec.', 'gauge');
-        $cs = try $this->catalog->select('SELECT codec, blocks, stored_bytes FROM codec_totals ORDER BY codec', $none);
-        while (true) {
-            bool $row = try Catalog::next($cs);
-            if (!$row) {
-                break;
-            }
-            string $label = "codec=\"{$cs->int(0) ?? 0}\"";
-            $out->line('sediment_codec_blocks', $label, $cs->int(1) ?? 0);
-            $out->line('sediment_codec_stored_bytes', $label, $cs->int(2) ?? 0);
+        array<Tally> $rows5 = try $this->stats->codecs();
+        foreach ($rows5 as const &$c) {
+            string $label = "codec=\"{$c->label}\"";
+            $out->line('sediment_codec_blocks', $label, $c->count);
+            $out->line('sediment_codec_stored_bytes', $label, $c->stored);
         }
         $out->head('sediment_segments', 'Segments, by state.', 'gauge');
-        $sg = try $this->catalog->select('SELECT state, COUNT(*) FROM segments GROUP BY state ORDER BY state', $none);
-        while (true) {
-            bool $row = try Catalog::next($sg);
-            if (!$row) {
-                break;
-            }
-            $out->line('sediment_segments', "state=\"{$sg->text(0) ?? ''}\"", $sg->int(1) ?? 0);
+        array<Tally> $rows6 = try $this->stats->segments();
+        foreach ($rows6 as const &$g) {
+            $out->line('sediment_segments', "state=\"{$g->label}\"", $g->count);
         }
         $out->head('sediment_expired_bytes', 'Bytes let go of, ever, by reason (compacted ones were rewritten, not lost).', 'gauge');
-        $ex = try $this->catalog->select('SELECT reason, SUM(stored_bytes) FROM expired GROUP BY reason ORDER BY reason', $none);
-        while (true) {
-            bool $row = try Catalog::next($ex);
-            if (!$row) {
-                break;
-            }
-            $out->line('sediment_expired_bytes', "reason=\"{$ex->text(0) ?? ''}\"", $ex->int(1) ?? 0);
+        array<Tally> $rows7 = try $this->stats->expired(0);
+        foreach ($rows7 as const &$e) {
+            $out->line('sediment_expired_bytes', "reason=\"{$e->label}\"", $e->stored);
         }
 
         $pressure = $this->engine->pressure();

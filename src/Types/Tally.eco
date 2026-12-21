@@ -1,0 +1,14 @@
+namespace Sediment::Types;
+
+/**
+ * A count and the bytes and events behind it, under a label: a codec's blocks, the segments of a
+ * state, what was let go of for a reason.
+ */
+public struct Tally
+{
+    public string $label;
+    public int64 $count = 0;
+    public int64 $events = 0;
+    public int64 $raw = 0;
+    public int64 $stored = 0;
+}

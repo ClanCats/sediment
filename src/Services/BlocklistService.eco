@@ -4,7 +4,7 @@ use std::thread;
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Native::Gzip;
 use Sediment::Services::BanService;
-use Sediment::Guard::Changes;
+use Sediment::Guard::{Actors, Changes};
 use Sediment::Guard::Listed;
 
 /**
@@ -30,6 +30,9 @@ public class BlocklistService
      */
     public function of(const string& $kind) : result<Listed, nexus::Problem>
     {
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
         int64 $version = $this->changes->bans();
         {
             $held = $this->built->lock();
@@ -47,7 +50,7 @@ public class BlocklistService
         string $packed = Gzip::deflate($text, 6)->or('');
         string $sum = crypto::hex(crypto::sha256($text));
         string $tag = $sum->sub(0, 16)->clone();
-        Listed $l = Listed($version, $text, $packed, "\"{$tag}\"", $values->count() as int64);
+        Listed $l = Listed($version, $text, $packed, $tag, $values->count() as int64);
         $held = $this->built->lock();
         $held->value[$kind] = $l;
         return .ok($l);

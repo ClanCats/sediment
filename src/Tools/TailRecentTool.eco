@@ -1,6 +1,5 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Tail::Tail;
 use Sediment::Types::Caller;
 use Sediment::Query::{Hit, Params, Render};
 use Sediment::Services::Directory;
@@ -33,7 +32,8 @@ public class TailRecentTool : nexus::mcp::Tool
         SearchLogsTool::put($p, 'trace', $in->trace);
         SearchLogsTool::put($p, 'instance', $in->instance);
         try ServiceNames::check($this->directory, $c, $in->service);
-        $f = try Tail::filter($p, $this->directory, $c);
+        $q = try Params::query($p, $this->directory);
+        $f = try Filter::of($q, $c);
         array<Hit> $hits = $this->feed->recent($f, Params::clamp($in->limit, 1, 500));
         json::Value $events = json::arr();
         foreach ($hits as const &$h) {

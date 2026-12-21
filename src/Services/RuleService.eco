@@ -2,39 +2,169 @@ namespace Sediment::Services;
 
 use std::time;
 use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
-use Sediment::Guard::Changes;
-use Sediment::Guard::RuleBook;
+use Sediment::Guard::{AllowList, Changes, RuleBook, Spans, Trial};
+use Sediment::Inputs::{NewRule, RuleChanges, RuleTrial};
+use Sediment::Query::{Params, Search};
 
 /**
  * Keeping rules: each is compiled before it is kept, so one that does not compile is refused with
- * the place it goes wrong and never reaches Guard.
+ * the place it goes wrong and never reaches Guard. And trying one on the events already stored.
  */
 public class RuleService
 {
+    /**
+     * How long an actor stays banned after its last strike when a rule does not say.
+     */
+    public const string RELEASE = '7d';
+
     private RuleRepository $rules;
     private Changes $changes;
+    private Search $search;
+    private Directory $directory;
+    private AllowList $allow;
+    private int64 $actors;
 
-    public constructor(RuleRepository $rules, Changes $changes)
+    public constructor(RuleRepository $rules, Changes $changes, Search $search, Directory $directory, AllowList $allow, int64 $actors)
     {
         $this->rules = $rules;
         $this->changes = $changes;
-    }
-
-    public function all() : result<array<Rule>, carbon::Error>
-    {
-        return $this->rules->find()->order(asc: RuleTable::$name)->get();
-    }
-
-    public function get(int64 $id) : result<Rule?, carbon::Error>
-    {
-        return $this->rules->find()->get($id);
+        $this->search = $search;
+        $this->directory = $directory;
+        $this->allow = $allow;
+        $this->actors = $actors;
     }
 
     /**
-     * Keeps `$r`, a new rule when it was never saved, after it compiled and when no other rule has
-     * its name.
+     * Every rule, by name.
      */
-    public function save(Rule& $r) : status<nexus::Problem>
+    public function all() : result<array<Rule>, nexus::Problem>
+    {
+        array<Rule> $out = try $this->rules->find()->readonly()->order(asc: RuleTable::$name)->get();
+        return .ok($out);
+    }
+
+    public function get(int64 $id) : result<Rule, nexus::Problem>
+    {
+        Rule? $found = try $this->rules->find()->get($id);
+        Rule $r = guard $found else {
+            return .error(.notFound("rule {$id}"));
+        };
+        return .ok($r);
+    }
+
+    /**
+     * A new rule from `$in`, kept once it compiled and no other rule has its name.
+     */
+    public function create(const NewRule& $in) : result<Rule, nexus::Problem>
+    {
+        int64 $within = try RuleService::window($in->within);
+        int64? $release = try RuleService::release($in->releaseAfter ?? RuleService::RELEASE);
+        Rule $r = Rule($name: $in->name, $expr: $in->when, $withinSecs: $within, $unlessExpr: $in->unless, $kind: $in->kind, $services: $in->services, $mode: $in->mode, $releaseAfter: $release, $enabled: $in->enabled, $note: $in->note);
+        try $this->save($r);
+        return .ok($r);
+    }
+
+    /**
+     * Changes what `$in` gives of rule `$id`. Bans it made keep their release time; its next
+     * strikes use the new one.
+     */
+    public function update(int64 $id, const RuleChanges& $in) : result<Rule, nexus::Problem>
+    {
+        Rule $r = try $this->get($id);
+        if ($in->name != null) {
+            $r->name = $in->name ?? '';
+        }
+        if ($in->when != null) {
+            $r->expr = $in->when ?? '';
+        }
+        if ($in->within != null) {
+            int64 $w = try RuleService::window($in->within);
+            $r->withinSecs = $w;
+        }
+        if ($in->unless != null) {
+            $r->unlessExpr = $in->unless ?? '';
+        }
+        if ($in->kind != null) {
+            $r->kind = $in->kind ?? '';
+        }
+        if ($in->services != null) {
+            array<string> $names = guard $in->services;
+            $r->services = $names;
+        }
+        if ($in->mode != null) {
+            $r->mode = $in->mode ?? '';
+        }
+        if ($in->releaseAfter != null) {
+            int64? $release = try RuleService::release($in->releaseAfter ?? '');
+            $r->releaseAfter = $release;
+        }
+        if ($in->enabled != null) {
+            $r->enabled = $in->enabled ?? true;
+        }
+        if ($in->note != null) {
+            $r->note = $in->note ?? '';
+        }
+        try $this->save($r);
+        return .ok($r);
+    }
+
+    /**
+     * Removes rule `$id`. Its strikes stay: each one says which rule it was and what it said, and
+     * its bans are still released on time.
+     */
+    public function remove(int64 $id) : status<nexus::Problem>
+    {
+        uint64 $gone = try $this->rules->find()->where(RuleTable::$id == $id)->purge();
+        if ($gone == 0) {
+            return .error(.notFound("rule {$id}"));
+        }
+        $this->changes->ruled();
+        return .ok;
+    }
+
+    /**
+     * Replays the rule `$in` describes over the events stored in its last `from` (at most 30d),
+     * oldest first, as Guard would judge them. Nothing is kept and nobody is banned.
+     */
+    public function trial(const RuleTrial& $in) : result<json::Value, nexus::Problem>
+    {
+        int64 $within = try RuleService::window($in->within);
+        int64 $back = guard Params::span($in->from) else {
+            return .error(.invalid([nexus::FieldError('from', 'span', "'{$in->from}' is no span: give a number and s, m, h or d, like 24h")]));
+        };
+        if ($back <= 0 || $back > 30 * 86400000000000) {
+            return .error(.invalid([nexus::FieldError('from', 'range', 'a trial replays up to 30d')]));
+        }
+        Rule $r = Rule($name: 'trial', $expr: $in->when, $withinSecs: $within, $unlessExpr: $in->unless, $kind: $in->kind, $services: $in->services, $mode: 'watch');
+        return Trial::run($this->search, $this->directory, $this->allow, $r, $back, $in->limit, $this->actors);
+    }
+
+    /**
+     * A rule's `release_after`: seconds, or null for `never`.
+     */
+    public static function release(const string& $text) : result<int64?, nexus::Problem>
+    {
+        string $t = str::lower(string::from(str::trim($text)));
+        if ($t == 'never') {
+            return .ok(null);
+        }
+        if ($t->empty()) {
+            return .error(.invalid([nexus::FieldError('release_after', 'span', 'release after a span like 14d, or never')]));
+        }
+        return Spans::secs('release_after', $t);
+    }
+
+    /**
+     * A rule's window: seconds, 0 for none.
+     */
+    public static function window(string? $within) : result<int64, nexus::Problem>
+    {
+        int64? $s = try Spans::secs('within', $within);
+        return .ok($s ?? 0);
+    }
+
+    // keeps `$r` after it compiled and when no other rule has its name
+    private function save(Rule& $r) : status<nexus::Problem>
     {
         guard RuleBook::compile($r) else ($e) {
             return .error(RuleBook::problem($e));
@@ -51,16 +181,5 @@ public class RuleService
         try $this->rules->save($r);
         $this->changes->ruled();
         return .ok;
-    }
-
-    /**
-     * Removes rule `$id`; false when there is none. Its strikes stay: each one says which rule it
-     * was and what it said, and its bans are still released on time.
-     */
-    public function remove(int64 $id) : result<bool, carbon::Error>
-    {
-        uint64 $gone = try $this->rules->find()->where(RuleTable::$id == $id)->purge();
-        $this->changes->ruled();
-        return .ok($gone > 0);
     }
 }

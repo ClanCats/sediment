@@ -2,33 +2,12 @@ namespace Sediment::Actions::Admin;
 
 use Sediment::Services::{Directory, Users};
 use Sediment::DB::Model::User;
-use Sediment::Types::Role;
 
 /**
  * Role and service names from an admin's request, checked.
  */
 internal struct Access
 {
-    public static function role(const string& $text) : result<Role, nexus::Problem>
-    {
-        $role = guard Role::parse($text) else {
-            return .error(.invalid([nexus::FieldError('role', 'role', 'a role is admin or reader')]));
-        };
-        return .ok($role);
-    }
-
-    public static function services(Directory $directory, const array<string>& $names) : result<array<int64>, nexus::Problem>
-    {
-        array<int64> $out = [];
-        foreach ($names as const &$n) {
-            $s = guard $directory->named($n) else {
-                return .error(.invalid([nexus::FieldError('services', 'service', "there is no service '{$n}'")]));
-            };
-            $out[] = $s->id;
-        }
-        return .ok($out);
-    }
-
     /**
      * A user as the admin pages show them: with the names of the services they are limited to.
      */

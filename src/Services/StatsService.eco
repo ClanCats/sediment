@@ -1,0 +1,126 @@
+namespace Sediment::Services;
+
+use Sediment::Catalog::Catalog;
+use Sediment::Codec::Clock;
+use Sediment::Types::{DayStat, InstanceSeen, Tally, Volume};
+
+/**
+ * What the catalog says about what is stored: each service's volume, the totals of every codec,
+ * segments by state, what was let go of, the daily statistics and the instances producers sent
+ * from. The admin page, `/metrics`, `/v1/services`, `/v1/instances` and the MCP tools read it here.
+ */
+#[atomic]
+public class StatsService
+{
+    /**
+     * The most instances one answer lists.
+     */
+    public const int64 INSTANCES = 1000;
+
+    private Catalog $catalog;
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    /**
+     * Every service's volume, by service id.
+     */
+    public function volumes() : result<map<int64, Volume>, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        array<Volume> $rows = try $this->catalog->rows<Volume>('SELECT service_id, events, raw_bytes, stored_bytes, blocks, max_t, last_seq FROM service_totals', $none, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5), $st->int(6) ?? 0));
+        map<int64, Volume> $out = map<int64, Volume>();
+        foreach ($rows as const &$v) {
+            $out[$v->service] = $v;
+        }
+        array<Volume> $gone = try $this->catalog->rows<Volume>('SELECT service_id, SUM(expired_bytes) FROM stats_daily GROUP BY service_id HAVING SUM(expired_bytes) > 0', $none, (const sqlite::Statement& $st) => Volume($service: $st->int(0) ?? 0, $expired: $st->int(1) ?? 0));
+        foreach ($gone as const &$g) {
+            if (!$out->has($g->service)) {
+                $out[$g->service] = Volume($g->service);
+            }
+            $out->at($g->service)->expired = $g->expired;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * What every service together stored.
+     */
+    public function total() : result<Volume, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        array<Volume> $rows = try $this->catalog->rows<Volume>('SELECT 0, COALESCE(SUM(events), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes), 0), COALESCE(SUM(blocks), 0), MAX(max_t), COALESCE(MAX(last_seq), 0) FROM service_totals', $none, (const sqlite::Statement& $st) => Volume(0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5), $st->int(6) ?? 0));
+        if ($rows->empty()) {
+            return .ok(Volume(0));
+        }
+        return .ok($rows[0]);
+    }
+
+    /**
+     * Each codec's blocks (`count`) and bytes, labelled by its number.
+     */
+    public function codecs() : result<array<Tally>, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        array<Tally> $out = try $this->catalog->rows<Tally>('SELECT codec, blocks, raw_bytes, stored_bytes FROM codec_totals ORDER BY codec', $none, (const sqlite::Statement& $st) => Tally("{$st->int(0) ?? 0}", $st->int(1) ?? 0, 0, $st->int(2) ?? 0, $st->int(3) ?? 0));
+        return .ok($out);
+    }
+
+    /**
+     * How many segments are in each state.
+     */
+    public function segments() : result<array<Tally>, nexus::Problem>
+    {
+        array<sqlite::Value> $none = [];
+        array<Tally> $out = try $this->catalog->rows<Tally>('SELECT state, COUNT(*) FROM segments GROUP BY state ORDER BY state', $none, (const sqlite::Statement& $st) => Tally($st->text(0) ?? '', $st->int(1) ?? 0));
+        return .ok($out);
+    }
+
+    /**
+     * What was let go of since `$since` (unix seconds, 0 for ever), by reason: segments, events and
+     * stored bytes.
+     */
+    public function expired(int64 $since) : result<array<Tally>, nexus::Problem>
+    {
+        array<sqlite::Value> $at = [.int($since)];
+        array<Tally> $out = try $this->catalog->rows<Tally>('SELECT reason, COUNT(*), COALESCE(SUM(events), 0), COALESCE(SUM(stored_bytes), 0) FROM expired WHERE at >= ? GROUP BY reason ORDER BY reason', $at, (const sqlite::Statement& $st) => Tally($st->text(0) ?? '', $st->int(1) ?? 0, $st->int(2) ?? 0, 0, $st->int(3) ?? 0));
+        return .ok($out);
+    }
+
+    /**
+     * Service `$service`'s days in `stats_daily` over the last `$days` days, newest first.
+     */
+    public function days(int64 $service, int64 $days) : result<array<DayStat>, nexus::Problem>
+    {
+        string $since = Clock::day(Clock::now() - ($days - 1) * Clock::DAY);
+        array<sqlite::Value> $args = [.int($service), .text($since)];
+        array<DayStat> $out = try $this->catalog->rows<DayStat>('SELECT day, events, raw_bytes, stored_bytes, rejected, redactions, expired_bytes FROM stats_daily WHERE service_id = ? AND day >= ? ORDER BY day DESC', $args, (const sqlite::Statement& $st) => DayStat($st->text(0) ?? '', $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0));
+        return .ok($out);
+    }
+
+    /**
+     * The instances services `$services` sent from, one entry a name, the most recently seen
+     * first, at most `INSTANCES`.
+     */
+    public function instances(const array<int64>& $services) : result<array<InstanceSeen>, nexus::Problem>
+    {
+        array<InstanceSeen> $none = [];
+        if ($services->empty()) {
+            return .ok($none);
+        }
+        string $marks = '';
+        array<sqlite::Value> $args = [];
+        foreach ($services as $s) {
+            if (!$marks->empty()) {
+                $marks->append(', ');
+            }
+            $marks->append('?');
+            $args[] = .int($s);
+        }
+        $args[] = .int(StatsService::INSTANCES);
+        array<InstanceSeen> $out = try $this->catalog->rows<InstanceSeen>("SELECT name, MAX(last_seen) AS last FROM instances WHERE service_id IN ({$marks}) GROUP BY name ORDER BY last DESC, name LIMIT ?", $args, (const sqlite::Statement& $st) => InstanceSeen($st->text(0) ?? '', $st->int(1) ?? 0));
+        return .ok($out);
+    }
+}

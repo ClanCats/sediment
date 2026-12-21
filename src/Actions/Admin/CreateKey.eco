@@ -19,10 +19,7 @@ public class CreateKey : nexus::Action
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewKey> $in) : result<nexus::Response, nexus::Problem>
     {
-        string $name = $in->value->name;
-        if ($name->empty()) {
-            $name = $in->value->service;
-        }
+        string $name = Keys::named($in->value->service, $in->value->name);
         string $token = try $this->keys->issue($in->value->service, $name);
         return .ok(nexus::Response(json: json::object(['token' => $token, 'service' => $in->value->service, 'name' => $name]), status: 201));
     }

@@ -1,0 +1,60 @@
+namespace Sediment::Guard;
+
+use Sediment::DB::Model::{Ban, BanTable};
+use Sediment::DB::Repository::BanRepository;
+
+/**
+ * What Guard's own thread writes of bans, inside the transaction of its session: the bans its
+ * strikes make or extend, and the releases of actors that stayed quiet. Carbon's errors pass
+ * through to that transaction; no door comes here.
+ */
+public struct BanWriter
+{
+    /**
+     * Releases every active ban whose quiet time ended by `$now` (unix seconds): the actor had no
+     * strike for its `release_after`. Answers how many.
+     */
+    public static function due(BanRepository $bans, Changes $changes, int64 $now) : result<int64, carbon::Error>
+    {
+        hydrahon::Values $v = hydrahon::Values();
+        $v[BanTable::$state] = Ban::RELEASED;
+        $v[BanTable::$releasedAt] = $now;
+        $v[BanTable::$releaseReason] = 'quiet';
+        uint64 $n = try $bans->find()->active()->where(BanTable::$releasesAt <= $now)->update($v);
+        if ($n > 0) {
+            $changes->banned();
+        }
+        return .ok($n as int64);
+    }
+
+    /**
+     * Makes the ban verdict `$v` asks for, or extends the one its actor has: its quiet time then
+     * runs from this strike. Inside the caller's transaction; answers the ban's id.
+     */
+    public static function struck(BanRepository $bans, const Verdict& $v) : result<int64, carbon::Error>
+    {
+        int64? $until = null;
+        if ($v->releaseAfter != null) {
+            $until = $v->at + ($v->releaseAfter ?? 0);
+        }
+        Ban? $have = try $bans->find()->active()->of($v->kind, $v->value)->first();
+        if ($have != null) {
+            Ban $b = guard $have;
+            // a ban that is never released stays so; otherwise the later of the two ends
+            if ($b->releasesAt != null) {
+                if ($until == null) {
+                    $b->releasesAt = null;
+                } else if (($until ?? 0) > ($b->releasesAt ?? 0)) {
+                    $b->releasesAt = $until;
+                }
+            }
+            if ($v->at > $b->lastStrikeAt) {
+                $b->lastStrikeAt = $v->at;
+            }
+            try $bans->save($b);
+            return .ok($b->id);
+        }
+        $made = try $bans->create(Ban($kind: $v->kind, $value: $v->value, $source: 'rule', $ruleId: $v->ruleId, $bannedAt: $v->at, $lastStrikeAt: $v->at, $releaseAfter: $v->releaseAfter, $releasesAt: $until, $note: "rule {$v->ruleName}"));
+        return .ok($made->id);
+    }
+}

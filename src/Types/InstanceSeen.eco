@@ -1,0 +1,10 @@
+namespace Sediment::Types;
+
+/**
+ * An instance (host) a service sent from, and when it last did (unix seconds).
+ */
+public struct InstanceSeen
+{
+    public string $name;
+    public int64 $last;
+}

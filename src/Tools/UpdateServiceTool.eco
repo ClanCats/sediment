@@ -1,6 +1,6 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Admin::ServiceEdit;
+use Sediment::Types::ServiceSettings;
 use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Inputs::ServiceChangeArgs;
@@ -21,12 +21,12 @@ public class UpdateServiceTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ServiceChangeArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        if ($in->retentionDays == null && $in->quotaBytesDay == null && $in->redact == null && $in->filter == null && $in->actorAttr == null && $in->actorKind == null) {
+        ServiceSettings $to = ServiceSettings($in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
+        if ($to->empty()) {
             return .error(.badRequest('give what to change: retention_days, quota_bytes_day, filter, redact, actor_attr or actor_kind'));
         }
-        Service $s = try Manage::service($this->directory, $c, $in->name);
-        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
-        try $this->directory->update($s);
+        Service $known = try Manage::service($this->directory, $c, $in->name);
+        Service $s = try $this->directory->change($known->name, $to);
         return Manage::answer($this->directory, $s, '');
     }
 }

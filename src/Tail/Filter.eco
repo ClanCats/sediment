@@ -2,6 +2,7 @@ namespace Sediment::Tail;
 
 use Sediment::Codec::Event;
 use Sediment::Query::Query;
+use Sediment::Types::Caller;
 
 /**
  * What one tail subscriber wants: the services it may see (and asked for), and the query's
@@ -15,6 +16,26 @@ public struct Filter
      * The services this subscriber gets events of; empty gets none.
      */
     public array<int64> $services = [];
+
+    /**
+     * The filter of query `$q` for `$c`: the services it asks for, each of which `$c` must see, or
+     * every service `$c` sees when it names none. Times are dropped: a tail is always now.
+     */
+    public static function of(Query $q, const Caller& $c) : result<Filter, nexus::Problem>
+    {
+        $q->from = 0;
+        $q->to = 0;
+        array<int64> $services = [];
+        if ($q->services->empty()) {
+            $services = $c->visible;
+        } else {
+            if (!$c->seesAll($q->services)) {
+                return .error(.forbidden('you may not read one of these services'));
+            }
+            $services = $q->services;
+        }
+        return .ok(Filter($q, $services));
+    }
 
     public const function wants(int64 $service, const Event& $e, const string& $needle) : bool
     {

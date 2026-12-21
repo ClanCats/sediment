@@ -2,7 +2,7 @@ namespace Sediment::Tools;
 
 use Sediment::Actions::Query::Events;
 use Sediment::Types::Caller;
-use Sediment::Query::{Page, Params, Query, Search};
+use Sediment::Query::{Params, Query, Search};
 use Sediment::Services::Directory;
 use Sediment::Shape::Shaped;
 use Sediment::Inputs::SearchArgs;

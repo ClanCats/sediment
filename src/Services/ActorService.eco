@@ -114,7 +114,7 @@ public class ActorService
      * The actor ids of the values of `$bans` that are actors Guard saw, by "kind\nvalue": a range,
      * or an address never seen, has none.
      */
-    public function ids(const array<Ban>& $bans) : result<map<string, int64>, carbon::Error>
+    public function ids(const array<Ban>& $bans) : result<map<string, int64>, nexus::Problem>
     {
         map<string, int64> $out = map<string, int64>();
         map<string, array<string>> $byKind = map<string, array<string>>();
@@ -125,7 +125,7 @@ public class ActorService
             $byKind->at($b->kind)[] = $b->value;
         }
         foreach ($byKind as $kind => const &$values) {
-            array<Actor> $found = try $this->actors->find()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $values)->get();
+            array<Actor> $found = try $this->actors->find()->readonly()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $values)->get();
             foreach ($found as const &$a) {
                 $out["{$a->kind}\n{$a->value}"] = $a->id;
             }

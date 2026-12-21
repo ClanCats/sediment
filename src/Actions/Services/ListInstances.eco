@@ -1,15 +1,10 @@
 namespace Sediment::Actions::Services;
 
-use Sediment::Catalog::Catalog;
+use Sediment::Types::InstanceSeen;
+use Sediment::Services::StatsService;
 use Sediment::Types::Caller;
 use Sediment::Query::{Params, Render};
 use Sediment::Services::Directory;
-
-internal struct Seen
-{
-    public string $name;
-    public int64 $last;
-}
 
 /**
  * `GET /v1/instances?service=a,b`: the instances (hosts) the given services sent from, or every
@@ -19,18 +14,13 @@ internal struct Seen
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class ListInstances : nexus::Action
 {
-    /**
-     * The most instances one answer lists.
-     */
-    public const int64 MOST = 1000;
-
     private Directory $directory;
-    private Catalog $catalog;
+    private StatsService $stats;
 
-    public constructor(Directory $directory, Catalog $catalog)
+    public constructor(Directory $directory, StatsService $stats)
     {
         $this->directory = $directory;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
@@ -48,22 +38,9 @@ public class ListInstances : nexus::Action
             }
         }
         json::Value $out = json::arr();
-        if ($wanted->empty()) {
-            return .ok(nexus::Response(json: json::object(['instances' => $out])));
-        }
-        string $marks = '';
-        array<sqlite::Value> $args = [];
-        foreach ($wanted as $s) {
-            if (!$marks->empty()) {
-                $marks->append(', ');
-            }
-            $marks->append('?');
-            $args[] = .int($s);
-        }
-        $args[] = .int(ListInstances::MOST);
-        array<Seen> $seen = try $this->catalog->rows<Seen>("SELECT name, MAX(last_seen) AS last FROM instances WHERE service_id IN ({$marks}) GROUP BY name ORDER BY last DESC, name LIMIT ?", $args, (const sqlite::Statement& $st) => Seen($st->text(0) ?? '', $st->int(1) ?? 0));
-        foreach ($seen as const &$s) {
-            $out[] = json::object(['name' => $s->name, 'last_seen' => Render::moment($s->last * 1000000000)]);
+        array<InstanceSeen> $rows8 = try $this->stats->instances($wanted);
+        foreach ($rows8 as const &$i) {
+            $out[] = json::object(['name' => $i->name, 'last_seen' => Render::moment($i->last * 1000000000)]);
         }
         return .ok(nexus::Response(json: json::object(['instances' => $out])));
     }

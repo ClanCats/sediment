@@ -32,6 +32,42 @@ public class IngestService
      */
     public const usize $maxBatch;
 
+    /**
+     * What refusal `$e` is for the producer. Nothing was stored; a failure of the server's own says
+     * only that, its cause is logged where it happened.
+     */
+    public static function problem(const IngestError& $e) : nexus::Problem
+    {
+        return match ($e) {
+            .tooLarge($index, $size, $limit) => .custom(nexus::ProblemDetail('about:blank', 413, 'Payload Too Large', "event {$index} is {$size} bytes, more than the {$limit} taken; nothing was stored", json::object(['index' => $index, 'limit' => $limit]))),
+            .resourceTooLarge($events, $size, $limit) => .custom(nexus::ProblemDetail('about:blank', 413, 'Payload Too Large', "{$e}; nothing was stored", json::object(['limit' => $limit]))),
+            .inflatedTooLarge($limit) => .custom(nexus::ProblemDetail('about:blank', 413, 'Payload Too Large', "{$e}; nothing was stored", json::object(['limit' => $limit]))),
+            .encoding($given) => .unsupportedMedia("{$e}"),
+            .bad($why) => .badRequest($why),
+            .busy => .unavailable('too many batches are waiting; retry shortly'),
+            .down => .unavailable('ingestion is not running'),
+            .full => .unavailable('the disk is full; retry later'),
+            .overQuota($secs) => .tooMany($secs),
+            .failed($why) => .unavailable('the batch could not be stored; retry shortly'),
+        };
+    }
+
+    /**
+     * The seconds a producer should wait before it sends a batch refused for `$e` again; 0 when
+     * sending it again will not help.
+     */
+    public static function retryAfter(const IngestError& $e) : int64
+    {
+        return match ($e) {
+            .busy => 1,
+            .down => 5,
+            .failed($why) => 5,
+            .full => 30,
+            .overQuota($secs) => $secs,
+            else => 0,
+        };
+    }
+
     public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config)
     {
         $this->quotas = $quotas;
@@ -82,7 +118,13 @@ public class IngestService
                     .resourceTooLarge($events, $size, $limit) => {
                         $this->metrics->tooLarge->add(1);
                     },
+                    .inflatedTooLarge($limit) => {
+                        $this->metrics->tooLarge->add(1);
+                    },
                     .bad($why) => {
+                        $this->metrics->bad->add(1);
+                    },
+                    .encoding($given) => {
                         $this->metrics->bad->add(1);
                     },
                     .busy => {
@@ -99,6 +141,8 @@ public class IngestService
                     },
                     .failed($why) => {
                         $this->metrics->failed->add(1);
+                        // the producer hears only that it may retry; the cause is for the log
+                        nexus::Logger::process()->error('a batch could not be stored', ['error' => $why]);
                     },
                 };
             },

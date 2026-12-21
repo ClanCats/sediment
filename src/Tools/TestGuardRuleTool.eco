@@ -1,14 +1,7 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Guard::TestRule;
-use Sediment::Config::SedimentConfig;
-use Sediment::Guard::AllowList;
-
-
-
 use Sediment::Inputs::RuleTrial;
-use Sediment::Query::Search;
-use Sediment::Services::Directory;
+use Sediment::Services::RuleService;
 use Sediment::Shape::Shaped;
 
 /**
@@ -23,22 +16,16 @@ use Sediment::Shape::Shaped;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class TestGuardRuleTool : nexus::mcp::Tool
 {
-    private Search $search;
-    private Directory $directory;
-    private AllowList $allow;
-    private int64 $actors;
+    private RuleService $rules;
 
-    public constructor(Search $search, Directory $directory, AllowList $allow, const SedimentConfig& $config)
+    public constructor(RuleService $rules)
     {
-        $this->search = $search;
-        $this->directory = $directory;
-        $this->allow = $allow;
-        $this->actors = $config->guardActors;
+        $this->rules = $rules;
     }
 
     public function handle(nexus::Payload& $payload, RuleTrial $in) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try TestRule::trial($this->search, $this->directory, $this->allow, $this->actors, $in);
+        json::Value $out = try $this->rules->trial($in);
         return .ok(Shaped::whole(Guarded::dated($out), ''));
     }
 }

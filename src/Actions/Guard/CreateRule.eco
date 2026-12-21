@@ -1,10 +1,8 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Services::RuleService;
-
 use Sediment::DB::Model::Rule;
 use Sediment::Inputs::NewRule;
-use Sediment::Services::Directory;
+use Sediment::Services::RuleService;
 
 /**
  * `POST /v1/admin/guard/rules`: a new rule, checked before it is kept: one that does not compile is
@@ -15,26 +13,15 @@ use Sediment::Services::Directory;
 public class CreateRule : nexus::Action
 {
     private RuleService $rules;
-    private Directory $directory;
 
-    public constructor(RuleService $rules, Directory $directory)
+    public constructor(RuleService $rules)
     {
         $this->rules = $rules;
-        $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewRule> $in) : result<nexus::Response, nexus::Problem>
     {
-        Rule $r = try CreateRule::of($this->directory, $in->value);
-        try $this->rules->save($r);
+        Rule $r = try $this->rules->create($in->value);
         return .ok(nexus::Response(json: $r->toJson(), status: 201));
-    }
-
-    public static function of(Directory $directory, const NewRule& $in) : result<Rule, nexus::Problem>
-    {
-        try RuleForm::services($directory, $in->services);
-        int64 $within = try RuleForm::window($in->within);
-        int64? $release = try RuleForm::release($in->releaseAfter ?? RuleForm::RELEASE);
-        return .ok(Rule($name: $in->name, $expr: $in->when, $withinSecs: $within, $unlessExpr: $in->unless, $kind: $in->kind, $services: $in->services, $mode: $in->mode, $releaseAfter: $release, $enabled: $in->enabled, $note: $in->note));
     }
 }

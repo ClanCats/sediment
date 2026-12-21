@@ -9,7 +9,7 @@ public struct BansArgs
     /**
      * `active` (the default: in force now), `released` or `all`.
      */
-    #[nexus::rule: { trim: true, lower: true }]
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['active', 'released', 'all'] }]
     public string $state = 'active';
 
     /**

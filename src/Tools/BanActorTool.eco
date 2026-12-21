@@ -1,6 +1,5 @@
 namespace Sediment::Tools;
 
-use Sediment::Guard::Spans;
 
 
 
@@ -28,8 +27,7 @@ public class BanActorTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, BanArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        int64? $after = try Spans::secs('release_after', $in->releaseAfter);
-        Ban $b = try $this->bans->ban($in->kind, $in->value, $in->note, $after, $c->user->id);
+        Ban $b = try $this->bans->ban($c->user, $in->kind, $in->value, $in->note, $in->releaseAfter);
         return .ok(Shaped::one(Guarded::dated($b->toJson()), 'all', '', Shaper(0), ''));
     }
 }

@@ -22,6 +22,7 @@ public struct RuleChanges
     #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
     public string? $kind = null;
 
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
     public array<string>? $services = null;
 
     #[nexus::rule: { trim: true, lower: true, oneOf: ['ban', 'watch'] }]
