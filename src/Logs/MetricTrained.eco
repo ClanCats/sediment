@@ -1,0 +1,12 @@
+namespace Sediment::Logs;
+
+/**
+ * A metric learned its rate again.
+ */
+#[nexus::log: { level: "info", message: "a metric learned its rate" }]
+public struct MetricTrained
+{
+    public string $metric;
+    public int64 $hours;
+    public float64 $mae;
+}

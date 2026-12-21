@@ -1,0 +1,47 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * Metrics: the counts of the events each metric matches, kept by a thread of its own, and the
+ * rates it learns from them.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct MeterConfig
+{
+    /**
+     * How often what was counted is written to the app's database.
+     */
+    #[nexus::env: 'METER_FLUSH']
+    public time::duration $meterFlush = time::duration::secs(1);
+
+    /**
+     * The most published blocks whose counts may wait to be written; past that the counts are
+     * read again from the stored blocks later, never lost, so metrics never hold up publishing.
+     */
+    #[nexus::env: 'METER_QUEUE']
+    public int64 $meterQueue = 20000;
+
+    /**
+     * How many stored blocks one step of catching up reads (a new metric's backfill, or after a
+     * restart), so writing what arrives never waits long behind it.
+     */
+    #[nexus::env: 'METER_STEP']
+    public int64 $meterStep = 64;
+
+    /**
+     * How many days of minute counts are kept. Hour counts are kept `METER_HOUR_DAYS`, day counts
+     * for good.
+     */
+    #[nexus::env: 'METER_MINUTE_DAYS']
+    public int64 $meterMinuteDays = 14;
+
+    #[nexus::env: 'METER_HOUR_DAYS']
+    public int64 $meterHourDays = 400;
+
+    /**
+     * When, UTC, every metric learns its rate again from its hour counts, once a day (`HH:MM`).
+     */
+    #[nexus::env: 'METER_TRAIN_AT']
+    public string $meterTrainAt = '00:15';
+}

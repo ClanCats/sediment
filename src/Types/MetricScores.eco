@@ -1,0 +1,15 @@
+namespace Sediment::Types;
+
+/**
+ * The scores of the metrics an answer shows, by metric id, as an action hands them to
+ * `MetricTransformer`.
+ */
+public class MetricScores
+{
+    public map<int64, MetricScore> $of;
+
+    public constructor(map<int64, MetricScore> $of)
+    {
+        $this->of = $of;
+    }
+}

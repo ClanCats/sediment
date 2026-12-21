@@ -1,0 +1,589 @@
+namespace Sediment::Expr;
+
+use nexus::http::AddressRange;
+use Sediment::Codec::{Event, Severity};
+use Sediment::Filter::{Regex, RegexError};
+
+/**
+ * Turns a rule's text into a `Program`.
+ *
+ *   http.method == POST and http.path ~ '/v1/auth/sessions*'
+ *   severity >= err
+ *   http.host == regex('^[0-9]+(\.[0-9]+){3}(:[0-9]+)?$')
+ *   seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')
+ *   count() > 10000
+ *
+ * Comparisons: `==` and `!=` with text, quoted or a bare word (ASCII case ignored), `regex('...')`
+ * (POSIX extended, `regex('...', 'i')` ignores case), `cidr('10.0.0.0/8')`, a number, or a list
+ * `['a', 'b']` (any of them); `~` and `!~` with a glob (`*` and `?`, `\*` is a star) or a list of
+ * them; `<`, `<=`, `>`, `>=` with a number, and `severity` and `level` with a severity (`err`,
+ * `warning`, `crit`) in order of seriousness. Also `exists(path)`, `true`, `false`, `and`, `or`,
+ * `not` and parentheses. `count(expr)` (or `count()` for every event) compared with a number, and
+ * `seen(expr)`, look at the actor's events in the rule's window; event conditions then go inside
+ * them.
+ */
+public struct Expr
+{
+    public static function compile(const string& $text) : result<Program, ExprError>
+    {
+        array<Token> $tokens = try Lexer::run($text);
+        if ($tokens->count() == 1) {
+            return .error(.empty);
+        }
+        $p = Parser(mv $tokens);
+        Program $out = Program();
+        int64 $root = try $p->expr($out, false);
+        if ($p->peek()->kind != Tok::end) {
+            return .error(.unexpected($p->peek()->at, $p->peek()->text));
+        }
+        $out->root = $root;
+        $out->aggregate = !$out->signals->empty();
+        if ($out->aggregate) {
+            try Expr::aggregates($out, $root);
+        }
+        return .ok($out);
+    }
+
+    // a rule with counts compares counts at the top: an event condition there belongs in seen()
+    private static function aggregates(const Program& $p, int64 $at) : status<ExprError>
+    {
+        const Node& $n = $p->nodes[$at as usize];
+        if ($n->kind == Kind::all || $n->kind == Kind::any) {
+            try Expr::aggregates($p, $n->left);
+            try Expr::aggregates($p, $n->right);
+            return .ok;
+        }
+        if ($n->kind == Kind::negate) {
+            return Expr::aggregates($p, $n->left);
+        }
+        if ($n->kind == Kind::count || $n->kind == Kind::truth) {
+            return .ok;
+        }
+        return .error(.mixed(0));
+    }
+}
+
+internal struct Lexer
+{
+    public static function run(const string& $s) : result<array<Token>, ExprError>
+    {
+        array<Token> $out = [];
+        usize $i = 0;
+        while ($i < $s->size()) {
+            uint8 $c = $s->byte($i);
+            // space, tab, line breaks
+            if ($c == 32 || $c == 9 || $c == 10 || $c == 13) {
+                $i++;
+                continue;
+            }
+            usize $at = $i;
+            if ($c == 39 || $c == 34) {
+                string $text = '';
+                $i++;
+                bool $closed = false;
+                while ($i < $s->size()) {
+                    uint8 $d = $s->byte($i);
+                    if ($d == 92 && $i + 1 < $s->size()) {
+                        uint8 $next = $s->byte($i + 1);
+                        // only the quote and the backslash itself are escapes: `\.` stays for a regex
+                        if ($next == $c || $next == 92) {
+                            $text->push($next);
+                            $i = $i + 2;
+                            continue;
+                        }
+                    }
+                    if ($d == $c) {
+                        $closed = true;
+                        $i++;
+                        break;
+                    }
+                    $text->push($d);
+                    $i++;
+                }
+                if (!$closed) {
+                    return .error(.unclosed($at));
+                }
+                $out[] = Token(Tok::text, $text, $at);
+                continue;
+            }
+            if (Lexer::digit($c) || ($c == 45 && $i + 1 < $s->size() && Lexer::digit($s->byte($i + 1)))) {
+                $i++;
+                while ($i < $s->size() && (Lexer::digit($s->byte($i)) || $s->byte($i) == 46)) {
+                    $i++;
+                }
+                // a number may end in k or m: 10k is 10000
+                if ($i < $s->size() && ($s->byte($i) == 107 || $s->byte($i) == 109)) {
+                    $i++;
+                }
+                $out[] = Token(Tok::number, $s->sub($at, $i - $at)->clone(), $at);
+                continue;
+            }
+            if (Lexer::wordStart($c)) {
+                $i++;
+                while ($i < $s->size() && Lexer::wordPart($s->byte($i))) {
+                    $i++;
+                }
+                $out[] = Token(Tok::word, $s->sub($at, $i - $at)->clone(), $at);
+                continue;
+            }
+            if ($c == 40) {
+                $out[] = Token(Tok::open, '(', $at);
+                $i++;
+                continue;
+            }
+            if ($c == 41) {
+                $out[] = Token(Tok::close, ')', $at);
+                $i++;
+                continue;
+            }
+            if ($c == 91) {
+                $out[] = Token(Tok::lbracket, '[', $at);
+                $i++;
+                continue;
+            }
+            if ($c == 93) {
+                $out[] = Token(Tok::rbracket, ']', $at);
+                $i++;
+                continue;
+            }
+            if ($c == 44) {
+                $out[] = Token(Tok::comma, ',', $at);
+                $i++;
+                continue;
+            }
+            // operators: == != <= >= < > ! && || ~ !~
+            if ($i + 1 < $s->size()) {
+                string $two = $s->sub($i, 2)->clone();
+                if ($two == '==' || $two == '!=' || $two == '<=' || $two == '>=' || $two == '&&' || $two == '||' || $two == '!~') {
+                    $out[] = Token(Tok::op, $two, $at);
+                    $i = $i + 2;
+                    continue;
+                }
+            }
+            if ($c == 60 || $c == 62 || $c == 33 || $c == 61 || $c == 126) {
+                string $one = $s->sub($i, 1)->clone();
+                // a single = is ==
+                if ($c == 61) {
+                    $one = '==';
+                }
+                $out[] = Token(Tok::op, $one, $at);
+                $i++;
+                continue;
+            }
+            return .error(.unexpected($at, $s->sub($i, 1)->clone()));
+        }
+        $out[] = Token(Tok::end, '', $s->size());
+        return .ok($out);
+    }
+
+    public static function digit(uint8 $c) : bool
+    {
+        return $c >= 48 && $c <= 57;
+    }
+
+    // a path starts with a letter, `_` or `@`
+    public static function wordStart(uint8 $c) : bool
+    {
+        return ($c >= 97 && $c <= 122) || ($c >= 65 && $c <= 90) || $c == 95 || $c == 64;
+    }
+
+    // and goes on with those, digits, `.`, `-` and `:`
+    public static function wordPart(uint8 $c) : bool
+    {
+        return Lexer::wordStart($c) || Lexer::digit($c) || $c == 46 || $c == 45 || $c == 58;
+    }
+}
+
+internal class Parser
+{
+    private array<Token> $tokens;
+    private usize $at = 0;
+
+    public constructor(mv array<Token> $tokens)
+    {
+        $this->tokens = mv $tokens;
+    }
+
+    public const function peek() : Token
+    {
+        return $this->tokens[$this->at];
+    }
+
+    private function next() : Token
+    {
+        Token $t = $this->tokens[$this->at];
+        if ($t->kind != Tok::end) {
+            $this->at++;
+        }
+        return $t;
+    }
+
+    private const function keyword(const string& $word) : bool
+    {
+        Token $t = $this->peek();
+        return $t->kind == Tok::word && str::lower($t->text) == $word;
+    }
+
+    private static function add(Program& $p, mv Node $n) : int64
+    {
+        $p->nodes[] = mv $n;
+        return ($p->nodes->count() as int64) - 1;
+    }
+
+    private function expect(Tok $kind, const string& $what) : status<ExprError>
+    {
+        Token $t = $this->peek();
+        if ($t->kind != $kind) {
+            if ($t->kind == Tok::end) {
+                return .error(.unclosed($t->at));
+            }
+            return .error(.unexpected($t->at, $t->text));
+        }
+        $this->next();
+        return .ok;
+    }
+
+    /**
+     * `a or b`, inside a count when `$inner`.
+     */
+    public function expr(Program& $p, bool $inner) : result<int64, ExprError>
+    {
+        int64 $left = try $this->conj($p, $inner);
+        while ($this->keyword('or') || ($this->peek()->kind == Tok::op && $this->peek()->text == '||')) {
+            $this->next();
+            int64 $right = try $this->conj($p, $inner);
+            $left = Parser::add($p, Node(Kind::any, $left, $right));
+        }
+        return .ok($left);
+    }
+
+    private function conj(Program& $p, bool $inner) : result<int64, ExprError>
+    {
+        int64 $left = try $this->neg($p, $inner);
+        while ($this->keyword('and') || ($this->peek()->kind == Tok::op && $this->peek()->text == '&&')) {
+            $this->next();
+            int64 $right = try $this->neg($p, $inner);
+            $left = Parser::add($p, Node(Kind::all, $left, $right));
+        }
+        return .ok($left);
+    }
+
+    private function neg(Program& $p, bool $inner) : result<int64, ExprError>
+    {
+        if ($this->keyword('not') || ($this->peek()->kind == Tok::op && $this->peek()->text == '!')) {
+            $this->next();
+            int64 $inside = try $this->neg($p, $inner);
+            return .ok(Parser::add($p, Node(Kind::negate, $inside)));
+        }
+        return $this->atom($p, $inner);
+    }
+
+    private function atom(Program& $p, bool $inner) : result<int64, ExprError>
+    {
+        Token $t = $this->peek();
+        if ($t->kind == Tok::open) {
+            $this->next();
+            int64 $inside = try $this->expr($p, $inner);
+            try $this->expect(Tok::close, ')');
+            return .ok($inside);
+        }
+        if ($t->kind != Tok::word) {
+            if ($t->kind == Tok::end) {
+                return .error(.unclosed($t->at));
+            }
+            return .error(.unexpected($t->at, $t->text));
+        }
+        string $word = str::lower($t->text);
+        if ($word == 'true' || $word == 'false') {
+            $this->next();
+            Node $n = Node(Kind::truth);
+            $n->flag = $word == 'true';
+            return .ok(Parser::add($p, mv $n));
+        }
+        bool $call = $this->tokens[$this->at + 1]->kind == Tok::open;
+        if ($call && $word == 'exists') {
+            $this->next();
+            $this->next();
+            Token $path = $this->peek();
+            if ($path->kind != Tok::word) {
+                return .error(.unexpected($path->at, $path->text));
+            }
+            $this->next();
+            try $this->expect(Tok::close, ')');
+            Node $n = Node(Kind::exists);
+            $n->path = $path->text;
+            Parser::remember($p, $path->text);
+            return .ok(Parser::add($p, mv $n));
+        }
+        if ($call && ($word == 'count' || $word == 'seen')) {
+            if ($inner) {
+                return .error(.nested($t->at));
+            }
+            $this->next();
+            $this->next();
+            int64 $body = -1;
+            usize $from = $this->peek()->at;
+            if ($this->peek()->kind != Tok::close) {
+                int64 $inside = try $this->expr($p, true);
+                $body = $inside;
+            }
+            usize $to = $this->peek()->at;
+            try $this->expect(Tok::close, ')');
+            $p->signals[] = $body;
+            $p->signalTexts[] = '';
+            int64 $signal = ($p->signals->count() as int64) - 1;
+            $p->signalTexts[$signal as usize] = Parser::slice($this->tokens, $from, $to);
+            Node $n = Node(Kind::count);
+            $n->signal = $signal;
+            if ($word == 'seen') {
+                $n->op = Op::ge;
+                $n->number = 1.0;
+                return .ok(Parser::add($p, mv $n));
+            }
+            Token $op = $this->peek();
+            if ($op->kind != Tok::op || $op->text == '!' || $op->text == '&&' || $op->text == '||') {
+                return .error(.notCount($op->at));
+            }
+            $this->next();
+            Token $num = $this->peek();
+            if ($num->kind != Tok::number) {
+                return .error(.notCount($num->at));
+            }
+            $this->next();
+            $n->op = Parser::op($op->text);
+            $n->number = Parser::amount($num->text);
+            return .ok(Parser::add($p, mv $n));
+        }
+        // a comparison: path, operator, what it is compared with
+        $this->next();
+        Token $op = $this->peek();
+        if ($op->kind == Tok::word && str::lower($op->text) == 'in') {
+            $this->next();
+            int64 $list = try $this->pattern($p, false);
+            Node $n = Node(Kind::compare);
+            $n->path = $t->text;
+            $n->pattern = $list;
+            Parser::remember($p, $t->text);
+            return .ok(Parser::add($p, mv $n));
+        }
+        if ($op->kind != Tok::op || $op->text == '!' || $op->text == '&&' || $op->text == '||') {
+            return .error(.unexpected($op->at, $op->text));
+        }
+        $this->next();
+        Op $o = Parser::op($op->text);
+        Token $rhs = $this->peek();
+        bool $glob = $o == Op::like || $o == Op::unlike;
+        int64 $pat = -1;
+        if (Parser::ranked($t->text) && !$glob && ($rhs->kind == Tok::word || $rhs->kind == Tok::text)) {
+            int64? $rank = try $this->severity($p, $t->text, $o);
+            $pat = $rank ?? -1;
+        }
+        if ($pat < 0) {
+            int64 $parsed = try $this->pattern($p, $glob);
+            $pat = $parsed;
+        }
+        PatternKind $kind = $p->patterns[$pat as usize]->kind;
+        if ($glob && $kind != PatternKind::glob && $kind != PatternKind::list) {
+            return .error(.unexpected($rhs->at, $rhs->text));
+        }
+        bool $ordered = $o != Op::eq && $o != Op::ne && !$glob;
+        if ($ordered && $kind != PatternKind::number && $kind != PatternKind::severity) {
+            return .error(.unexpected($rhs->at, $rhs->text));
+        }
+        Node $n = Node(Kind::compare);
+        $n->path = $t->text;
+        $n->op = $o;
+        $n->pattern = $pat;
+        Parser::remember($p, $t->text);
+        return .ok(Parser::add($p, mv $n));
+    }
+
+    // what a field is compared with: text is a glob after `~` and `!~`, exact otherwise
+    private function pattern(Program& $p, bool $glob) : result<int64, ExprError>
+    {
+        Token $t = $this->peek();
+        bool $bare = $t->kind == Tok::word && $this->tokens[$this->at + 1]->kind != Tok::open;
+        if ($t->kind == Tok::text || $bare) {
+            $this->next();
+            Pattern $pat = Pattern(PatternKind::text);
+            $pat->text = str::lower($t->text);
+            if ($glob) {
+                $pat->kind = PatternKind::glob;
+            }
+            return .ok(Parser::keep($p, mv $pat));
+        }
+        if ($t->kind == Tok::number) {
+            $this->next();
+            Pattern $pat = Pattern(PatternKind::number);
+            $pat->number = Parser::amount($t->text);
+            return .ok(Parser::keep($p, mv $pat));
+        }
+        if ($t->kind == Tok::lbracket) {
+            $this->next();
+            array<int64> $items = [];
+            while ($this->peek()->kind != Tok::rbracket) {
+                int64 $item = try $this->pattern($p, $glob);
+                $items[] = $item;
+                if ($this->peek()->kind == Tok::comma) {
+                    $this->next();
+                    continue;
+                }
+                if ($this->peek()->kind != Tok::rbracket) {
+                    return .error(.unexpected($this->peek()->at, $this->peek()->text));
+                }
+            }
+            $this->next();
+            Pattern $pat = Pattern(PatternKind::list);
+            $pat->items = mv $items;
+            return .ok(Parser::keep($p, mv $pat));
+        }
+        if ($t->kind == Tok::word && $this->tokens[$this->at + 1]->kind == Tok::open) {
+            string $fn = str::lower($t->text);
+            if ($fn == 'regex' || $fn == 'cidr') {
+                $this->next();
+                $this->next();
+                Token $arg = $this->peek();
+                if ($arg->kind != Tok::text) {
+                    return .error(.unexpected($arg->at, $arg->text));
+                }
+                $this->next();
+                bool $icase = false;
+                if ($this->peek()->kind == Tok::comma) {
+                    $this->next();
+                    Token $flag = $this->peek();
+                    if ($flag->kind != Tok::text || $fn != 'regex' || $flag->text != 'i') {
+                        return .error(.badFlag($flag->at, $flag->text));
+                    }
+                    $this->next();
+                    $icase = true;
+                }
+                try $this->expect(Tok::close, ')');
+                if ($fn == 'cidr') {
+                    AddressRange $r = guard AddressRange::parse($arg->text) else {
+                        return .error(.badRange($arg->at, $arg->text));
+                    };
+                    Pattern $pat = Pattern(PatternKind::range);
+                    $pat->range = $r;
+                    $pat->text = $arg->text;
+                    return .ok(Parser::keep($p, mv $pat));
+                }
+                Regex $re = guard Regex::compile($arg->text, icase: $icase) else ($e) {
+                    return .error(.badRegex($arg->at, "{$e}"));
+                };
+                Pattern $pat = Pattern(PatternKind::regex);
+                $pat->re = $re;
+                $pat->text = $arg->text;
+                return .ok(Parser::keep($p, mv $pat));
+            }
+        }
+        if ($t->kind == Tok::end) {
+            return .error(.unclosed($t->at));
+        }
+        return .error(.unexpected($t->at, $t->text));
+    }
+
+    private static function keep(Program& $p, mv Pattern $pat) : int64
+    {
+        $p->patterns[] = mv $pat;
+        return ($p->patterns->count() as int64) - 1;
+    }
+
+    private static function remember(Program& $p, const string& $path) : void
+    {
+        foreach ($p->paths as const &$have) {
+            if ($have == $path) {
+                return;
+            }
+        }
+        $p->paths[] = $path;
+    }
+
+    // whether field `$path` is one that compares by severity: `severity`, and `level` in order
+    private static function ranked(const string& $path) : bool
+    {
+        string $l = str::lower($path);
+        return $l == 'severity' || $l == 'level';
+    }
+
+    // the severity the next token names, as a pattern, for `severity` (any comparison) and `level`
+    // (in order only, `level == notice` stays text); null when it is no severity, or `level ==`
+    private function severity(Program& $p, const string& $path, Op $o) : result<int64?, ExprError>
+    {
+        if (str::lower($path) == 'level' && ($o == Op::eq || $o == Op::ne)) {
+            return .ok(null);
+        }
+        Token $t = $this->peek();
+        Severity $sev = guard Severity::parse($t->text) else {
+            if ($o == Op::eq || $o == Op::ne) {
+                return .ok(null);
+            }
+            return .error(.badSeverity($t->at, $t->text));
+        };
+        $this->next();
+        Pattern $pat = Pattern(PatternKind::severity);
+        $pat->number = $sev->value() as float64;
+        $pat->text = $sev->name();
+        return .ok(Parser::keep($p, mv $pat));
+    }
+
+    private static function op(const string& $text) : Op
+    {
+        if ($text == '~') {
+            return Op::like;
+        }
+        if ($text == '!~') {
+            return Op::unlike;
+        }
+        if ($text == '!=') {
+            return Op::ne;
+        }
+        if ($text == '<') {
+            return Op::lt;
+        }
+        if ($text == '<=') {
+            return Op::le;
+        }
+        if ($text == '>') {
+            return Op::gt;
+        }
+        if ($text == '>=') {
+            return Op::ge;
+        }
+        return Op::eq;
+    }
+
+    // a number as written, 10k and 2m included
+    private static function amount(const string& $text) : float64
+    {
+        float64 $times = 1.0;
+        string $digits = $text;
+        if ($text->ends('k')) {
+            $times = 1000.0;
+            $digits = $text->sub(0, $text->size() - 1)->clone();
+        } else if ($text->ends('m')) {
+            $times = 1000000.0;
+            $digits = $text->sub(0, $text->size() - 1)->clone();
+        }
+        return (Program::number($digits) ?? 0.0) * $times;
+    }
+
+    // the text of the tokens from offset `$from` to `$to`, as the rule wrote them
+    private static function slice(const array<Token>& $tokens, usize $from, usize $to) : string
+    {
+        string $out = '';
+        foreach ($tokens as const &$t) {
+            if ($t->at < $from || $t->at >= $to || $t->kind == Tok::end) {
+                continue;
+            }
+            if (!$out->empty()) {
+                $out->append(' ');
+            }
+            if ($t->kind == Tok::text) {
+                $out->append("'{$t->text}'");
+            } else {
+                $out->append($t->text);
+            }
+        }
+        return $out;
+    }
+}

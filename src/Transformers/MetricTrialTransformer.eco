@@ -1,0 +1,39 @@
+namespace Sediment::Transformers;
+
+use Sediment::Codec::Clock;
+use Sediment::Query::Hit;
+use Sediment::Types::MetricTrialResult;
+
+/**
+ * What a metric trial found: how many events it matched of how many it read, the newest it matched
+ * (`samples`, as events), whether it stopped early and why, from when, and what it could not read.
+ */
+#[atomic]
+public class MetricTrialTransformer : nexus::rest::Transformer<MetricTrialResult>
+{
+    public function name() : string
+    {
+        return 'metric_trial';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        return ['samples'];
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        return ['samples'];
+    }
+
+    public function map(const MetricTrialResult& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('matched', $t->matched);
+        $item->int('scanned', $t->scanned);
+        $item->bool('partial', !$t->stopped->empty());
+        $item->text('stopped', $t->stopped);
+        $item->text('from', Clock::format($t->from));
+        $item->texts('problems', $t->problems, item: 'problem');
+        $item->includeCollection<Hit>('samples', $t->samples);
+    }
+}

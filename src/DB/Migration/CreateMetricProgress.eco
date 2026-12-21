@@ -1,0 +1,26 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * How far each metric has counted each service's events, at which generation of the metric, and
+ * whether it is reading the stored blocks to catch up.
+ */
+#[carbon::migration: '20261222090300_create_metric_progress']
+public class CreateMetricProgress : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metric_progress')
+            ->bigint('metric_id')
+            ->bigint('service_id')
+            ->bigint('generation', $default: 1)
+            ->bigint('seq', $default: 0)
+            ->bigint('cutoff', $default: 0)
+            ->string('mode', 16, $default: 'catchup')
+            ->primary(['metric_id', 'service_id']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metric_progress');
+    }
+}

@@ -1,0 +1,16 @@
+namespace Sediment::DB::Model;
+
+/**
+ * How many events a metric matched in one service in one bucket: `res` 0 is a minute, 1 an hour
+ * and 2 a day, `bucket` its start in unix seconds. Written and summed with statements, never
+ * loaded row by row.
+ */
+#[carbon::table: 'metric_counts']
+public struct MetricCount
+{
+    public int64 $metricId;
+    public int64 $res;
+    public int64 $bucket;
+    public int64 $serviceId;
+    public int64 $n;
+}

@@ -1,0 +1,57 @@
+namespace Sediment::Meter;
+
+/**
+ * Sequence numbers packed for `metric_hits`: rising numbers, each written as its distance from the
+ * one before (the first from `base`) in 7-bit groups, low first, the top bit set on all but the
+ * last. A run of neighbouring events costs a byte each.
+ */
+public struct SeqList
+{
+    public static function pack(const array<uint64>& $seqs, uint64 $base) : string
+    {
+        string $out = '';
+        uint64 $last = $base;
+        foreach ($seqs as $s) {
+            uint64 $d = $s - $last;
+            $last = $s;
+            while ($d >= 128) {
+                $out->push((($d & 127) | 128) as uint8);
+                $d = $d >> 7;
+            }
+            $out->push($d as uint8);
+        }
+        return $out;
+    }
+
+    /**
+     * The numbers `$packed` holds, rising; null when it is cut short.
+     */
+    public static function unpack(const string& $packed, uint64 $base) : array<uint64>?
+    {
+        array<uint64> $out = [];
+        uint64 $last = $base;
+        uint64 $d = 0;
+        uint64 $shift = 0;
+        usize $i = 0;
+        while ($i < $packed->size()) {
+            uint64 $b = $packed->byte($i) as uint64;
+            $d = $d | (($b & 127) << $shift);
+            if ($b < 128) {
+                $last = $last + $d;
+                $out[] = $last;
+                $d = 0;
+                $shift = 0;
+            } else {
+                $shift = $shift + 7;
+                if ($shift > 63) {
+                    return null;
+                }
+            }
+            $i++;
+        }
+        if ($shift != 0) {
+            return null;
+        }
+        return $out;
+    }
+}

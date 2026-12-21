@@ -10,11 +10,12 @@ use Sediment::Types::TrialResult;
 /**
  * Tries a Guard rule on the logs already stored, without keeping it or banning anyone: which
  * actors it would strike, when, and on which events. `when` is the condition, like
- * `http.path == '*.env*'` (text ignores case, `*` and `?` make a glob), `http.host ==
- * regex('^[0-9.]+$')`, `http.ip == cidr('10.0.0.0/8')`, `http.status >= 500`, `x in ['a', 'b']`,
- * `exists(path)`, with and, or, not; or counts in a window: `seen(http.path == '*.env*') and
- * seen(http.path == '*.git*')`, `count() > 10000` with `within` like 1d. `unless` is an event
- * condition never counted. Admins only.
+ * `http.path ~ '*.env*'` (a glob: `*` and `?`, case ignored), `http.method == POST` (exact,
+ * case ignored), `http.host == regex('^[0-9.]+$')`, `http.ip == cidr('10.0.0.0/8')`,
+ * `http.status >= 500`, `severity >= err`, `x in ['a', 'b']`, `exists(path)`, with and, or, not;
+ * or counts in a window: `seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')`,
+ * `count() > 10000` with `within` like 1d. `unless` is an event condition never counted. Admins
+ * only.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class TestGuardRuleTool : nexus::mcp::Tool

@@ -176,6 +176,30 @@ The most actors whose rule windows Guard keeps in memory. The idlest are forgott
 
 How many days of daily statistics per actor Guard keeps. Bans and strikes are kept for good. Default `90`.
 
+## Metrics
+
+[Metrics](./metrics.md) count on a thread of their own. These settings tune them.
+
+#### SEDIMENT_METER_FLUSH
+
+How often what the metrics counted is written. Default `1s`.
+
+#### SEDIMENT_METER_QUEUE
+
+The most published blocks whose counts may wait. Beyond it, their counts are read from the store a moment later instead, so metrics never hold up publishing and nothing is missed. Default `20000`.
+
+#### SEDIMENT_METER_STEP
+
+How many stored blocks one step of catching up reads: a new metric's backfill, or after a restart. Default `64`.
+
+#### SEDIMENT_METER_MINUTE_DAYS and SEDIMENT_METER_HOUR_DAYS
+
+How many days of minute counts and of hour counts are kept. Day counts are kept for good. Defaults `14` and `400`.
+
+#### SEDIMENT_METER_TRAIN_AT
+
+When, in UTC, every metric learns its rate again each day, as `HH:MM`. Default `00:15`.
+
 ## The line intake
 
 #### SEDIMENT_INTAKE

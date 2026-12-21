@@ -1,0 +1,19 @@
+namespace Sediment::DB::Model;
+
+/**
+ * The events a metric matched in one block of one service: the block's sequence range, the times
+ * of the events it matched (unix nanoseconds), how many, and their sequence numbers packed by
+ * `Sediment::Meter::SeqList`.
+ */
+#[carbon::table: 'metric_hits']
+public struct MetricHit
+{
+    public int64 $metricId;
+    public int64 $serviceId;
+    public int64 $firstSeq;
+    public int64 $lastSeq;
+    public int64 $minT;
+    public int64 $maxT;
+    public int64 $n;
+    public hydrahon::Bytes $seqs;
+}

@@ -1,0 +1,33 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Meter::Scores;
+use Sediment::Services::MetricService;
+use Sediment::Transformers::MetricTransformer;
+use Sediment::Types::Caller;
+
+/**
+ * `GET /v1/metrics/{id}`: one metric and how its rate stands now.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class GetMetric : nexus::Action
+{
+    private MetricService $metrics;
+    private Scores $scores;
+    private MetricTransformer $transformer;
+
+    public constructor(MetricService $metrics, Scores $scores, MetricTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->scores = $scores;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->get($id, $c);
+        array<Metric> $one = [$m];
+        return $this->transformer->createResponse($payload, $m, ListMetrics::scored($this->scores, $one));
+    }
+}

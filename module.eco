@@ -42,6 +42,8 @@
 #[requires: "echolang/libcrypto" { version: "^0.3.3" }]
 #[requires: "echolang/libhttp" { version: "^0.2.11" }]
 #[requires: "echolang/libtcp" { version: "^0.2.3" }]
+// the expected rate of each metric, learned from its hour counts
+#[requires: "echolang/libann" { version: "^0.2.2" }]
 
 // secret filtering (and its POSIX regex shim), shared with the client and the ingester
 #[depends: "client/filter"]

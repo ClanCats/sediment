@@ -1,0 +1,31 @@
+namespace Sediment::DB::Model;
+
+/**
+ * The rate a metric learned at one generation: the network as libann encodes it, the scaling its
+ * inputs and output need (JSON, which libann does not keep), the hours it learned from (unix
+ * seconds), how far its guesses spread (`sigma`, in log space) and how far off they were on hours
+ * it did not learn from (`holdoutMae`).
+ */
+#[carbon::model: 'metric_models']
+public class MetricModel : carbon::Model<MetricModel, MetricModelRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public int64 $metricId;
+    public int64 $generation;
+    public int64 $trainedAt;
+    public int64 $fromT;
+    public int64 $toT;
+    public int64 $samples;
+    public hydrahon::Bytes $weights;
+    public string $scaler;
+    public float64 $sigma = 0.0;
+    public float64 $holdoutMae = 0.0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+}

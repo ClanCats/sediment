@@ -3,6 +3,7 @@ namespace Sediment::Guard;
 use std::thread;
 use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 use Sediment::Logs::{RuleLeftOut, RulesUnread};
+use Sediment::Expr::{Expr, Program};
 
 /**
  * The enabled rules, compiled once for Guard's thread, which asks for them with every group of

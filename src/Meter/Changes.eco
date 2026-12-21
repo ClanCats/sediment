@@ -1,0 +1,33 @@
+namespace Sediment::Meter;
+
+/**
+ * Versions of what the metrics keep in memory: `metrics` grows when a metric is created, changed or
+ * removed, so the classifier compiles them again, and `trained` when a rate was learned, so the
+ * forecasts read it again. Shared by every thread.
+ */
+#[atomic]
+public class Changes
+{
+    private atomic<int64> $metrics = atomic<int64>(1);
+    private atomic<int64> $trained = atomic<int64>(1);
+
+    public const function metrics() : int64
+    {
+        return $this->metrics->load();
+    }
+
+    public const function trained() : int64
+    {
+        return $this->trained->load();
+    }
+
+    public function changed() : void
+    {
+        $this->metrics->add(1);
+    }
+
+    public function learned() : void
+    {
+        $this->trained->add(1);
+    }
+}

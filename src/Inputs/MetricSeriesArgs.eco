@@ -1,0 +1,50 @@
+namespace Sediment::Inputs;
+
+/**
+ * A metric's counts over time.
+ */
+#[nexus::input]
+public struct MetricSeriesArgs
+{
+    /**
+     * The metric's name (list_metrics).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $metric;
+
+    /**
+     * Bucket size: `minute`, `hour` (the default) or `day`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['minute', 'hour', 'day', 'm', 'h', 'd'] }]
+    public string $res = 'hour';
+
+    /**
+     * Oldest bucket: RFC 3339, a unix number, or an age before now (`6h`, `7d`). Default: the last 6 hours of minutes, 7 days of hours or 90 days of days.
+     */
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $from = '';
+
+    /**
+     * Newest bucket (excluded), written like `from`; now by default.
+     */
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $to = '';
+
+    /**
+     * Only this service's counts; every service the metric counts when empty.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $service = '';
+
+    /**
+     * Fields to show per bucket: `t,n` (only these), `-low,-high`, `all`, or `?`.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

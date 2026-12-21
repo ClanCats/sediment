@@ -1,0 +1,32 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::Inputs::MetricTrial;
+use Sediment::Services::MetricService;
+use Sediment::Transformers::MetricTrialTransformer;
+use Sediment::Types::{Caller, MetricTrialResult};
+
+/**
+ * `POST /v1/admin/metrics/trials`: tries a metric's condition on the events stored in the last
+ * `from` (`1h`, at most `7d`), newest first: how many it matches of how many it read, and the
+ * newest `limit` it matched. Nothing is kept. A trial stops after two million events or 20
+ * seconds, and says so in `partial`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class TestMetric : nexus::Action
+{
+    private MetricService $metrics;
+    private MetricTrialTransformer $transformer;
+
+    public constructor(MetricService $metrics, MetricTrialTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<MetricTrial> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        MetricTrialResult $found = try $this->metrics->trial($in->value, $c);
+        return $this->transformer->createResponse($payload, $found);
+    }
+}

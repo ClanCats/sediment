@@ -1,0 +1,24 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * How many events each metric matched, per service and per minute, hour and day.
+ */
+#[carbon::migration: '20261222090100_create_metric_counts']
+public class CreateMetricCounts : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metric_counts')
+            ->bigint('metric_id')
+            ->tinyint('res')
+            ->bigint('bucket')
+            ->bigint('service_id')
+            ->bigint('n', $default: 0)
+            ->primary(['metric_id', 'res', 'bucket', 'service_id']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metric_counts');
+    }
+}

@@ -5,6 +5,7 @@ use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 use Sediment::Journal::{Fault, Files, Journal};
+use Sediment::Meter::Matched;
 use Sediment::Native::FileError;
 use Sediment::Store::{Block, BlockHeader, OpenSegment};
 use Sediment::Logs::{PublishingStopped, RedactionsUncounted};
@@ -37,6 +38,7 @@ public class Coordinator
     private Tally $tally;
     private Ids $ids;
     private thread::handle? $worker = null;
+    private array<function<void(const array<Matched>&)>> $published = [];
     private thread::mutex<map<int64, uint64>> $shared = thread::mutex<map<int64, uint64>>(map<int64, uint64>());
 
     // only the coordinator thread touches these once it runs
@@ -68,6 +70,15 @@ public class Coordinator
         $this->open = $open;
         $g = $this->shared->lock();
         $g->value = $progress;
+    }
+
+    /**
+     * `$hooks` hear what the metrics matched in every round, on the coordinator thread, once the
+     * round is committed. Set before `start`.
+     */
+    public function publishing(array<function<void(const array<Matched>&)>> $hooks) : void
+    {
+        $this->published = $hooks;
     }
 
     /**
@@ -303,17 +314,35 @@ public class Coordinator
         if ($this->fault->hit('after-catalog')) {
             return false;
         }
+        array<Matched> $matched = [];
         {
             $g = $this->shared->lock();
-            foreach ($round->headers as const &$h) {
+            usize $i = 0;
+            while ($i < $round->headers->count()) {
+                const BlockHeader& $h = &$round->headers[$i];
                 int64 $service = $h->service as int64;
+                uint64 $before = 0;
+                if ($this->done->has($service)) {
+                    $before = $this->done->get($service);
+                }
                 if (!$this->done->has($service) || $this->done->get($service) < $h->lastSeq) {
                     $this->done[$service] = $h->lastSeq;
                     $g->value[$service] = $h->lastSeq;
                 }
+                if ($round->matched[$i] != null) {
+                    Matched $m = guard $round->matched[$i];
+                    $m->after = $before;
+                    $matched[] = mv $m;
+                }
+                $i++;
             }
         }
         $this->files->reclaim($this->done, $this->journal->current());
+        if (!$matched->empty()) {
+            foreach ($this->published as const &$hear) {
+                $hear($matched);
+            }
+        }
         return true;
     }
 
@@ -380,7 +409,7 @@ public class Coordinator
 
 /**
  * The blocks one commit publishes: each block's header, Bloom filter, segment and place in it,
- * and the segments they went to.
+ * what the metrics matched in it, and the segments they went to.
  */
 internal struct Round
 {
@@ -390,11 +419,13 @@ internal struct Round
     public array<int64> $offsets = [];
     public array<int64> $lengths = [];
     public array<int64> $frames = [];
+    public array<Matched?> $matched = [];
     public map<int64, OpenSegment> $segments = map<int64, OpenSegment>();
 
     public function add(const Encoded& $e, OpenSegment $seg, int64 $offset, int64 $length) : void
     {
         $this->headers[] = $e->block->header;
+        $this->matched[] = $e->matched;
         $this->blooms[] = $e->block->bloom;
         $this->segmentIds[] = $seg->id;
         $this->offsets[] = $offset;

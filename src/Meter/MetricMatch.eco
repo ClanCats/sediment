@@ -1,0 +1,54 @@
+namespace Sediment::Meter;
+
+/**
+ * What one metric matched among some events of one service: how many in each minute (unix seconds
+ * of its start), the times of the first and last (unix nanoseconds), and their sequence numbers
+ * when the metric keeps them.
+ */
+public struct MetricMatch
+{
+    public int64 $metricId;
+    public int64 $n = 0;
+    public int64 $minT = 0;
+    public int64 $maxT = 0;
+    public map<int64, int64> $minutes = map<int64, int64>();
+    public array<uint64> $seqs = [];
+
+    /**
+     * How far an event's time may lie past its arrival before its arrival counts instead: a clock
+     * that runs ahead must not count into minutes that have not come yet.
+     */
+    public const int64 AHEAD = 300000000000;
+
+    /**
+     * Counts one matched event: its time `$t`, the time it arrived `$ingest` (both unix
+     * nanoseconds) and its sequence number, kept when `$keep`.
+     */
+    public function add(int64 $t, int64 $ingest, uint64 $seq, bool $keep) : void
+    {
+        int64 $at = $t;
+        if ($ingest > 0 && $at > $ingest + MetricMatch::AHEAD) {
+            $at = $ingest;
+        }
+        int64 $secs = $at / 1000000000;
+        int64 $minute = $secs - ($secs % 60);
+        if ($secs < 0 && $secs % 60 != 0) {
+            $minute = $minute - 60;
+        }
+        if ($this->minutes->has($minute)) {
+            $this->minutes[$minute] = $this->minutes->get($minute) + 1;
+        } else {
+            $this->minutes[$minute] = 1;
+        }
+        if ($this->n == 0 || $at < $this->minT) {
+            $this->minT = $at;
+        }
+        if ($this->n == 0 || $at > $this->maxT) {
+            $this->maxT = $at;
+        }
+        $this->n = $this->n + 1;
+        if ($keep) {
+            $this->seqs[] = $seq;
+        }
+    }
+}

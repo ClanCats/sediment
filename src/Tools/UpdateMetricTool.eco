@@ -1,0 +1,34 @@
+namespace Sediment::Tools;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::{MetricChangeArgs, MetricChanges};
+use Sediment::Services::MetricService;
+use Sediment::Transformers::{Documents, MetricTransformer};
+use Sediment::Types::Caller;
+
+/**
+ * Changes a metric named by `metric`; only what is given changes. A new `when` or `services` starts its counts again from `backfill_days` back and it learns its rate anew; a title, sensitivity, window or note keeps them. Admins only, and only when the person asks.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateMetricTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private MetricTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, MetricTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, MetricChangeArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $known = try $this->metrics->named($in->metric, $c);
+        MetricChanges $to = MetricChanges($in->name, $in->title, $in->when, $in->services, $in->enabled, $in->keepHits, $in->windowMins, $in->sensitivity, $in->minDelta, $in->backfillDays, $in->note);
+        Metric $m = try $this->metrics->update($known->id, $to);
+        return Metered::answer(Documents::one<Metric>($this->transformer, $m, $this->network), '');
+    }
+}

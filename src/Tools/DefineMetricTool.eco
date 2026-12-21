@@ -1,0 +1,30 @@
+namespace Sediment::Tools;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::NewMetric;
+use Sediment::Services::MetricService;
+use Sediment::Transformers::{Documents, MetricTransformer};
+
+/**
+ * Defines a metric: `when` is the condition an event must meet to count, one event at a time, like `severity >= err` or `http.method == POST and http.path ~ '/v1/auth/sessions*'` (`==` exact, `~` a glob with `*` and `?`, text ignores case; also regex('...'), cidr('...'), numbers, `in [...]`, `exists(path)`, and, or, not). It counts the events of `services` (every service when empty), first the last `backfill_days` from the store, then each as it arrives, and learns its expected rate once it counted a week. Try the condition with test_metric first. Admins only, and only when the person asks.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class DefineMetricTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private MetricTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, MetricTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, NewMetric $in) : result<nexus::Response, nexus::Problem>
+    {
+        Metric $m = try $this->metrics->create($in);
+        return Metered::answer(Documents::one<Metric>($this->transformer, $m, $this->network), "it counts the stored events first; list_metrics says catching_up until it is done\n");
+    }
+}

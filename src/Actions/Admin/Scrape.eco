@@ -134,6 +134,14 @@ public class Scrape : nexus::Action
         $out->head('sediment_guard_blocklist_fetches_total', 'Blocklist fetches, by whether the list had changed.', 'counter');
         $out->line('sediment_guard_blocklist_fetches_total', 'result="changed"', $m->blocklistFetches->load() - $m->blocklistUnchanged->load());
         $out->line('sediment_guard_blocklist_fetches_total', 'result="unchanged"', $m->blocklistUnchanged->load());
+        $out->head('sediment_meter_blocks_total', 'Blocks the metrics counted, by how they reached them.', 'counter');
+        $out->line('sediment_meter_blocks_total', 'via="published"', $m->meterBlocks->load());
+        $out->line('sediment_meter_blocks_total', 'via="dropped"', $m->meterDropped->load());
+        $out->line('sediment_meter_blocks_total', 'via="store"', $m->meterCatchupBlocks->load());
+        $out->head('sediment_meter_events_total', 'Events the metrics matched.', 'counter');
+        $out->line('sediment_meter_events_total', '', $m->meterMatched->load());
+        $out->head('sediment_meter_trainings_total', 'Rates the metrics learned.', 'counter');
+        $out->line('sediment_meter_trainings_total', '', $m->meterTrainings->load());
         $out->head('sediment_tail_subscribers', 'Live tails open.', 'gauge');
         $out->line('sediment_tail_subscribers', '', $this->tail->count() as int64);
 

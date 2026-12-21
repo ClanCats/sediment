@@ -40,6 +40,7 @@
         { text: "Watching it", link: "/guide/monitoring" },
         { text: "Backups and restores", link: "/guide/backups" },
         { text: "Guard and blocklists", link: "/guide/guard" },
+        { text: "Metrics and the unusual", link: "/guide/metrics" },
         { text: "Upgrading", link: "/guide/upgrades" },
         { text: "When something goes wrong", link: "/guide/troubleshooting" }
     ] },

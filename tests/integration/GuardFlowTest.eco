@@ -266,7 +266,7 @@ internal struct Ruled
 test a_rule_over_a_window_bans_an_actor_and_says_why
 {
     $w = World();
-    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path == \'*.env*\') and seen(http.path == \'*.git*\')","within":"1d","release_after":"14d"}');
+    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')","within":"1d","release_after":"14d"}');
     int64 $now = time::timestamp::now()->unix_secs();
     string $a = Ruled::request('203.0.113.7', '/.env', 'shop.example.com', $now - 30);
     string $b = Ruled::request('203.0.113.7', '/index.html', 'shop.example.com', $now - 20);
@@ -352,7 +352,7 @@ test a_count_spares_allowed_actors_and_what_unless_excludes
 test a_rule_that_watches_strikes_without_banning
 {
     $w = World();
-    Ruled::make($w, '{"name":"probe","when":"http.path == \'*.php\'","mode":"watch"}');
+    Ruled::make($w, '{"name":"probe","when":"http.path ~ \'*.php\'","mode":"watch"}');
     int64 $now = time::timestamp::now()->unix_secs();
     string $e = Ruled::request('203.0.113.7', '/wp-login.php', 'x', $now);
     $w->send("\{\"events\":[{$e}]}");
@@ -376,10 +376,10 @@ test rules_are_checked_when_saved_and_kept_by_name
     $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","mode":"shout"}')->status(422);
     $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","services":["nope"]}')->status(422)->invalid('services');
     $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","release_after":"soon"}')->status(422)->invalid('release_after');
-    json::Value $made = $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path == \'*.php\'"}')->status(201)->json('data.release_after', 604800)->json('data.mode', 'ban')->json('data.enabled', true)->document()->get('data') ?? json::object();
+    json::Value $made = $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path ~ \'*.php\'"}')->status(201)->json('data.release_after', 604800)->json('data.mode', 'ban')->json('data.enabled', true)->document()->get('data') ?? json::object();
     int64 $id = $made->get('id')?->asInt() ?? 0;
-    $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path == \'*.asp\'"}')->status(409);
-    $w->api->patch("/v1/admin/guard/rules/{$id}", json: '{"release_after":"never","enabled":false,"services":["billing"]}')->status(200)->isNull('data.release_after')->json('data.enabled', false)->json('data.services[0]', 'billing')->json('data.when', 'http.path == \'*.php\'');
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path ~ \'*.asp\'"}')->status(409);
+    $w->api->patch("/v1/admin/guard/rules/{$id}", json: '{"release_after":"never","enabled":false,"services":["billing"]}')->status(200)->isNull('data.release_after')->json('data.enabled', false)->json('data.services[0]', 'billing')->json('data.when', 'http.path ~ \'*.php\'');
     $w->api->patch("/v1/admin/guard/rules/{$id}", json: '{"when":"count() > 1"}')->status(422);
     $w->api->get('/v1/admin/guard/rules')->status(200)->json('data[0].name', 'php');
     $w->api->patch('/v1/admin/guard/rules/99999', json: '{"enabled":true}')->status(404);
@@ -393,7 +393,7 @@ test rules_are_checked_when_saved_and_kept_by_name
 test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
 {
     $w = World();
-    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'"}')->status(422)->invalid('services');
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'"}')->status(422)->invalid('services');
     $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
     int64 $now = time::timestamp::now()->unix_secs();
     string $a = Ruled::request('203.0.113.7', '/.env', 'x', $now - 3600);
@@ -402,13 +402,13 @@ test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
     int64 $last = $w->send("\{\"events\":[{$a},{$b},{$c}]}")->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.1"}')->status(201);
-    json::Value $doc = $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'","from":"2h"}')->status(200)->json('data.scanned', 3)->json('data.actors', 3)->json('data.allowed', 1)->json('data.partial', false)->document()->get('data') ?? json::object();
+    json::Value $doc = $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'","from":"2h"}')->status(200)->json('data.scanned', 3)->json('data.actors', 3)->json('data.allowed', 1)->json('data.partial', false)->document()->get('data') ?? json::object();
     json::Value $strikes = $doc->get('strikes') ?? json::arr();
     expect($strikes->count())->is(1);
     expect($strikes[0]->get('value')?->asStr() ?? '')->is('203.0.113.7');
     expect(json::dump($strikes[0]->get('evidence') ?? json::object()))->has('/.env');
     // older than the replay reaches
-    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'*.env\'","from":"10m"}')->status(200)->count('data.strikes', 0);
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'","from":"10m"}')->status(200)->count('data.strikes', 0);
     $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ==","from":"2h"}')->status(422)->invalid('when');
     $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'x\'","from":"90d"}')->status(422)->invalid('from');
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is('');
@@ -419,7 +419,7 @@ test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
 test a_backup_keeps_guards_bans_and_rules
 {
     $w = World();
-    Ruled::make($w, '{"name":"php","when":"http.path == \'*.php\'"}');
+    Ruled::make($w, '{"name":"php","when":"http.path ~ \'*.php\'"}');
     $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"by hand"}')->status(201);
     std::fs::path $tmp = guard std::fs::tempdir() else {
         die('no temp folder');
@@ -452,7 +452,7 @@ internal function guardTool(ecotest::http::Api $api, const string& $name, const 
 test mcp_says_why_an_actor_is_banned_and_bans_and_releases
 {
     $w = World();
-    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path == \'*.env*\') and seen(http.path == \'*.git*\')","within":"1d"}');
+    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')","within":"1d"}');
     int64 $now = time::timestamp::now()->unix_secs();
     string $a = Ruled::request('203.0.113.7', '/.env', 'x', $now - 20);
     string $b = Ruled::request('203.0.113.7', '/.git/HEAD', 'x', $now - 10);
@@ -468,7 +468,7 @@ test mcp_says_why_an_actor_is_banned_and_bans_and_releases
     expect(guardTool($w->api, 'get_actor', '{"value":"198.51.100.1"}'))->has('has not seen');
     expect(guardTool($w->api, 'list_actors', '{"sort":"recent"}'))->has('203.0.113.7');
     expect(guardTool($w->api, 'list_guard_rules', '{}'))->has('secret-probing');
-    string $trial = guardTool($w->api, 'test_guard_rule', '{"when":"http.path == \'*.env\'","from":"1h"}');
+    string $trial = guardTool($w->api, 'test_guard_rule', '{"when":"http.path ~ \'*.env\'","from":"1h"}');
     expect($trial)->has('scanned');
     string $made = guardTool($w->api, 'ban_actor', '{"value":"198.51.100.0/24","note":"a scanner farm","release_after":"7d"}');
     expect($made)->has('198.51.100.0/24');

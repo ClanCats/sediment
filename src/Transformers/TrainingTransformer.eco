@@ -1,0 +1,38 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::Training;
+
+/**
+ * A rate a metric just learned: from which hours, how many, and how good its guesses were.
+ */
+#[atomic]
+public class TrainingTransformer : nexus::rest::Transformer<Training>
+{
+    public function name() : string
+    {
+        return 'training';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const Training& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('metric', $t->metricId);
+        $item->int('trained_at', $t->trainedAt);
+        $item->int('from', $t->from);
+        $item->int('to', $t->to);
+        $item->int('hours', $t->hours);
+        $item->float('sigma', $t->sigma);
+        $item->float('mae', $t->mae);
+    }
+}

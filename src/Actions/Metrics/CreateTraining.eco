@@ -1,0 +1,29 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::Services::MetricService;
+use Sediment::Transformers::TrainingTransformer;
+use Sediment::Types::Training;
+
+/**
+ * `POST /v1/admin/metrics/{id}/trainings`: the metric learns its rate now from the hours it counted
+ * (each metric learns again every day on its own). It needs a week of hours, counted completely:
+ * `409` until then, and while it still reads the stored events.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateTraining : nexus::Action
+{
+    private MetricService $metrics;
+    private TrainingTransformer $transformer;
+
+    public constructor(MetricService $metrics, TrainingTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        Training $t = try $this->metrics->train($id);
+        return $this->transformer->createResponse($payload, $t, status: 201);
+    }
+}

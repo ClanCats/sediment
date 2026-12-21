@@ -1,0 +1,26 @@
+namespace Sediment::Inputs;
+
+/**
+ * A metric's condition to try on the events already stored, without keeping it.
+ */
+#[nexus::input]
+public struct MetricTrial
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string $when;
+
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string> $services = [];
+
+    /**
+     * How far back to look: `1h` when not given, at most `7d`.
+     */
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string $from = '1h';
+
+    /**
+     * The most matched events to show, 0 to 100.
+     */
+    #[nexus::rule: { min: 0, max: 100 }]
+    public int64 $limit = 20;
+}

@@ -1,0 +1,34 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::NewMetric;
+use Sediment::Meter::Scores;
+use Sediment::Services::MetricService;
+use Sediment::Transformers::MetricTransformer;
+
+/**
+ * `POST /v1/admin/metrics`: a new metric, checked before it is kept: a condition that does not
+ * compile is refused with the place it goes wrong. It counts its `backfill_days` from the store,
+ * then every event as it arrives; try the condition first with `POST /v1/admin/metrics/trials`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateMetric : nexus::Action
+{
+    private MetricService $metrics;
+    private Scores $scores;
+    private MetricTransformer $transformer;
+
+    public constructor(MetricService $metrics, Scores $scores, MetricTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->scores = $scores;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewMetric> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Metric $m = try $this->metrics->create($in->value);
+        array<Metric> $one = [$m];
+        return $this->transformer->createResponse($payload, $m, ListMetrics::scored($this->scores, $one), status: 201);
+    }
+}

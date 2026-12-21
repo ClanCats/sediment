@@ -1,0 +1,52 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new metric. `when` is the condition an event must meet to count, one event at a time, like
+ * `severity >= err` or `http.method == POST and http.path ~ '/v1/auth/sessions*'`. It counts the
+ * events of `services` (every service when empty) from `backfill_days` back, and judges its rate
+ * over the last `window_mins` minutes: abnormal once it is `sensitivity` deviations from what it
+ * learned to expect and at least `min_delta` events off.
+ */
+#[nexus::input]
+public struct NewMetric
+{
+    /**
+     * Lower case letters, digits, `.`, `_` and `-`, like `session_creation`.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64, check: 'Sediment::Rules::MetricName' }]
+    public string $name;
+
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $title = '';
+
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string $when;
+
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string> $services = [];
+
+    public bool $enabled = true;
+
+    /**
+     * Whether it keeps which events it matched, to list them; the counts are kept either way.
+     */
+    #[nexus::name: 'keep_hits']
+    public bool $keepHits = true;
+
+    #[nexus::name: 'window_mins']
+    #[nexus::rule: { min: 1, max: 1440 }]
+    public int64 $windowMins = 15;
+
+    public float64 $sensitivity = 4.0;
+
+    #[nexus::name: 'min_delta']
+    #[nexus::rule: { min: 0, max: 1000000000 }]
+    public int64 $minDelta = 5;
+
+    #[nexus::name: 'backfill_days']
+    #[nexus::rule: { min: 0, max: 400 }]
+    public int64 $backfillDays = 28;
+
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string $note = '';
+}

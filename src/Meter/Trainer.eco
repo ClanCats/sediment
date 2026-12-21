@@ -1,0 +1,271 @@
+namespace Sediment::Meter;
+
+use std::thread;
+use std::time;
+use Sediment::Config::MeterConfig;
+use Sediment::DB::Model::{Metric, MetricCountTable, MetricModel, MetricModelRepository, MetricModelTable, MetricProgressTable, MetricRepository, MetricTable};
+use Sediment::Logs::{MeterClockUnstarted, MetricTrained, MetricUntrained};
+use Sediment::Metrics::Metrics;
+use Sediment::Types::Resolution;
+
+/**
+ * Teaches each metric its expected rate from its hour counts: every day at `SEDIMENT_METER_TRAIN_AT`
+ * (UTC), as soon as a metric that has none (or one of an older generation) has counted a week, and
+ * when asked. A thread of its own; one metric learns at a time. A metric still reading the store
+ * does not learn, its hours are not complete yet.
+ */
+#[atomic]
+public class Trainer
+{
+    private nexus::Logger $log;
+    private carbon::DB $db;
+    private Changes $changes;
+    private Scores $scores;
+    private Metrics $metrics;
+    private int64 $atMinute;
+    private atomic<bool> $on = atomic<bool>(false);
+    private thread::handle? $worker = null;
+    private thread::mutex<int64> $gate = thread::mutex<int64>(0);
+
+    public constructor(carbon::DB $db, Changes $changes, Scores $scores, Metrics $metrics, const MeterConfig& $config, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->db = $db;
+        $this->changes = $changes;
+        $this->scores = $scores;
+        $this->metrics = $metrics;
+        $this->atMinute = Trainer::minuteOf($config->meterTrainAt);
+    }
+
+    public function start() : void
+    {
+        if ($this->on->load()) {
+            return;
+        }
+        $this->on->store(true);
+        Trainer $self = $this;
+        int64 $at = $this->atMinute;
+        thread::handle $h = guard thread::spawn(function[$self, $at]() : void {
+            int64 $slept = 0;
+            int64 $day = -1;
+            // a minute in, the metrics that never learned try for the first time
+            int64 $sweep = 540000;
+            while ($self->alive()) {
+                thread::sleep(250);
+                $slept = $slept + 250;
+                $sweep = $sweep + 250;
+                if ($slept < 60000) {
+                    continue;
+                }
+                $slept = 0;
+                int64 $now = time::timestamp::now()->unix_secs();
+                int64 $today = $now / 86400;
+                if (($now % 86400) / 60 >= $at && $today != $day) {
+                    $day = $today;
+                    $self->all(false);
+                }
+                if ($sweep >= 600000) {
+                    $sweep = 0;
+                    $self->all(true);
+                }
+            }
+        }) else ($e) {
+            $this->log->emit<MeterClockUnstarted>($e->message());
+            return;
+        };
+        $this->worker = $h;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->worker?->join();
+        $this->worker = null;
+    }
+
+    /**
+     * Teaches every enabled metric (or, when `$untrained`, those without a rate of their current
+     * generation) its rate, one after the other.
+     */
+    internal function all(bool $untrained) : void
+    {
+        carbon::Session $s = $this->db->scoped();
+        MetricRepository $repo = guard $s->repo<MetricRepository>() else {
+            return;
+        };
+        array<Metric> $enabled = guard $repo->find()->where(MetricTable::$enabled == true)->get() else {
+            return;
+        };
+        foreach ($enabled as const &$m) {
+            if (!$this->alive()) {
+                return;
+            }
+            if ($untrained) {
+                bool $has = Trainer::trained($s, $m)->or(true);
+                if ($has) {
+                    continue;
+                }
+            }
+            match ($this->train($m->id)) {
+                .ok($x) => {},
+                .error($e) => {
+                    bool $quiet = match ($e) {
+                        .catching => true,
+                        .forecast($f) => true,
+                        else => false,
+                    };
+                    if (!$quiet) {
+                        $this->log->emit<MetricUntrained>($m->name, "{$e}");
+                    }
+                },
+            };
+        }
+    }
+
+    /**
+     * Teaches metric `$id` its rate now, on the calling thread, from the most recent hours it counted
+     * completely; the rate it learned, as kept.
+     */
+    public function train(int64 $id) : result<MetricModel, TrainError>
+    {
+        $g = $this->gate->lock();
+        if ($this->scores->behind($id)) {
+            return .error(.catching);
+        }
+        carbon::Session $s = $this->db->scoped();
+        MetricRepository $repo = guard $s->repo<MetricRepository>() else ($e) {
+            return .error(.store("{$e}"));
+        };
+        Metric? $found = guard $repo->find()->get($id) else ($e) {
+            return .error(.store("{$e}"));
+        };
+        Metric $m = guard $found else {
+            return .error(.notFound($id));
+        };
+        int64 $end = Resolution::hour->floor(time::timestamp::now()->unix_secs());
+        int64 $from = guard Trainer::start($s, $m, $end) else ($e) {
+            return .error(.store("{$e}"));
+        };
+        array<int64> $hours = guard Trainer::hours($s, $m->id, $from, $end) else ($e) {
+            return .error(.store("{$e}"));
+        };
+        Trained $t = guard Forecast::train($hours, $from) else ($e) {
+            return .error(.forecast($e));
+        };
+        int64 $used = $from + (($hours->count() as int64) - $t->samples) * 3600;
+        MetricModel $made = MetricModel($metricId: $m->id, $generation: $m->generation, $trainedAt: time::timestamp::now()->unix_millis(), $fromT: $used, $toT: $end, $samples: $t->samples, $weights: hydrahon::Bytes($t->weights), $scaler: Forecast::scaler($t), $sigma: $t->sigma, $holdoutMae: $t->mae);
+        result<MetricModel, carbon::Error> $kept = $s->transaction<MetricModel>(function[$s, $made]() : result<MetricModel, carbon::Error> {
+            MetricModelRepository $models = try $s->repo<MetricModelRepository>();
+            try $models->find()->where(MetricModelTable::$metricId == $made->metricId)->purge();
+            MetricModel $saved = try $models->create($made);
+            return .ok($saved);
+        });
+        MetricModel $out = guard $kept else ($e) {
+            return .error(.store("{$e}"));
+        };
+        $this->metrics->meterTrainings->add(1);
+        $this->changes->learned();
+        $this->log->emit<MetricTrained>($m->name, $t->samples, $t->mae);
+        return .ok($out);
+    }
+
+    // whether `$m` has a rate of its current generation
+    private static function trained(carbon::Session $s, const Metric& $m) : result<bool, carbon::Error>
+    {
+        MetricModelRepository $models = try $s->repo<MetricModelRepository>();
+        bool $has = try $models->find()->where(MetricModelTable::$metricId == $m->id)->where(MetricModelTable::$generation == $m->generation)->exists();
+        return .ok($has);
+    }
+
+    // the first hour `$m` counted completely: after its backfill began, from the first hour it
+    // counted anything, at most `Forecast::MOST` hours before `$end`
+    private static function start(carbon::Session $s, const Metric& $m, int64 $end) : result<int64, carbon::Error>
+    {
+        carbon::Connection $db = $s->connection();
+        hydrahon::Select $cut = hydrahon::Select(from: MetricProgressTable());
+        $cut->fields([hydrahon::fn::max(MetricProgressTable::$cutoff)->named('cutoff')]);
+        $cut->where(MetricProgressTable::$metricId == $m->id);
+        carbon::Cursor $c = try $db->query($cut);
+        int64 $cutoff = 0;
+        bool $row = try $c->step();
+        if ($row) {
+            $cutoff = ($c->int(0) ?? 0) / 1000000000;
+        }
+        hydrahon::Select $first = hydrahon::Select(from: MetricCountTable());
+        $first->fields([hydrahon::fn::min(MetricCountTable::$bucket)->named('first')]);
+        $first->where(MetricCountTable::$metricId == $m->id);
+        $first->where(MetricCountTable::$res == (Resolution::hour->value() as int64));
+        $first->where(MetricCountTable::$n > 0);
+        carbon::Cursor $f = try $db->query($first);
+        int64 $counted = $end;
+        bool $any = try $f->step();
+        if ($any && !$f->isNull(0)) {
+            $counted = $f->int(0) ?? $end;
+        }
+        int64 $from = Resolution::hour->floor($cutoff + 3599);
+        if ($counted > $from) {
+            $from = $counted;
+        }
+        int64 $least = $end - Forecast::MOST * 3600;
+        if ($least > $from) {
+            $from = $least;
+        }
+        return .ok($from);
+    }
+
+    // the count of each hour from `$from` to `$end` (unix seconds), every service summed
+    private static function hours(carbon::Session $s, int64 $metric, int64 $from, int64 $end) : result<array<int64>, carbon::Error>
+    {
+        array<int64> $out = [];
+        if ($end <= $from) {
+            return .ok($out);
+        }
+        hydrahon::Term<int64?> $total = hydrahon::fn::sum(MetricCountTable::$n);
+        hydrahon::Select $sel = hydrahon::Select(from: MetricCountTable());
+        $sel->fields([MetricCountTable::$bucket, $total->named('total')]);
+        $sel->where(MetricCountTable::$metricId == $metric);
+        $sel->where(MetricCountTable::$res == (Resolution::hour->value() as int64));
+        $sel->where(MetricCountTable::$bucket >= $from);
+        $sel->where(MetricCountTable::$bucket < $end);
+        $sel->group([MetricCountTable::$bucket]);
+        carbon::Cursor $c = try $s->connection()->query($sel);
+        map<int64, int64> $counted = map<int64, int64>();
+        while (true) {
+            bool $row = try $c->step();
+            if (!$row) {
+                break;
+            }
+            $counted[$c->int(0) ?? 0] = $c->int(1) ?? 0;
+        }
+        int64 $t = $from;
+        while ($t < $end) {
+            int64 $n = 0;
+            if ($counted->has($t)) {
+                $n = $counted->get($t);
+            }
+            $out[] = $n;
+            $t = $t + 3600;
+        }
+        return .ok($out);
+    }
+
+    // the minute of the day `HH:MM` names; 00:15 when it names none
+    private static function minuteOf(const string& $text) : int64
+    {
+        array<string> $parts = str::split($text, ':')->owned();
+        if ($parts->count() != 2) {
+            return 15;
+        }
+        int64 $h = str::int($parts[0]) ?? -1;
+        int64 $m = str::int($parts[1]) ?? -1;
+        if ($h < 0 || $h > 23 || $m < 0 || $m > 59) {
+            return 15;
+        }
+        return $h * 60 + $m;
+    }
+}

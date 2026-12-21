@@ -1,6 +1,7 @@
 namespace Sediment::Guard;
 
 use std::time;
+use Sediment::Expr::ExprError;
 
 /**
  * Why a rule is refused, naming the field.

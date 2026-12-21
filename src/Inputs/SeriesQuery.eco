@@ -1,0 +1,22 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which counts of a metric to show, from the query string: buckets of `res` (`minute`, `hour` or
+ * `day`) from `from` to `to` (RFC 3339, a unix number or an age like `24h`; by default the last
+ * 6 hours of minutes, 7 days of hours or 90 days of days), of one `service` or of all.
+ */
+#[nexus::input]
+public struct SeriesQuery
+{
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['minute', 'hour', 'day', 'm', 'h', 'd'] }]
+    public string $res = 'hour';
+
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $from = '';
+
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $to = '';
+
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $service = '';
+}

@@ -1,0 +1,17 @@
+namespace Sediment::Meter;
+
+/**
+ * Where one published block lies (its segment file, offset and length), whose it is, and which
+ * events it holds by sequence number and time (unix nanoseconds).
+ */
+public struct StoredBlock
+{
+    public int64 $service;
+    public string $path;
+    public int64 $offset;
+    public int64 $length;
+    public uint64 $firstSeq;
+    public uint64 $lastSeq;
+    public int64 $minT;
+    public int64 $maxT;
+}

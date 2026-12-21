@@ -207,3 +207,89 @@ export type GuardTrial = {
   from: string
   problems: string[]
 }
+
+/** How a metric's rate stands now, over its window. */
+export type MetricNow = {
+  actual: number
+  expected: number
+  ratio: number
+  z: number
+  window_mins: number
+  at: number
+}
+
+export type MetricState = 'learning' | 'catching_up' | 'normal' | 'abnormal' | 'disabled'
+
+export type Metric = {
+  id: number
+  name: string
+  title: string
+  when: string
+  services: string[]
+  enabled: boolean
+  keep_hits: boolean
+  window_mins: number
+  sensitivity: number
+  min_delta: number
+  generation: number
+  backfill_days: number
+  note: string
+  created_at: number
+  updated_at: number
+  state: MetricState
+  now: MetricNow
+  trained_at: number
+}
+
+/** One bucket of a series; `expected`, `low` and `high` once the metric learned its rate. */
+export type SeriesBucket = {
+  t: number
+  n: number
+  expected?: number
+  low?: number
+  high?: number
+}
+
+export type Resolution = 'minute' | 'hour' | 'day'
+
+export type MetricSeries = {
+  metric: number
+  res: Resolution
+  step: number
+  from: number
+  to: number
+  service: string
+  trained_at: number
+  buckets: SeriesBucket[]
+}
+
+export type MetricEpisode = {
+  id: number
+  started_at: number
+  ended_at: number | null
+  direction: 'up' | 'down'
+  peak_ratio: number
+  peak_z: number
+  actual: number
+  expected: number
+}
+
+export type MetricTrial = {
+  matched: number
+  scanned: number
+  partial: boolean
+  stopped: string
+  from: string
+  problems: string[]
+  samples: LogEvent[]
+}
+
+export type MetricTraining = {
+  metric: number
+  trained_at: number
+  from: number
+  to: number
+  hours: number
+  sigma: number
+  mae: number
+}

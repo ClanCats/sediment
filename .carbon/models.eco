@@ -1122,6 +1122,1169 @@ public interface BanWiring
 }
 
 /**
+ * The columns of `metrics` and how `Metric` maps onto them.
+ */
+#[atomic]
+public class MetricTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Metric, int64>
+{
+    public static hydrahon::Term<int64> $id = carbon::select::column<int64>('metrics', 'id');
+    public static hydrahon::Term<string> $name = carbon::select::column<string>('metrics', 'name');
+    public static hydrahon::Term<string> $title = carbon::select::column<string>('metrics', 'title');
+    public static hydrahon::Term<string> $expr = carbon::select::column<string>('metrics', 'expr');
+    public static hydrahon::Term<string> $services = carbon::select::column<string>('metrics', 'services');
+    public static hydrahon::Term<bool> $enabled = carbon::select::column<bool>('metrics', 'enabled');
+    public static hydrahon::Term<bool> $keepHits = carbon::select::column<bool>('metrics', 'keep_hits');
+    public static hydrahon::Term<int64> $windowMins = carbon::select::column<int64>('metrics', 'window_mins');
+    public static hydrahon::Term<float64> $sensitivity = carbon::select::column<float64>('metrics', 'sensitivity');
+    public static hydrahon::Term<int64> $minDelta = carbon::select::column<int64>('metrics', 'min_delta');
+    public static hydrahon::Term<int64> $generation = carbon::select::column<int64>('metrics', 'generation');
+    public static hydrahon::Term<int64> $backfillDays = carbon::select::column<int64>('metrics', 'backfill_days');
+    public static hydrahon::Term<string> $note = carbon::select::column<string>('metrics', 'note');
+    public static hydrahon::Term<int64> $createdAt = carbon::select::column<int64>('metrics', 'created_at');
+    public static hydrahon::Term<int64> $updatedAt = carbon::select::column<int64>('metrics', 'updated_at');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metrics');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricTable::alias('p');`, then
+     * `$p->id`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricTableAlias
+    {
+        return MetricTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+
+    public const function fields() : array<hydrahon::Field>
+    {
+        array<hydrahon::Field> $out = [MetricTable::$id, MetricTable::$name, MetricTable::$title, MetricTable::$expr, MetricTable::$services, MetricTable::$enabled, MetricTable::$keepHits, MetricTable::$windowMins, MetricTable::$sensitivity, MetricTable::$minDelta, MetricTable::$generation, MetricTable::$backfillDays, MetricTable::$note, MetricTable::$createdAt, MetricTable::$updatedAt];
+        return $out;
+    }
+
+    public const function keyIs(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricTable::$id == $key;
+    }
+
+    public const function keyIn(const array<int64>& $keys) : hydrahon::Term<bool>
+    {
+        return MetricTable::$id in $keys;
+    }
+
+    public const function keyAfter(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricTable::$id > $key;
+    }
+
+    public const function byKey() : hydrahon::Order
+    {
+        return MetricTable::$id->asc();
+    }
+
+    public const function keyAt() : usize
+    {
+        return 0;
+    }
+
+    public const function generated() : bool
+    {
+        return true;
+    }
+
+    public const function keyOf(const Sediment::DB::Model::Metric& $m) : int64
+    {
+        return $m->id;
+    }
+
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Metric, carbon::Error>
+    {
+        int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
+        string $c1 = guard $row->text(1) else { return .error(.column('name', carbon::Problem::of($row, 1))); }
+        string $c2 = guard $row->text(2) else { return .error(.column('title', carbon::Problem::of($row, 2))); }
+        string $c3 = guard $row->text(3) else { return .error(.column('expr', carbon::Problem::of($row, 3))); }
+        string $r4 = guard $row->text(4) else { return .error(.column('services', carbon::Problem::of($row, 4))); }
+        array<string> $c4 = guard carbon::codec::Csv()->decode($r4) else ($p) { return .error(.column('services', $p)); }
+        bool $c5 = guard $row->bool(5) else { return .error(.column('enabled', carbon::Problem::of($row, 5))); }
+        bool $c6 = guard $row->bool(6) else { return .error(.column('keep_hits', carbon::Problem::of($row, 6))); }
+        int64 $c7 = guard $row->int(7) else { return .error(.column('window_mins', carbon::Problem::of($row, 7))); }
+        float64 $c8 = guard $row->float(8) else { return .error(.column('sensitivity', carbon::Problem::of($row, 8))); }
+        int64 $c9 = guard $row->int(9) else { return .error(.column('min_delta', carbon::Problem::of($row, 9))); }
+        int64 $c10 = guard $row->int(10) else { return .error(.column('generation', carbon::Problem::of($row, 10))); }
+        int64 $c11 = guard $row->int(11) else { return .error(.column('backfill_days', carbon::Problem::of($row, 11))); }
+        string $c12 = guard $row->text(12) else { return .error(.column('note', carbon::Problem::of($row, 12))); }
+        int64 $c13 = guard $row->int(13) else { return .error(.column('created_at', carbon::Problem::of($row, 13))); }
+        int64 $c14 = guard $row->int(14) else { return .error(.column('updated_at', carbon::Problem::of($row, 14))); }
+        return .ok(Sediment::DB::Model::Metric($id: $c0, $name: $c1, $title: $c2, $expr: $c3, $services: $c4, $enabled: $c5, $keepHits: $c6, $windowMins: $c7, $sensitivity: $c8, $minDelta: $c9, $generation: $c10, $backfillDays: $c11, $note: $c12, $createdAt: $c13, $updatedAt: $c14));
+    }
+
+    public const function snapshot(const Sediment::DB::Model::Metric& $m) : carbon::change::Snapshot
+    {
+        carbon::change::Snapshot $out = carbon::change::Snapshot();
+        int64 $s0 = $m->id;
+        $out->values[] = hydrahon::Value::from($s0);
+        string $s1 = $m->name;
+        $out->values[] = hydrahon::Value::from($s1);
+        string $s2 = $m->title;
+        $out->values[] = hydrahon::Value::from($s2);
+        string $s3 = $m->expr;
+        $out->values[] = hydrahon::Value::from($s3);
+        string $s4 = carbon::codec::Csv()->encode($m->services);
+        $out->values[] = hydrahon::Value::from($s4);
+        bool $s5 = $m->enabled;
+        $out->values[] = hydrahon::Value::from($s5);
+        bool $s6 = $m->keepHits;
+        $out->values[] = hydrahon::Value::from($s6);
+        int64 $s7 = $m->windowMins;
+        $out->values[] = hydrahon::Value::from($s7);
+        float64 $s8 = $m->sensitivity;
+        $out->values[] = hydrahon::Value::from($s8);
+        int64 $s9 = $m->minDelta;
+        $out->values[] = hydrahon::Value::from($s9);
+        int64 $s10 = $m->generation;
+        $out->values[] = hydrahon::Value::from($s10);
+        int64 $s11 = $m->backfillDays;
+        $out->values[] = hydrahon::Value::from($s11);
+        string $s12 = $m->note;
+        $out->values[] = hydrahon::Value::from($s12);
+        int64 $s13 = $m->createdAt;
+        $out->values[] = hydrahon::Value::from($s13);
+        int64 $s14 = $m->updatedAt;
+        $out->values[] = hydrahon::Value::from($s14);
+        return $out;
+    }
+
+    public const function write(const Sediment::DB::Model::Metric& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    {
+        if ($only->has(0)) {
+            int64 $s0 = $m->id;
+            $into[MetricTable::$id] = $s0;
+        }
+        if ($only->has(1)) {
+            string $s1 = $m->name;
+            $into[MetricTable::$name] = $s1;
+        }
+        if ($only->has(2)) {
+            string $s2 = $m->title;
+            $into[MetricTable::$title] = $s2;
+        }
+        if ($only->has(3)) {
+            string $s3 = $m->expr;
+            $into[MetricTable::$expr] = $s3;
+        }
+        if ($only->has(4)) {
+            string $s4 = carbon::codec::Csv()->encode($m->services);
+            $into[MetricTable::$services] = $s4;
+        }
+        if ($only->has(5)) {
+            bool $s5 = $m->enabled;
+            $into[MetricTable::$enabled] = $s5;
+        }
+        if ($only->has(6)) {
+            bool $s6 = $m->keepHits;
+            $into[MetricTable::$keepHits] = $s6;
+        }
+        if ($only->has(7)) {
+            int64 $s7 = $m->windowMins;
+            $into[MetricTable::$windowMins] = $s7;
+        }
+        if ($only->has(8)) {
+            float64 $s8 = $m->sensitivity;
+            $into[MetricTable::$sensitivity] = $s8;
+        }
+        if ($only->has(9)) {
+            int64 $s9 = $m->minDelta;
+            $into[MetricTable::$minDelta] = $s9;
+        }
+        if ($only->has(10)) {
+            int64 $s10 = $m->generation;
+            $into[MetricTable::$generation] = $s10;
+        }
+        if ($only->has(11)) {
+            int64 $s11 = $m->backfillDays;
+            $into[MetricTable::$backfillDays] = $s11;
+        }
+        if ($only->has(12)) {
+            string $s12 = $m->note;
+            $into[MetricTable::$note] = $s12;
+        }
+        if ($only->has(13)) {
+            int64 $s13 = $m->createdAt;
+            $into[MetricTable::$createdAt] = $s13;
+        }
+        if ($only->has(14)) {
+            int64 $s14 = $m->updatedAt;
+            $into[MetricTable::$updatedAt] = $s14;
+        }
+    }
+
+    public const function inserted(Sediment::DB::Model::Metric& $m, int64 $key) : void
+    {
+        $m->id = $key;
+    }
+
+    public const function link(Sediment::DB::Model::Metric& $m) : carbon::Link&
+    {
+        return $m->link;
+    }
+
+    public const function stamp(Sediment::DB::Model::Metric& $m, carbon::Event $event, std::time::timestamp $now) : void
+    {
+    }
+
+    public const function trash(Sediment::DB::Model::Metric& $m, std::time::timestamp? $at) : bool
+    {
+        return false;
+    }
+
+    public const function trashed(const Sediment::DB::Model::Metric& $m) : std::time::timestamp?
+    {
+        return null;
+    }
+
+    public const function live() : hydrahon::Term<bool>?
+    {
+        return null;
+    }
+}
+
+/**
+ * `metrics` under an alias, from `MetricTable::alias`.
+ */
+#[atomic]
+public class MetricTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $id;
+    public const hydrahon::Term<string> $name;
+    public const hydrahon::Term<string> $title;
+    public const hydrahon::Term<string> $expr;
+    public const hydrahon::Term<string> $services;
+    public const hydrahon::Term<bool> $enabled;
+    public const hydrahon::Term<bool> $keepHits;
+    public const hydrahon::Term<int64> $windowMins;
+    public const hydrahon::Term<float64> $sensitivity;
+    public const hydrahon::Term<int64> $minDelta;
+    public const hydrahon::Term<int64> $generation;
+    public const hydrahon::Term<int64> $backfillDays;
+    public const hydrahon::Term<string> $note;
+    public const hydrahon::Term<int64> $createdAt;
+    public const hydrahon::Term<int64> $updatedAt;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metrics', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->id = $this->carbonTable->column<int64>('id');
+        $this->name = $this->carbonTable->column<string>('name');
+        $this->title = $this->carbonTable->column<string>('title');
+        $this->expr = $this->carbonTable->column<string>('expr');
+        $this->services = $this->carbonTable->column<string>('services');
+        $this->enabled = $this->carbonTable->column<bool>('enabled');
+        $this->keepHits = $this->carbonTable->column<bool>('keep_hits');
+        $this->windowMins = $this->carbonTable->column<int64>('window_mins');
+        $this->sensitivity = $this->carbonTable->column<float64>('sensitivity');
+        $this->minDelta = $this->carbonTable->column<int64>('min_delta');
+        $this->generation = $this->carbonTable->column<int64>('generation');
+        $this->backfillDays = $this->carbonTable->column<int64>('backfill_days');
+        $this->note = $this->carbonTable->column<string>('note');
+        $this->createdAt = $this->carbonTable->column<int64>('created_at');
+        $this->updatedAt = $this->carbonTable->column<int64>('updated_at');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * What a query for `Metric` models gathers: the field a query struct keeps.
+ */
+public type MetricRows = carbon::Rows<Sediment::DB::Model::Metric, int64, Sediment::DB::Model::MetricTable>;
+
+/**
+ * A query for `Metric` models. Declare a struct conforming to
+ * `carbon::Query<Metric, …>` in its place to give it scopes of its own.
+ */
+public struct MetricQuery : carbon::Query<Sediment::DB::Model::Metric, MetricQuery>
+{
+    internal MetricRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = MetricRows($session);
+    }
+
+    public function rows() : MetricRows&
+    {
+        return $this->rows;
+    }
+}
+
+/**
+ * The repository of `Metric` models: writes and queries, nothing of its own. Declare a
+ * struct conforming to `carbon::Repository<Metric, …>` in its place for finders and hooks.
+ */
+public struct MetricRepository : carbon::Repository<Sediment::DB::Model::Metric, Sediment::DB::Model::MetricQuery, int64>, MetricWiring
+{
+    public carbon::Session $session;
+}
+
+/**
+ * What a repository of `Metric` models reaches through carbon: its session and the model's
+ * store. A repository written by hand names it and keeps its session in `$session`:
+ * `MetricRepository : carbon::Repository<Metric, …>, MetricWiring`.
+ */
+public interface MetricWiring
+{
+    /**
+     * The session the repository was built for.
+     */
+    function session() : carbon::Session
+    {
+        return $this->session;
+    }
+
+    /**
+     * The store of `Metric` models, shared by every session.
+     */
+    function store() : carbon::Store<Sediment::DB::Model::Metric, int64, Sediment::DB::Model::MetricTable>
+    {
+        carbon::Session $s = $this->session();
+        return $s->store<Sediment::DB::Model::Metric, int64, Sediment::DB::Model::MetricTable>();
+    }
+}
+
+/**
+ * The columns of `metric_counts`, to join and select from.
+ */
+#[atomic]
+public class MetricCountTable : hydrahon::Source
+{
+    public static hydrahon::Term<int64> $metricId = carbon::select::column<int64>('metric_counts', 'metric_id');
+    public static hydrahon::Term<int64> $res = carbon::select::column<int64>('metric_counts', 'res');
+    public static hydrahon::Term<int64> $bucket = carbon::select::column<int64>('metric_counts', 'bucket');
+    public static hydrahon::Term<int64> $serviceId = carbon::select::column<int64>('metric_counts', 'service_id');
+    public static hydrahon::Term<int64> $n = carbon::select::column<int64>('metric_counts', 'n');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_counts');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricCountTable::alias('p');`, then
+     * `$p->metricId`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricCountTableAlias
+    {
+        return MetricCountTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * `metric_counts` under an alias, from `MetricCountTable::alias`.
+ */
+#[atomic]
+public class MetricCountTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $metricId;
+    public const hydrahon::Term<int64> $res;
+    public const hydrahon::Term<int64> $bucket;
+    public const hydrahon::Term<int64> $serviceId;
+    public const hydrahon::Term<int64> $n;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_counts', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->metricId = $this->carbonTable->column<int64>('metric_id');
+        $this->res = $this->carbonTable->column<int64>('res');
+        $this->bucket = $this->carbonTable->column<int64>('bucket');
+        $this->serviceId = $this->carbonTable->column<int64>('service_id');
+        $this->n = $this->carbonTable->column<int64>('n');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * The columns of `metric_episodes` and how `MetricEpisode` maps onto them.
+ */
+#[atomic]
+public class MetricEpisodeTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::MetricEpisode, int64>
+{
+    public static hydrahon::Term<int64> $id = carbon::select::column<int64>('metric_episodes', 'id');
+    public static hydrahon::Term<int64> $metricId = carbon::select::column<int64>('metric_episodes', 'metric_id');
+    public static hydrahon::Term<int64> $startedAt = carbon::select::column<int64>('metric_episodes', 'started_at');
+    public static hydrahon::Term<int64?> $endedAt = carbon::select::column<int64?>('metric_episodes', 'ended_at');
+    public static hydrahon::Term<string> $direction = carbon::select::column<string>('metric_episodes', 'direction');
+    public static hydrahon::Term<float64> $peakRatio = carbon::select::column<float64>('metric_episodes', 'peak_ratio');
+    public static hydrahon::Term<float64> $peakZ = carbon::select::column<float64>('metric_episodes', 'peak_z');
+    public static hydrahon::Term<int64> $actual = carbon::select::column<int64>('metric_episodes', 'actual');
+    public static hydrahon::Term<float64> $expected = carbon::select::column<float64>('metric_episodes', 'expected');
+    public static hydrahon::Term<int64> $quiet = carbon::select::column<int64>('metric_episodes', 'quiet');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_episodes');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricEpisodeTable::alias('p');`, then
+     * `$p->id`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricEpisodeTableAlias
+    {
+        return MetricEpisodeTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+
+    public const function fields() : array<hydrahon::Field>
+    {
+        array<hydrahon::Field> $out = [MetricEpisodeTable::$id, MetricEpisodeTable::$metricId, MetricEpisodeTable::$startedAt, MetricEpisodeTable::$endedAt, MetricEpisodeTable::$direction, MetricEpisodeTable::$peakRatio, MetricEpisodeTable::$peakZ, MetricEpisodeTable::$actual, MetricEpisodeTable::$expected, MetricEpisodeTable::$quiet];
+        return $out;
+    }
+
+    public const function keyIs(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricEpisodeTable::$id == $key;
+    }
+
+    public const function keyIn(const array<int64>& $keys) : hydrahon::Term<bool>
+    {
+        return MetricEpisodeTable::$id in $keys;
+    }
+
+    public const function keyAfter(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricEpisodeTable::$id > $key;
+    }
+
+    public const function byKey() : hydrahon::Order
+    {
+        return MetricEpisodeTable::$id->asc();
+    }
+
+    public const function keyAt() : usize
+    {
+        return 0;
+    }
+
+    public const function generated() : bool
+    {
+        return true;
+    }
+
+    public const function keyOf(const Sediment::DB::Model::MetricEpisode& $m) : int64
+    {
+        return $m->id;
+    }
+
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::MetricEpisode, carbon::Error>
+    {
+        int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
+        int64 $c1 = guard $row->int(1) else { return .error(.column('metric_id', carbon::Problem::of($row, 1))); }
+        int64 $c2 = guard $row->int(2) else { return .error(.column('started_at', carbon::Problem::of($row, 2))); }
+        int64? $c3 = null;
+        if (!$row->isNull(3)) {
+            int64 $v3 = guard $row->int(3) else { return .error(.column('ended_at', carbon::Problem::of($row, 3))); }
+            $c3 = $v3;
+        }
+        string $c4 = guard $row->text(4) else { return .error(.column('direction', carbon::Problem::of($row, 4))); }
+        float64 $c5 = guard $row->float(5) else { return .error(.column('peak_ratio', carbon::Problem::of($row, 5))); }
+        float64 $c6 = guard $row->float(6) else { return .error(.column('peak_z', carbon::Problem::of($row, 6))); }
+        int64 $c7 = guard $row->int(7) else { return .error(.column('actual', carbon::Problem::of($row, 7))); }
+        float64 $c8 = guard $row->float(8) else { return .error(.column('expected', carbon::Problem::of($row, 8))); }
+        int64 $c9 = guard $row->int(9) else { return .error(.column('quiet', carbon::Problem::of($row, 9))); }
+        return .ok(Sediment::DB::Model::MetricEpisode($id: $c0, $metricId: $c1, $startedAt: $c2, $endedAt: $c3, $direction: $c4, $peakRatio: $c5, $peakZ: $c6, $actual: $c7, $expected: $c8, $quiet: $c9));
+    }
+
+    public const function snapshot(const Sediment::DB::Model::MetricEpisode& $m) : carbon::change::Snapshot
+    {
+        carbon::change::Snapshot $out = carbon::change::Snapshot();
+        int64 $s0 = $m->id;
+        $out->values[] = hydrahon::Value::from($s0);
+        int64 $s1 = $m->metricId;
+        $out->values[] = hydrahon::Value::from($s1);
+        int64 $s2 = $m->startedAt;
+        $out->values[] = hydrahon::Value::from($s2);
+        int64? $s3 = $m->endedAt;
+        $out->values[] = hydrahon::Value::from($s3);
+        string $s4 = $m->direction;
+        $out->values[] = hydrahon::Value::from($s4);
+        float64 $s5 = $m->peakRatio;
+        $out->values[] = hydrahon::Value::from($s5);
+        float64 $s6 = $m->peakZ;
+        $out->values[] = hydrahon::Value::from($s6);
+        int64 $s7 = $m->actual;
+        $out->values[] = hydrahon::Value::from($s7);
+        float64 $s8 = $m->expected;
+        $out->values[] = hydrahon::Value::from($s8);
+        int64 $s9 = $m->quiet;
+        $out->values[] = hydrahon::Value::from($s9);
+        return $out;
+    }
+
+    public const function write(const Sediment::DB::Model::MetricEpisode& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    {
+        if ($only->has(0)) {
+            int64 $s0 = $m->id;
+            $into[MetricEpisodeTable::$id] = $s0;
+        }
+        if ($only->has(1)) {
+            int64 $s1 = $m->metricId;
+            $into[MetricEpisodeTable::$metricId] = $s1;
+        }
+        if ($only->has(2)) {
+            int64 $s2 = $m->startedAt;
+            $into[MetricEpisodeTable::$startedAt] = $s2;
+        }
+        if ($only->has(3)) {
+            int64? $s3 = $m->endedAt;
+            $into[MetricEpisodeTable::$endedAt] = $s3;
+        }
+        if ($only->has(4)) {
+            string $s4 = $m->direction;
+            $into[MetricEpisodeTable::$direction] = $s4;
+        }
+        if ($only->has(5)) {
+            float64 $s5 = $m->peakRatio;
+            $into[MetricEpisodeTable::$peakRatio] = $s5;
+        }
+        if ($only->has(6)) {
+            float64 $s6 = $m->peakZ;
+            $into[MetricEpisodeTable::$peakZ] = $s6;
+        }
+        if ($only->has(7)) {
+            int64 $s7 = $m->actual;
+            $into[MetricEpisodeTable::$actual] = $s7;
+        }
+        if ($only->has(8)) {
+            float64 $s8 = $m->expected;
+            $into[MetricEpisodeTable::$expected] = $s8;
+        }
+        if ($only->has(9)) {
+            int64 $s9 = $m->quiet;
+            $into[MetricEpisodeTable::$quiet] = $s9;
+        }
+    }
+
+    public const function inserted(Sediment::DB::Model::MetricEpisode& $m, int64 $key) : void
+    {
+        $m->id = $key;
+    }
+
+    public const function link(Sediment::DB::Model::MetricEpisode& $m) : carbon::Link&
+    {
+        return $m->link;
+    }
+
+    public const function stamp(Sediment::DB::Model::MetricEpisode& $m, carbon::Event $event, std::time::timestamp $now) : void
+    {
+    }
+
+    public const function trash(Sediment::DB::Model::MetricEpisode& $m, std::time::timestamp? $at) : bool
+    {
+        return false;
+    }
+
+    public const function trashed(const Sediment::DB::Model::MetricEpisode& $m) : std::time::timestamp?
+    {
+        return null;
+    }
+
+    public const function live() : hydrahon::Term<bool>?
+    {
+        return null;
+    }
+}
+
+/**
+ * `metric_episodes` under an alias, from `MetricEpisodeTable::alias`.
+ */
+#[atomic]
+public class MetricEpisodeTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $id;
+    public const hydrahon::Term<int64> $metricId;
+    public const hydrahon::Term<int64> $startedAt;
+    public const hydrahon::Term<int64?> $endedAt;
+    public const hydrahon::Term<string> $direction;
+    public const hydrahon::Term<float64> $peakRatio;
+    public const hydrahon::Term<float64> $peakZ;
+    public const hydrahon::Term<int64> $actual;
+    public const hydrahon::Term<float64> $expected;
+    public const hydrahon::Term<int64> $quiet;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_episodes', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->id = $this->carbonTable->column<int64>('id');
+        $this->metricId = $this->carbonTable->column<int64>('metric_id');
+        $this->startedAt = $this->carbonTable->column<int64>('started_at');
+        $this->endedAt = $this->carbonTable->column<int64?>('ended_at');
+        $this->direction = $this->carbonTable->column<string>('direction');
+        $this->peakRatio = $this->carbonTable->column<float64>('peak_ratio');
+        $this->peakZ = $this->carbonTable->column<float64>('peak_z');
+        $this->actual = $this->carbonTable->column<int64>('actual');
+        $this->expected = $this->carbonTable->column<float64>('expected');
+        $this->quiet = $this->carbonTable->column<int64>('quiet');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * What a query for `MetricEpisode` models gathers: the field a query struct keeps.
+ */
+public type MetricEpisodeRows = carbon::Rows<Sediment::DB::Model::MetricEpisode, int64, Sediment::DB::Model::MetricEpisodeTable>;
+
+/**
+ * A query for `MetricEpisode` models. Declare a struct conforming to
+ * `carbon::Query<MetricEpisode, …>` in its place to give it scopes of its own.
+ */
+public struct MetricEpisodeQuery : carbon::Query<Sediment::DB::Model::MetricEpisode, MetricEpisodeQuery>
+{
+    internal MetricEpisodeRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = MetricEpisodeRows($session);
+    }
+
+    public function rows() : MetricEpisodeRows&
+    {
+        return $this->rows;
+    }
+}
+
+/**
+ * The repository of `MetricEpisode` models: writes and queries, nothing of its own. Declare a
+ * struct conforming to `carbon::Repository<MetricEpisode, …>` in its place for finders and hooks.
+ */
+public struct MetricEpisodeRepository : carbon::Repository<Sediment::DB::Model::MetricEpisode, Sediment::DB::Model::MetricEpisodeQuery, int64>, MetricEpisodeWiring
+{
+    public carbon::Session $session;
+}
+
+/**
+ * What a repository of `MetricEpisode` models reaches through carbon: its session and the model's
+ * store. A repository written by hand names it and keeps its session in `$session`:
+ * `MetricEpisodeRepository : carbon::Repository<MetricEpisode, …>, MetricEpisodeWiring`.
+ */
+public interface MetricEpisodeWiring
+{
+    /**
+     * The session the repository was built for.
+     */
+    function session() : carbon::Session
+    {
+        return $this->session;
+    }
+
+    /**
+     * The store of `MetricEpisode` models, shared by every session.
+     */
+    function store() : carbon::Store<Sediment::DB::Model::MetricEpisode, int64, Sediment::DB::Model::MetricEpisodeTable>
+    {
+        carbon::Session $s = $this->session();
+        return $s->store<Sediment::DB::Model::MetricEpisode, int64, Sediment::DB::Model::MetricEpisodeTable>();
+    }
+}
+
+/**
+ * The columns of `metric_hits`, to join and select from.
+ */
+#[atomic]
+public class MetricHitTable : hydrahon::Source
+{
+    public static hydrahon::Term<int64> $metricId = carbon::select::column<int64>('metric_hits', 'metric_id');
+    public static hydrahon::Term<int64> $serviceId = carbon::select::column<int64>('metric_hits', 'service_id');
+    public static hydrahon::Term<int64> $firstSeq = carbon::select::column<int64>('metric_hits', 'first_seq');
+    public static hydrahon::Term<int64> $lastSeq = carbon::select::column<int64>('metric_hits', 'last_seq');
+    public static hydrahon::Term<int64> $minT = carbon::select::column<int64>('metric_hits', 'min_t');
+    public static hydrahon::Term<int64> $maxT = carbon::select::column<int64>('metric_hits', 'max_t');
+    public static hydrahon::Term<int64> $n = carbon::select::column<int64>('metric_hits', 'n');
+    public static hydrahon::Term<hydrahon::Bytes> $seqs = carbon::select::column<hydrahon::Bytes>('metric_hits', 'seqs');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_hits');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricHitTable::alias('p');`, then
+     * `$p->metricId`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricHitTableAlias
+    {
+        return MetricHitTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * `metric_hits` under an alias, from `MetricHitTable::alias`.
+ */
+#[atomic]
+public class MetricHitTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $metricId;
+    public const hydrahon::Term<int64> $serviceId;
+    public const hydrahon::Term<int64> $firstSeq;
+    public const hydrahon::Term<int64> $lastSeq;
+    public const hydrahon::Term<int64> $minT;
+    public const hydrahon::Term<int64> $maxT;
+    public const hydrahon::Term<int64> $n;
+    public const hydrahon::Term<hydrahon::Bytes> $seqs;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_hits', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->metricId = $this->carbonTable->column<int64>('metric_id');
+        $this->serviceId = $this->carbonTable->column<int64>('service_id');
+        $this->firstSeq = $this->carbonTable->column<int64>('first_seq');
+        $this->lastSeq = $this->carbonTable->column<int64>('last_seq');
+        $this->minT = $this->carbonTable->column<int64>('min_t');
+        $this->maxT = $this->carbonTable->column<int64>('max_t');
+        $this->n = $this->carbonTable->column<int64>('n');
+        $this->seqs = $this->carbonTable->column<hydrahon::Bytes>('seqs');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * The columns of `metric_models` and how `MetricModel` maps onto them.
+ */
+#[atomic]
+public class MetricModelTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::MetricModel, int64>
+{
+    public static hydrahon::Term<int64> $id = carbon::select::column<int64>('metric_models', 'id');
+    public static hydrahon::Term<int64> $metricId = carbon::select::column<int64>('metric_models', 'metric_id');
+    public static hydrahon::Term<int64> $generation = carbon::select::column<int64>('metric_models', 'generation');
+    public static hydrahon::Term<int64> $trainedAt = carbon::select::column<int64>('metric_models', 'trained_at');
+    public static hydrahon::Term<int64> $fromT = carbon::select::column<int64>('metric_models', 'from_t');
+    public static hydrahon::Term<int64> $toT = carbon::select::column<int64>('metric_models', 'to_t');
+    public static hydrahon::Term<int64> $samples = carbon::select::column<int64>('metric_models', 'samples');
+    public static hydrahon::Term<hydrahon::Bytes> $weights = carbon::select::column<hydrahon::Bytes>('metric_models', 'weights');
+    public static hydrahon::Term<string> $scaler = carbon::select::column<string>('metric_models', 'scaler');
+    public static hydrahon::Term<float64> $sigma = carbon::select::column<float64>('metric_models', 'sigma');
+    public static hydrahon::Term<float64> $holdoutMae = carbon::select::column<float64>('metric_models', 'holdout_mae');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_models');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricModelTable::alias('p');`, then
+     * `$p->id`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricModelTableAlias
+    {
+        return MetricModelTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+
+    public const function fields() : array<hydrahon::Field>
+    {
+        array<hydrahon::Field> $out = [MetricModelTable::$id, MetricModelTable::$metricId, MetricModelTable::$generation, MetricModelTable::$trainedAt, MetricModelTable::$fromT, MetricModelTable::$toT, MetricModelTable::$samples, MetricModelTable::$weights, MetricModelTable::$scaler, MetricModelTable::$sigma, MetricModelTable::$holdoutMae];
+        return $out;
+    }
+
+    public const function keyIs(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricModelTable::$id == $key;
+    }
+
+    public const function keyIn(const array<int64>& $keys) : hydrahon::Term<bool>
+    {
+        return MetricModelTable::$id in $keys;
+    }
+
+    public const function keyAfter(int64 $key) : hydrahon::Term<bool>
+    {
+        return MetricModelTable::$id > $key;
+    }
+
+    public const function byKey() : hydrahon::Order
+    {
+        return MetricModelTable::$id->asc();
+    }
+
+    public const function keyAt() : usize
+    {
+        return 0;
+    }
+
+    public const function generated() : bool
+    {
+        return true;
+    }
+
+    public const function keyOf(const Sediment::DB::Model::MetricModel& $m) : int64
+    {
+        return $m->id;
+    }
+
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::MetricModel, carbon::Error>
+    {
+        int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
+        int64 $c1 = guard $row->int(1) else { return .error(.column('metric_id', carbon::Problem::of($row, 1))); }
+        int64 $c2 = guard $row->int(2) else { return .error(.column('generation', carbon::Problem::of($row, 2))); }
+        int64 $c3 = guard $row->int(3) else { return .error(.column('trained_at', carbon::Problem::of($row, 3))); }
+        int64 $c4 = guard $row->int(4) else { return .error(.column('from_t', carbon::Problem::of($row, 4))); }
+        int64 $c5 = guard $row->int(5) else { return .error(.column('to_t', carbon::Problem::of($row, 5))); }
+        int64 $c6 = guard $row->int(6) else { return .error(.column('samples', carbon::Problem::of($row, 6))); }
+        hydrahon::Bytes $c7 = guard $row->bytes(7) else { return .error(.column('weights', carbon::Problem::of($row, 7))); }
+        string $c8 = guard $row->text(8) else { return .error(.column('scaler', carbon::Problem::of($row, 8))); }
+        float64 $c9 = guard $row->float(9) else { return .error(.column('sigma', carbon::Problem::of($row, 9))); }
+        float64 $c10 = guard $row->float(10) else { return .error(.column('holdout_mae', carbon::Problem::of($row, 10))); }
+        return .ok(Sediment::DB::Model::MetricModel($id: $c0, $metricId: $c1, $generation: $c2, $trainedAt: $c3, $fromT: $c4, $toT: $c5, $samples: $c6, $weights: $c7, $scaler: $c8, $sigma: $c9, $holdoutMae: $c10));
+    }
+
+    public const function snapshot(const Sediment::DB::Model::MetricModel& $m) : carbon::change::Snapshot
+    {
+        carbon::change::Snapshot $out = carbon::change::Snapshot();
+        int64 $s0 = $m->id;
+        $out->values[] = hydrahon::Value::from($s0);
+        int64 $s1 = $m->metricId;
+        $out->values[] = hydrahon::Value::from($s1);
+        int64 $s2 = $m->generation;
+        $out->values[] = hydrahon::Value::from($s2);
+        int64 $s3 = $m->trainedAt;
+        $out->values[] = hydrahon::Value::from($s3);
+        int64 $s4 = $m->fromT;
+        $out->values[] = hydrahon::Value::from($s4);
+        int64 $s5 = $m->toT;
+        $out->values[] = hydrahon::Value::from($s5);
+        int64 $s6 = $m->samples;
+        $out->values[] = hydrahon::Value::from($s6);
+        hydrahon::Bytes $s7 = $m->weights;
+        $out->values[] = hydrahon::Value::from($s7);
+        string $s8 = $m->scaler;
+        $out->values[] = hydrahon::Value::from($s8);
+        float64 $s9 = $m->sigma;
+        $out->values[] = hydrahon::Value::from($s9);
+        float64 $s10 = $m->holdoutMae;
+        $out->values[] = hydrahon::Value::from($s10);
+        return $out;
+    }
+
+    public const function write(const Sediment::DB::Model::MetricModel& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    {
+        if ($only->has(0)) {
+            int64 $s0 = $m->id;
+            $into[MetricModelTable::$id] = $s0;
+        }
+        if ($only->has(1)) {
+            int64 $s1 = $m->metricId;
+            $into[MetricModelTable::$metricId] = $s1;
+        }
+        if ($only->has(2)) {
+            int64 $s2 = $m->generation;
+            $into[MetricModelTable::$generation] = $s2;
+        }
+        if ($only->has(3)) {
+            int64 $s3 = $m->trainedAt;
+            $into[MetricModelTable::$trainedAt] = $s3;
+        }
+        if ($only->has(4)) {
+            int64 $s4 = $m->fromT;
+            $into[MetricModelTable::$fromT] = $s4;
+        }
+        if ($only->has(5)) {
+            int64 $s5 = $m->toT;
+            $into[MetricModelTable::$toT] = $s5;
+        }
+        if ($only->has(6)) {
+            int64 $s6 = $m->samples;
+            $into[MetricModelTable::$samples] = $s6;
+        }
+        if ($only->has(7)) {
+            hydrahon::Bytes $s7 = $m->weights;
+            $into[MetricModelTable::$weights] = $s7;
+        }
+        if ($only->has(8)) {
+            string $s8 = $m->scaler;
+            $into[MetricModelTable::$scaler] = $s8;
+        }
+        if ($only->has(9)) {
+            float64 $s9 = $m->sigma;
+            $into[MetricModelTable::$sigma] = $s9;
+        }
+        if ($only->has(10)) {
+            float64 $s10 = $m->holdoutMae;
+            $into[MetricModelTable::$holdoutMae] = $s10;
+        }
+    }
+
+    public const function inserted(Sediment::DB::Model::MetricModel& $m, int64 $key) : void
+    {
+        $m->id = $key;
+    }
+
+    public const function link(Sediment::DB::Model::MetricModel& $m) : carbon::Link&
+    {
+        return $m->link;
+    }
+
+    public const function stamp(Sediment::DB::Model::MetricModel& $m, carbon::Event $event, std::time::timestamp $now) : void
+    {
+    }
+
+    public const function trash(Sediment::DB::Model::MetricModel& $m, std::time::timestamp? $at) : bool
+    {
+        return false;
+    }
+
+    public const function trashed(const Sediment::DB::Model::MetricModel& $m) : std::time::timestamp?
+    {
+        return null;
+    }
+
+    public const function live() : hydrahon::Term<bool>?
+    {
+        return null;
+    }
+}
+
+/**
+ * `metric_models` under an alias, from `MetricModelTable::alias`.
+ */
+#[atomic]
+public class MetricModelTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $id;
+    public const hydrahon::Term<int64> $metricId;
+    public const hydrahon::Term<int64> $generation;
+    public const hydrahon::Term<int64> $trainedAt;
+    public const hydrahon::Term<int64> $fromT;
+    public const hydrahon::Term<int64> $toT;
+    public const hydrahon::Term<int64> $samples;
+    public const hydrahon::Term<hydrahon::Bytes> $weights;
+    public const hydrahon::Term<string> $scaler;
+    public const hydrahon::Term<float64> $sigma;
+    public const hydrahon::Term<float64> $holdoutMae;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_models', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->id = $this->carbonTable->column<int64>('id');
+        $this->metricId = $this->carbonTable->column<int64>('metric_id');
+        $this->generation = $this->carbonTable->column<int64>('generation');
+        $this->trainedAt = $this->carbonTable->column<int64>('trained_at');
+        $this->fromT = $this->carbonTable->column<int64>('from_t');
+        $this->toT = $this->carbonTable->column<int64>('to_t');
+        $this->samples = $this->carbonTable->column<int64>('samples');
+        $this->weights = $this->carbonTable->column<hydrahon::Bytes>('weights');
+        $this->scaler = $this->carbonTable->column<string>('scaler');
+        $this->sigma = $this->carbonTable->column<float64>('sigma');
+        $this->holdoutMae = $this->carbonTable->column<float64>('holdout_mae');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * What a query for `MetricModel` models gathers: the field a query struct keeps.
+ */
+public type MetricModelRows = carbon::Rows<Sediment::DB::Model::MetricModel, int64, Sediment::DB::Model::MetricModelTable>;
+
+/**
+ * A query for `MetricModel` models. Declare a struct conforming to
+ * `carbon::Query<MetricModel, …>` in its place to give it scopes of its own.
+ */
+public struct MetricModelQuery : carbon::Query<Sediment::DB::Model::MetricModel, MetricModelQuery>
+{
+    internal MetricModelRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = MetricModelRows($session);
+    }
+
+    public function rows() : MetricModelRows&
+    {
+        return $this->rows;
+    }
+}
+
+/**
+ * The repository of `MetricModel` models: writes and queries, nothing of its own. Declare a
+ * struct conforming to `carbon::Repository<MetricModel, …>` in its place for finders and hooks.
+ */
+public struct MetricModelRepository : carbon::Repository<Sediment::DB::Model::MetricModel, Sediment::DB::Model::MetricModelQuery, int64>, MetricModelWiring
+{
+    public carbon::Session $session;
+}
+
+/**
+ * What a repository of `MetricModel` models reaches through carbon: its session and the model's
+ * store. A repository written by hand names it and keeps its session in `$session`:
+ * `MetricModelRepository : carbon::Repository<MetricModel, …>, MetricModelWiring`.
+ */
+public interface MetricModelWiring
+{
+    /**
+     * The session the repository was built for.
+     */
+    function session() : carbon::Session
+    {
+        return $this->session;
+    }
+
+    /**
+     * The store of `MetricModel` models, shared by every session.
+     */
+    function store() : carbon::Store<Sediment::DB::Model::MetricModel, int64, Sediment::DB::Model::MetricModelTable>
+    {
+        carbon::Session $s = $this->session();
+        return $s->store<Sediment::DB::Model::MetricModel, int64, Sediment::DB::Model::MetricModelTable>();
+    }
+}
+
+/**
+ * The columns of `metric_progress`, to join and select from.
+ */
+#[atomic]
+public class MetricProgressTable : hydrahon::Source
+{
+    public static hydrahon::Term<int64> $metricId = carbon::select::column<int64>('metric_progress', 'metric_id');
+    public static hydrahon::Term<int64> $serviceId = carbon::select::column<int64>('metric_progress', 'service_id');
+    public static hydrahon::Term<int64> $generation = carbon::select::column<int64>('metric_progress', 'generation');
+    public static hydrahon::Term<int64> $seq = carbon::select::column<int64>('metric_progress', 'seq');
+    public static hydrahon::Term<int64> $cutoff = carbon::select::column<int64>('metric_progress', 'cutoff');
+    public static hydrahon::Term<string> $mode = carbon::select::column<string>('metric_progress', 'mode');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_progress');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = MetricProgressTable::alias('p');`, then
+     * `$p->metricId`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : MetricProgressTableAlias
+    {
+        return MetricProgressTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * `metric_progress` under an alias, from `MetricProgressTable::alias`.
+ */
+#[atomic]
+public class MetricProgressTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $metricId;
+    public const hydrahon::Term<int64> $serviceId;
+    public const hydrahon::Term<int64> $generation;
+    public const hydrahon::Term<int64> $seq;
+    public const hydrahon::Term<int64> $cutoff;
+    public const hydrahon::Term<string> $mode;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'metric_progress', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->metricId = $this->carbonTable->column<int64>('metric_id');
+        $this->serviceId = $this->carbonTable->column<int64>('service_id');
+        $this->generation = $this->carbonTable->column<int64>('generation');
+        $this->seq = $this->carbonTable->column<int64>('seq');
+        $this->cutoff = $this->carbonTable->column<int64>('cutoff');
+        $this->mode = $this->carbonTable->column<string>('mode');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
  * The columns of `guard_rules` and how `Rule` maps onto them.
  */
 #[atomic]
@@ -2369,6 +3532,9 @@ public struct Carbon
         guard $db->register<Sediment::DB::Model::ActorRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::ActorDayRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::AllowedRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::MetricRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::MetricEpisodeRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::MetricModelRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::RuleRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::StrikeRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::UserRepository>() else ($e) { return .error($e); }
@@ -2398,6 +3564,15 @@ public struct Carbon
         if (!$db->has<Sediment::DB::Repository::BanRepository>()) {
             $missing[] = 'Sediment::DB::Repository::BanRepository';
         }
+        if (!$db->has<Sediment::DB::Model::MetricRepository>()) {
+            $missing[] = 'Sediment::DB::Model::MetricRepository';
+        }
+        if (!$db->has<Sediment::DB::Model::MetricEpisodeRepository>()) {
+            $missing[] = 'Sediment::DB::Model::MetricEpisodeRepository';
+        }
+        if (!$db->has<Sediment::DB::Model::MetricModelRepository>()) {
+            $missing[] = 'Sediment::DB::Model::MetricModelRepository';
+        }
         if (!$db->has<Sediment::DB::Model::RuleRepository>()) {
             $missing[] = 'Sediment::DB::Model::RuleRepository';
         }
@@ -2417,6 +3592,9 @@ public struct Carbon
         $db->store<Sediment::DB::Model::ActorDay, int64, Sediment::DB::Model::ActorDayTable>();
         $db->store<Sediment::DB::Model::Allowed, int64, Sediment::DB::Model::AllowedTable>();
         $db->store<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>();
+        $db->store<Sediment::DB::Model::Metric, int64, Sediment::DB::Model::MetricTable>();
+        $db->store<Sediment::DB::Model::MetricEpisode, int64, Sediment::DB::Model::MetricEpisodeTable>();
+        $db->store<Sediment::DB::Model::MetricModel, int64, Sediment::DB::Model::MetricModelTable>();
         $db->store<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>();
         $db->store<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>();
         $db->store<Sediment::DB::Model::User, int64, Sediment::DB::Model::UserTable>();
@@ -2446,6 +3624,12 @@ public struct Carbon
             carbon::migrate::Step('20261221100300_create_guard_allowed', Sediment::DB::Migration::CreateGuardAllowed(), true),
             carbon::migrate::Step('20261221110000_create_users', Sediment::DB::Migration::CreateUsers(), true),
             carbon::migrate::Step('20261221110100_create_user_services', Sediment::DB::Migration::CreateUserServices(), true),
+            carbon::migrate::Step('20261222090000_create_metrics', Sediment::DB::Migration::CreateMetrics(), true),
+            carbon::migrate::Step('20261222090100_create_metric_counts', Sediment::DB::Migration::CreateMetricCounts(), true),
+            carbon::migrate::Step('20261222090200_create_metric_hits', Sediment::DB::Migration::CreateMetricHits(), true),
+            carbon::migrate::Step('20261222090300_create_metric_progress', Sediment::DB::Migration::CreateMetricProgress(), true),
+            carbon::migrate::Step('20261222090400_create_metric_models', Sediment::DB::Migration::CreateMetricModels(), true),
+            carbon::migrate::Step('20261222090500_create_metric_episodes', Sediment::DB::Migration::CreateMetricEpisodes(), true),
         ];
         return $out;
     }

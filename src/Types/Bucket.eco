@@ -1,0 +1,16 @@
+namespace Sediment::Types;
+
+/**
+ * One bucket of a metric's series: where it starts (unix seconds), how many events it counted,
+ * and, once a rate is learned (`expects`), how many it expected and the band around that outside
+ * of which a count is unusual.
+ */
+public struct Bucket
+{
+    public int64 $t;
+    public int64 $n = 0;
+    public bool $expects = false;
+    public float64 $expected = 0.0;
+    public float64 $low = 0.0;
+    public float64 $high = 0.0;
+}

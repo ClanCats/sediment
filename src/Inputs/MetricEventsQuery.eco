@@ -1,0 +1,22 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which of the events a metric matched to list, newest first, from the query string: from `from`
+ * to `to` (written like a search's; the last 24 hours by default), `limit` a page, the page after
+ * `cursor`.
+ */
+#[nexus::input]
+public struct MetricEventsQuery
+{
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $from = '';
+
+    #[nexus::rule: { trim: true, max: 40 }]
+    public string $to = '';
+
+    #[nexus::rule: { min: 1, max: 500 }]
+    public int64 $limit = 100;
+
+    #[nexus::rule: { trim: true, max: 64 }]
+    public string $cursor = '';
+}

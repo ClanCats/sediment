@@ -1,0 +1,17 @@
+namespace Sediment::Types;
+
+/**
+ * A rate a metric just learned: when (unix milliseconds), from which hours (unix seconds, `to`
+ * excluded) and how many, how far its guesses spread on hours it did not learn from (`sigma`, in
+ * log space) and how far off they were (`mae`, events an hour).
+ */
+public struct Training
+{
+    public int64 $metricId;
+    public int64 $trainedAt;
+    public int64 $from;
+    public int64 $to;
+    public int64 $hours;
+    public float64 $sigma;
+    public float64 $mae;
+}

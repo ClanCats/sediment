@@ -7,7 +7,7 @@ use Sediment::Ingest::IngestService;
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 
-use Sediment::Providers::{AuthProvider, EventsProvider, GuardProvider, IngestProvider, KeysProvider, ServicesProvider, StatsProvider, SystemProvider, UsersProvider, WebProvider};
+use Sediment::Providers::{AuthProvider, EventsProvider, GuardProvider, IngestProvider, KeysProvider, MetricsProvider, ServicesProvider, StatsProvider, SystemProvider, UsersProvider, WebProvider};
 use Sediment::Services::Directory;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
@@ -33,7 +33,7 @@ public class App : nexus::Extension
 
     public function providers() : array<nexus::Provider>
     {
-        array<nexus::Provider> $all = [SystemProvider(), AuthProvider(), UsersProvider(), KeysProvider(), ServicesProvider(), EventsProvider(), StatsProvider(), IngestProvider(), GuardProvider(), WebProvider()];
+        array<nexus::Provider> $all = [SystemProvider(), AuthProvider(), UsersProvider(), KeysProvider(), ServicesProvider(), EventsProvider(), StatsProvider(), IngestProvider(), GuardProvider(), MetricsProvider(), WebProvider()];
         return $all;
     }
 

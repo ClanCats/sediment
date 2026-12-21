@@ -3,6 +3,7 @@ namespace Sediment::Guard;
 use std::thread;
 use std::time;
 use Sediment::Codec::{Clock, Event, Severity};
+use Sediment::Expr::Fields;
 use Sediment::Config::GuardConfig;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;

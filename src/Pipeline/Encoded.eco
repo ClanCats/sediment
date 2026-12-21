@@ -1,13 +1,16 @@
 namespace Sediment::Pipeline;
 
+use Sediment::Meter::Matched;
 use Sediment::Store::Block;
 
 /**
- * A block ready to be written, still in its service's order by `ordinal`.
+ * A block ready to be written, still in its service's order by `ordinal`, with what the metrics
+ * matched in it (null when no metric counts its service, and for compacted blocks).
  */
 public struct Encoded
 {
     public int64 $service;
     public uint64 $ordinal;
     public Block $block;
+    public Matched? $matched = null;
 }

@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * Too many published blocks waited for the metrics; their counts are read from the stored blocks
+ * instead.
+ */
+#[nexus::log: { level: "warn", message: "metrics fell behind, catching up from the stored blocks" }]
+public struct MeterBehind
+{
+    public int64 $dropped;
+}

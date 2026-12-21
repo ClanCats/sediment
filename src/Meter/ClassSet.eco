@@ -1,0 +1,31 @@
+namespace Sediment::Meter;
+
+/**
+ * The enabled metrics compiled at one version of `Changes::metrics`. Never changed once made: the
+ * classifier swaps in a new one, and every encoder reads whichever was current when its job began.
+ */
+#[atomic]
+public class ClassSet
+{
+    public const int64 $version;
+    public const array<Watch> $watches;
+
+    public constructor(int64 $version, array<Watch> $watches)
+    {
+        $this->version = $version;
+        $this->watches = $watches;
+    }
+
+    /**
+     * Whether any metric counts service `$service`.
+     */
+    public const function covers(int64 $service) : bool
+    {
+        foreach ($this->watches as const &$w) {
+            if ($w->covers($service)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

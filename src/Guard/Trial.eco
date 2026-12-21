@@ -6,6 +6,7 @@ use Sediment::DB::Model::Rule;
 use Sediment::Query::{Hit, Query, Search};
 use Sediment::Services::{Directory, Service};
 use Sediment::Types::TrialResult;
+use Sediment::Expr::Fields;
 
 /**
  * One service a trial reads: its name and the attribute that names its actors.

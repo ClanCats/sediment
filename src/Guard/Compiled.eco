@@ -1,6 +1,7 @@
 namespace Sediment::Guard;
 
 use Sediment::DB::Model::Rule;
+use Sediment::Expr::Program;
 
 /**
  * A rule with its texts compiled.

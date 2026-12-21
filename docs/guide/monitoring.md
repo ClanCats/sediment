@@ -70,6 +70,7 @@ The rest is for dashboards and curiosity:
 - **Compaction**: `sediment_compactions_total`, `sediment_compaction_bytes_total{direction}`.
 - **Queries**: `sediment_queries_total`, `sediment_query_blocks_total{result}` (read or skipped, which shows how much the Bloom filters save), `sediment_query_partial_total`.
 - **Guard**: `sediment_guard_events_total{result}` (seen, unnamed, dropped), `sediment_guard_strikes_total`, `sediment_guard_blocklist_fetches_total{result}` (changed, unchanged). See [Watching Guard](./guard.md#watching-guard).
+- **Metrics**: `sediment_meter_blocks_total{via}` (published, dropped, store), `sediment_meter_events_total`, `sediment_meter_trainings_total`. See [Metrics](./metrics.md).
 - **Live tail**: `sediment_tail_subscribers`.
 - **Line intake** (when it runs): `sediment_intake_*`.
 

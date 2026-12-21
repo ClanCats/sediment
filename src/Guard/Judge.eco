@@ -1,6 +1,7 @@
 namespace Sediment::Guard;
 
 use Sediment::Codec::{Clock, Event};
+use Sediment::Expr::{Fields, Program};
 
 /**
  * Decides when a rule strikes, event by event, as Guard sees them or as a dry run replays them.

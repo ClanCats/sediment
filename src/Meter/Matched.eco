@@ -1,0 +1,30 @@
+namespace Sediment::Meter;
+
+/**
+ * What the metrics matched in one published block of one service: the block's sequence range, the
+ * last sequence number its service had published before it (`after`, so the metrics see a block
+ * that never reached them), the generation of every metric that looked at it, and what each one
+ * that matched anything found.
+ */
+public struct Matched
+{
+    public int64 $service;
+    public uint64 $firstSeq = 0;
+    public uint64 $lastSeq = 0;
+    public uint64 $after = 0;
+    public map<int64, int64> $evaluated = map<int64, int64>();
+    public array<MetricMatch> $matches = [];
+
+    /**
+     * What metric `$metricId` found; null when it matched nothing.
+     */
+    public const function of(int64 $metricId) : MetricMatch?
+    {
+        foreach ($this->matches as const &$m) {
+            if ($m->metricId == $metricId) {
+                return $m;
+            }
+        }
+        return null;
+    }
+}

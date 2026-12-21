@@ -1,0 +1,23 @@
+namespace Sediment::Meter;
+
+use Sediment::Expr::{Expr, Program};
+
+/**
+ * The expression language as metrics use it: one event at a time.
+ */
+public struct When
+{
+    /**
+     * `$when` compiled for a metric; why not, when it does not compile or counts in a window.
+     */
+    public static function compile(const string& $when) : result<Program, MetricError>
+    {
+        Program $p = guard Expr::compile($when) else ($e) {
+            return .error(.when($e));
+        };
+        if ($p->aggregate) {
+            return .error(.counts);
+        }
+        return .ok($p);
+    }
+}

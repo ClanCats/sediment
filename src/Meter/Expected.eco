@@ -1,0 +1,11 @@
+namespace Sediment::Meter;
+
+/**
+ * What a learned rate expects at some moments: events an hour at each, and how far its guesses
+ * spread (in log space).
+ */
+public struct Expected
+{
+    public array<float64> $rates = [];
+    public float64 $sigma = 0.0;
+}

@@ -1,0 +1,17 @@
+namespace Sediment::Meter;
+
+/**
+ * A rate just learned, as it is kept: the network libann encoded, the scaling of its output (the
+ * mean and deviation of the log hourly counts), how far its guesses spread on hours it did not learn
+ * from (`sigma`, in log space) and how far off they were on average (`mae`, in events an hour), and
+ * how many hours it learned from.
+ */
+public struct Trained
+{
+    public string $weights;
+    public float64 $mean;
+    public float64 $deviation;
+    public float64 $sigma;
+    public float64 $mae;
+    public int64 $samples;
+}

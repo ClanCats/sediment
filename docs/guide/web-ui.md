@@ -47,6 +47,10 @@ Flip the **Live** switch and Explore turns into a live tail with the same filter
 
 Services lists every service you may see, with how many events it holds, how much they took raw and how much they take on disk, the compression ratio, and when its last event arrived. It is the quickest way to answer "is this app still sending?" and "how much room are we using?".
 
+## Metrics
+
+Metrics lists every [metric](./metrics.md) you may see, with its state, how it stands over the last minutes, and its last 24 hours as a sparkline. Open one for its chart: counts per minute, hour or day, the expected curve inside the usual range once it learned its rate, and the unusual buckets marked. Click a bucket to list the events it counted, below the chart. The unusual stretches it went through are listed too. Admins define and edit metrics here, try a condition on the stored logs first, and can have a metric learn its rate now.
+
 ## Guard
 
 Admins see [Guard](./guard.md), which keeps an eye on the clients of the services that name an actor attribute. It has five tabs:

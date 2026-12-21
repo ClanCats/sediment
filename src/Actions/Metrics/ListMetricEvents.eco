@@ -1,0 +1,36 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::MetricEventsQuery;
+use Sediment::Query::Page;
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Transformers::EventTransformer;
+use Sediment::Types::Caller;
+
+/**
+ * `GET /v1/metrics/{id}/events?from=24h&to=&limit=100&cursor=`: one page of the events the metric
+ * matched, newest first, of the services the caller may read, answered like `/v1/events`, with the
+ * cursor of the next page. The events of metrics that keep no hits are not listed.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListMetricEvents : nexus::Action
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private EventTransformer $transformer;
+
+    public constructor(MetricService $metrics, SeriesService $series, EventTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id, nexus::QueryOf<MetricEventsQuery> $q) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->get($id, $c);
+        Page $page = try $this->series->events($m, $q->value, $c);
+        return $this->transformer->page($payload, $page);
+    }
+}

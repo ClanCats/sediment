@@ -25,7 +25,7 @@ const EXAMPLES: { label: string; body: Partial<RuleBody> }[] = [
   },
   {
     label: 'Secret probing',
-    body: { name: 'secret-probing', when: "seen(http.path == '*.env*') and seen(http.path == '*.git*')", within: '1d', unless: '', release_after: '14d', note: 'Tried both .env and .git files within a day.' },
+    body: { name: 'secret-probing', when: "seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')", within: '1d', unless: '', release_after: '14d', note: 'Tried both .env and .git files within a day.' },
   },
   {
     label: 'Flood',
@@ -199,11 +199,11 @@ function RuleDialog({ rule, onClose }: { rule: GuardRule | null; onClose: () => 
             error={field === 'when' ? error : undefined}
             hint={
               <>
-                <code className="font-mono">http.path == '*.env*'</code> (case ignored, <code className="font-mono">*</code> and <code className="font-mono">?</code> are globs), <code className="font-mono">== regex('…')</code>, <code className="font-mono">== cidr('10.0.0.0/8')</code>, <code className="font-mono">in ['a', 'b']</code>, <code className="font-mono">&gt;= 500</code>, <code className="font-mono">exists(x)</code>, and, or, not. Over a window: <code className="font-mono">seen(…)</code>, <code className="font-mono">count(…) &gt; 100</code>, <code className="font-mono">count() &gt; 10k</code>.
+                <code className="font-mono">http.method == POST</code> (case ignored), <code className="font-mono">http.path ~ '*.env*'</code> (<code className="font-mono">*</code> and <code className="font-mono">?</code> are globs), <code className="font-mono">severity &gt;= err</code>, <code className="font-mono">== regex('…')</code>, <code className="font-mono">== cidr('10.0.0.0/8')</code>, <code className="font-mono">in ['a', 'b']</code>, <code className="font-mono">&gt;= 500</code>, <code className="font-mono">exists(x)</code>, and, or, not. Over a window: <code className="font-mono">seen(…)</code>, <code className="font-mono">count(…) &gt; 100</code>, <code className="font-mono">count() &gt; 10k</code>.
               </>
             }
           >
-            <Textarea className="min-h-[72px] font-mono text-[12.5px]" value={form.when} onChange={(e) => set({ when: e.target.value })} required spellCheck={false} placeholder="seen(http.path == '*.env*') and seen(http.path == '*.git*')" />
+            <Textarea className="min-h-[72px] font-mono text-[12.5px]" value={form.when} onChange={(e) => set({ when: e.target.value })} required spellCheck={false} placeholder="seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')" />
           </Field>
           <div className="grid grid-cols-[180px_1fr] gap-3">
             <Field label="Within" error={field === 'within' ? error : undefined} hint="For seen() and count(): 10m, 1h, 1d.">

@@ -1,0 +1,22 @@
+namespace Sediment::Meter;
+
+use Sediment::Expr::ExprError;
+
+/**
+ * Why a metric's expression is refused.
+ */
+public enum MetricError
+{
+    case when(ExprError $e);
+    case counts;
+}
+
+namespace str;
+
+public function from(const Sediment::Meter::MetricError& $e) : string
+{
+    return match ($e) {
+        .when($x) => "{$x}",
+        .counts => 'a metric looks at one event at a time: count() and seen() belong in Guard rules',
+    };
+}

@@ -2,13 +2,14 @@ namespace Sediment::DB;
 
 use std::fs;
 use std::time;
-use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository, UserRepository, UserServiceRepository};
+use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, MetricEpisodeRepository, MetricModelRepository, MetricRepository, RuleRepository, StrikeRepository, UserRepository, UserServiceRepository};
 use Sediment::DB::Repository::BanRepository;
 
 /**
  * The app's database: everything sediment keeps that is not the log store itself. Users and the
  * services they may read, every token (nexus-auth's), OAuth clients and grants (nexus-oauth's),
- * and Guard's rules, actors, bans, strikes and allow list. An SQLite file, `app.sqlite` in the data folder unless
+ * Guard's rules, actors, bans, strikes and allow list, and the metrics with their counts, learned
+ * rates and episodes. An SQLite file, `app.sqlite` in the data folder unless
  * `NEXUS_DATABASE_URL` (`sqlite:/path/to/file.sqlite`) says otherwise. It lives beside the
  * catalog rather than in it, so a catalog rebuilt from the segments leaves it alone.
  */
@@ -71,6 +72,9 @@ public function wire(carbon::DB $db) : status<carbon::Error>
     try $db->register<BanRepository>();
     try $db->register<StrikeRepository>();
     try $db->register<AllowedRepository>();
+    try $db->register<MetricRepository>();
+    try $db->register<MetricModelRepository>();
+    try $db->register<MetricEpisodeRepository>();
     try Sediment::DB::Model::Carbon::check($db);
     return .ok;
 }

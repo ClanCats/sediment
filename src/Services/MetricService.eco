@@ -1,0 +1,334 @@
+namespace Sediment::Services;
+
+use std::time;
+use Sediment::Codec::Clock;
+use Sediment::DB::Model::{Metric, MetricRepository, MetricTable};
+use Sediment::Expr::Program;
+use Sediment::Inputs::{MetricChanges, MetricTrial, NewMetric};
+use Sediment::DB::Model::MetricModel;
+use Sediment::Meter::{Changes, MetricError, TrainError, Trainer, Watch, When};
+use Sediment::Query::{Hit, Params, Query, Search};
+use Sediment::Types::{Caller, MetricTrialResult, Training};
+
+/**
+ * What a metric trial found so far, filled in by the search's callback.
+ */
+internal class TrialFound
+{
+    public int64 $matched = 0;
+    public int64 $scanned = 0;
+    public array<Hit> $samples = [];
+    public string $stopped = '';
+}
+
+/**
+ * Keeping metrics: each is compiled before it is kept, so one that does not compile is refused with
+ * the place it goes wrong and never reaches the meter. A new condition or new services start its
+ * counts again (its generation grows); the meter then counts its `backfill_days` from the store.
+ * Who may see a metric: admins, and whoever may read every service it counts.
+ */
+public class MetricService
+{
+    /**
+     * The most events one trial reads, and the longest it takes.
+     */
+    public const int64 EVENTS = 2000000;
+    public const int64 SECONDS = 20;
+
+    private MetricRepository $metrics;
+    private Changes $changes;
+    private Search $search;
+    private Directory $directory;
+    private Trainer $trainer;
+
+    public constructor(MetricRepository $metrics, Changes $changes, Search $search, Directory $directory, Trainer $trainer)
+    {
+        $this->metrics = $metrics;
+        $this->changes = $changes;
+        $this->search = $search;
+        $this->directory = $directory;
+        $this->trainer = $trainer;
+    }
+
+    /**
+     * Every metric `$c` may see, by name.
+     */
+    public function all(const Caller& $c) : result<array<Metric>, nexus::Problem>
+    {
+        array<Metric> $found = try $this->metrics->find()->readonly()->order(asc: MetricTable::$name)->get();
+        array<int64> $every = try $this->everyService();
+        array<Metric> $out = [];
+        foreach ($found as $m) {
+            if ($this->sees($c, $m, $every)) {
+                $out[] = $m;
+            }
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Metric `$id`, when `$c` may see it.
+     */
+    public function get(int64 $id, const Caller& $c) : result<Metric, nexus::Problem>
+    {
+        Metric? $found = try $this->metrics->find()->get($id);
+        return $this->visible($found, $c, "metric {$id}");
+    }
+
+    /**
+     * The metric named `$name`, when `$c` may see it.
+     */
+    public function named(const string& $name, const Caller& $c) : result<Metric, nexus::Problem>
+    {
+        Metric? $found = try $this->metrics->find()->where(MetricTable::$name == str::lower($name))->first();
+        return $this->visible($found, $c, "metric {$name}");
+    }
+
+    /**
+     * A new metric from `$in`, kept once it compiled and no other metric has its name. It counts
+     * its `backfill_days` from the store, then every event as it arrives.
+     */
+    public function create(const NewMetric& $in) : result<Metric, nexus::Problem>
+    {
+        Metric $m = Metric($name: $in->name, $title: $in->title, $expr: $in->when, $services: $in->services, $enabled: $in->enabled, $keepHits: $in->keepHits, $windowMins: $in->windowMins, $sensitivity: $in->sensitivity, $minDelta: $in->minDelta, $backfillDays: $in->backfillDays, $note: $in->note);
+        try $this->save($m);
+        return .ok($m);
+    }
+
+    /**
+     * Changes what `$in` gives of metric `$id`. A new condition or new services start its counts
+     * again.
+     */
+    public function update(int64 $id, const MetricChanges& $in) : result<Metric, nexus::Problem>
+    {
+        Metric? $found = try $this->metrics->find()->get($id);
+        Metric $m = guard $found else {
+            return .error(.notFound("metric {$id}"));
+        };
+        bool $again = false;
+        if ($in->name != null) {
+            $m->name = $in->name ?? '';
+        }
+        if ($in->title != null) {
+            $m->title = $in->title ?? '';
+        }
+        if ($in->when != null && ($in->when ?? '') != $m->expr) {
+            $m->expr = $in->when ?? '';
+            $again = true;
+        }
+        if ($in->services != null) {
+            array<string> $names = guard $in->services;
+            if (!MetricService::same($names, $m->services)) {
+                $m->services = $names;
+                $again = true;
+            }
+        }
+        if ($in->enabled != null) {
+            $m->enabled = $in->enabled ?? true;
+        }
+        if ($in->keepHits != null) {
+            $m->keepHits = $in->keepHits ?? true;
+        }
+        if ($in->windowMins != null) {
+            $m->windowMins = $in->windowMins ?? 15;
+        }
+        if ($in->sensitivity != null) {
+            $m->sensitivity = $in->sensitivity ?? 4.0;
+        }
+        if ($in->minDelta != null) {
+            $m->minDelta = $in->minDelta ?? 5;
+        }
+        if ($in->backfillDays != null) {
+            $m->backfillDays = $in->backfillDays ?? 28;
+        }
+        if ($in->note != null) {
+            $m->note = $in->note ?? '';
+        }
+        if ($again) {
+            $m->generation = $m->generation + 1;
+        }
+        try $this->save($m);
+        return .ok($m);
+    }
+
+    /**
+     * Removes metric `$id`; the meter forgets its counts, matched events, rate and episodes.
+     */
+    public function remove(int64 $id) : status<nexus::Problem>
+    {
+        uint64 $gone = try $this->metrics->find()->where(MetricTable::$id == $id)->purge();
+        if ($gone == 0) {
+            return .error(.notFound("metric {$id}"));
+        }
+        $this->changes->changed();
+        return .ok;
+    }
+
+    /**
+     * Teaches metric `$id` its rate now from the hours it counted, without waiting for the day's
+     * turn: a metric needs a week of hours, counted completely.
+     */
+    public function train(int64 $id) : result<Training, nexus::Problem>
+    {
+        MetricModel $m = guard $this->trainer->train($id) else ($e) {
+            return .error(match ($e) {
+                .notFound($x) => nexus::Problem::notFound("metric {$x}"),
+                .catching => nexus::Problem::conflict("{$e}"),
+                .forecast($f) => nexus::Problem::conflict("{$e}"),
+                .store($why) => nexus::Problem::unavailable("{$e}"),
+            });
+        };
+        return .ok(Training($m->metricId, $m->trainedAt, $m->fromT, $m->toT, $m->samples, $m->sigma, $m->holdoutMae));
+    }
+
+    /**
+     * Tries the condition `$in` describes on the events stored in its last `from` (at most 7d),
+     * newest first: how many it matches, and the newest few. Nothing is kept.
+     */
+    public function trial(const MetricTrial& $in, const Caller& $c) : result<MetricTrialResult, nexus::Problem>
+    {
+        Program $p = guard When::compile($in->when) else ($e) {
+            return .error(MetricService::problem($e));
+        };
+        int64 $back = guard Params::span($in->from) else {
+            return .error(.invalid([nexus::FieldError('from', 'span', "'{$in->from}' is no span: give a number and s, m, h or d, like 1h")]));
+        };
+        if ($back <= 0 || $back > 7 * 86400000000000) {
+            return .error(.invalid([nexus::FieldError('from', 'range', 'a trial looks back up to 7d')]));
+        }
+        array<int64> $ids = [];
+        foreach ($in->services as const &$name) {
+            Service? $s = $this->directory->named($name);
+            if ($s != null) {
+                $ids[] = ($s?->id) ?? 0;
+            }
+        }
+        if (!$c->seesAll($ids)) {
+            return .error(.forbidden('you may not read one of these services'));
+        }
+        $w = Watch($metricId: 0, $generation: 0, $name: 'trial', $program: $p);
+        int64 $now = Clock::now();
+        Query $q = Query();
+        $q->services = $ids;
+        $q->from = $now - $back;
+        $q->to = $now;
+        $q->newest = true;
+        $found = TrialFound();
+        int64 $limit = $in->limit;
+        int64 $deadline = time::timestamp::now()->unix_secs() + MetricService::SECONDS;
+        Directory $directory = $this->directory;
+        array<string> $errors = try $this->search->stream($q, $c->visible, function[$w, $found, $limit, $deadline, $directory](const Hit& $h) : bool {
+            $found->scanned = $found->scanned + 1;
+            if ($found->scanned >= MetricService::EVENTS) {
+                $found->stopped = 'it read the most events a trial reads';
+                return false;
+            }
+            if ($found->scanned % 4096 == 0 && time::timestamp::now()->unix_secs() > $deadline) {
+                $found->stopped = 'it ran out of time';
+                return false;
+            }
+            if ($w->matches($h->event, $directory->nameOf($h->service))) {
+                $found->matched = $found->matched + 1;
+                if (($found->samples->count() as int64) < $limit) {
+                    $found->samples[] = Hit($h->service, $h->event->detach());
+                }
+            }
+            return true;
+        });
+        return .ok(MetricTrialResult($matched: $found->matched, $scanned: $found->scanned, $samples: $found->samples, $from: $q->from, $stopped: $found->stopped, $problems: $errors));
+    }
+
+    /**
+     * Whether `$c` may see `$m`: admins see every metric, others the ones counting only services
+     * they read (`$every` are the ids of all services, which a metric naming none counts).
+     */
+    public function sees(const Caller& $c, const Metric& $m, const array<int64>& $every) : bool
+    {
+        if ($c->admin()) {
+            return true;
+        }
+        if ($m->services->empty()) {
+            return $c->seesAll($every);
+        }
+        foreach ($m->services as const &$name) {
+            Service? $s = $this->directory->named($name);
+            if ($s != null && !$c->sees(($s?->id) ?? 0)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Where a refused condition goes wrong, as an answer naming the field.
+     */
+    public static function problem(const MetricError& $e) : nexus::Problem
+    {
+        return .invalid([nexus::FieldError('when', 'metric', "{$e}")]);
+    }
+
+    // `$found` when `$c` may see it; not found otherwise, so a metric's name says nothing
+    private function visible(Metric? $found, const Caller& $c, const string& $what) : result<Metric, nexus::Problem>
+    {
+        Metric $m = guard $found else {
+            return .error(.notFound($what));
+        };
+        array<int64> $every = try $this->everyService();
+        if (!$this->sees($c, $m, $every)) {
+            return .error(.notFound($what));
+        }
+        return .ok($m);
+    }
+
+    private function everyService() : result<array<int64>, nexus::Problem>
+    {
+        array<Service> $all = try $this->directory->all();
+        array<int64> $ids = arr::room<int64>($all->count());
+        foreach ($all as const &$s) {
+            $ids[] = $s->id;
+        }
+        return .ok($ids);
+    }
+
+    // keeps `$m` after it compiled and when no other metric has its name
+    private function save(Metric& $m) : status<nexus::Problem>
+    {
+        guard When::compile($m->expr) else ($e) {
+            return .error(MetricService::problem($e));
+        };
+        if ($m->sensitivity < 1.0 || $m->sensitivity > 50.0) {
+            return .error(.invalid([nexus::FieldError('sensitivity', 'range', 'sensitivity is how many deviations count as unusual, from 1 to 50')]));
+        }
+        bool $taken = try $this->metrics->find()->where(MetricTable::$name == $m->name)->where(MetricTable::$id != $m->id)->exists();
+        if ($taken) {
+            return .error(.conflict("there is a metric {$m->name} already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        if ($m->createdAt == 0) {
+            $m->createdAt = $now;
+        }
+        $m->updatedAt = $now;
+        try $this->metrics->save($m);
+        $this->changes->changed();
+        return .ok;
+    }
+
+    private static function same(const array<string>& $a, const array<string>& $b) : bool
+    {
+        if ($a->count() != $b->count()) {
+            return false;
+        }
+        foreach ($a as const &$x) {
+            bool $has = false;
+            foreach ($b as const &$y) {
+                if ($x == $y) {
+                    $has = true;
+                }
+            }
+            if (!$has) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

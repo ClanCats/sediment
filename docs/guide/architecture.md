@@ -24,7 +24,9 @@ sediment is a nexus app, and most of it follows the nexus app layout: thin doors
 | `src/Logs/` | One `#[nexus::log]` record per log line. |
 | `src/Config/` | One `#[nexus::config]` struct per area. Each class is handed only the structs it reads. |
 | `src/Types/` | Plain values the layers hand each other: filters, results and the transformers' context. |
-| `src/Guard/` | Guard's engine half: the expression language, the judge and the thread that counts actors. |
+| `src/Expr/` | The expression language Guard's rules and the metrics share: lexer, parser and the compiled `Program`. |
+| `src/Guard/` | Guard's engine half: the judge, the rules compiled for it and the thread that counts actors. |
+| `src/Meter/` | The metrics' engine half: the classifier the encoders run, the meter that keeps the counts, the trainer and the learned rates. |
 
 `App.eco` builds only what the whole app shares (the catalog, the engine, the query readers, the live tail and the metrics) and registers the providers.
 
@@ -45,6 +47,10 @@ Users, tokens and OAuth grants moved to the app's database. Services did not: th
 ### Guard runs on its own thread
 
 Guard counts actors on the same groups of events as the live tail. If it ever falls behind, it drops counts, never events. For that reason it has its own thread and mailbox, and writes through its repositories directly (`BanWriter`) rather than through a nexus task queue backed by the database.
+
+### The meter counts across two databases
+
+The encoders sort every block's events into the metrics that count them, and the coordinator hands what they matched to the meter once the catalog holds the block. The meter writes its counts to the app's database, in a transaction of its own. Each metric remembers how far it counted each service by sequence number, so a block it never heard of (the server stopped between the two commits, or too many waited) is read from the store instead, and nothing is counted twice. The counts are written with query builder statements rather than models, since one flush adds to thousands of buckets. Like Guard, the meter has its own thread and mailbox.
 
 ### Answers that are not a `data` envelope
 

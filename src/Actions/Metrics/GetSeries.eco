@@ -1,0 +1,36 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::SeriesQuery;
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Transformers::SeriesTransformer;
+use Sediment::Types::{Caller, Series};
+
+/**
+ * `GET /v1/metrics/{id}/series?res=minute|hour|day&from=24h&to=&service=`: the metric's counts in
+ * buckets, the empty ones as 0, and, once it learned a rate, what each bucket was expected to hold
+ * with the band around it. Minutes reach back `SEDIMENT_METER_MINUTE_DAYS`, hours
+ * `SEDIMENT_METER_HOUR_DAYS`, days for good; at most 5000 buckets.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class GetSeries : nexus::Action
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private SeriesTransformer $transformer;
+
+    public constructor(MetricService $metrics, SeriesService $series, SeriesTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id, nexus::QueryOf<SeriesQuery> $q) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->get($id, $c);
+        Series $s = try $this->series->series($m, $q->value);
+        return $this->transformer->createResponse($payload, $s);
+    }
+}

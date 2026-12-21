@@ -1,0 +1,18 @@
+namespace Sediment::DB::Model;
+
+/**
+ * How far a metric counted a service at its generation `generation`: every event up to sequence
+ * number `seq` is in its counts.
+ * `mode` is `live` while the engine hands it each block as it is published, `catchup` while it
+ * reads the stored blocks after `seq` itself, only events from `cutoff` (unix nanoseconds) on.
+ */
+#[carbon::table: 'metric_progress']
+public struct MetricProgress
+{
+    public int64 $metricId;
+    public int64 $serviceId;
+    public int64 $generation;
+    public int64 $seq;
+    public int64 $cutoff;
+    public string $mode;
+}

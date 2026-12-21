@@ -1,0 +1,12 @@
+namespace Sediment::Logs;
+
+/**
+ * A metric has counted every stored event of a service it was catching up on, and now counts each
+ * block as it is published.
+ */
+#[nexus::log: { level: "info", message: "a metric caught up with a service" }]
+public struct MetricCaughtUp
+{
+    public string $metric;
+    public string $service;
+}

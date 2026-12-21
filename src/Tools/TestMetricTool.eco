@@ -1,0 +1,37 @@
+namespace Sediment::Tools;
+
+use Sediment::Inputs::MetricTrial;
+use Sediment::Services::MetricService;
+use Sediment::Shape::Shaped;
+use Sediment::Transformers::{Documents, MetricTrialTransformer};
+use Sediment::Types::{Caller, MetricTrialResult};
+
+/**
+ * Tries a metric's condition (`when`, written as for define_metric) on the logs stored in the last `from` (`1h`, at most `7d`), without keeping anything: how many events it matches of how many it read, then the newest `limit` it matched as an event table. Admins only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class TestMetricTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private MetricTrialTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, MetricTrialTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, MetricTrial $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        MetricTrialResult $found = try $this->metrics->trial($in, $c);
+        json::Value $doc = Documents::one<MetricTrialResult>($this->transformer, $found, $this->network);
+        string $notes = "matched: {$found->matched} of {$found->scanned} events\n";
+        if (!$found->stopped->empty()) {
+            $notes->append("partial: {$found->stopped}\n");
+        }
+        return .ok(EventTable::answer($doc->get('samples') ?? json::arr(), '', false, $notes));
+    }
+}

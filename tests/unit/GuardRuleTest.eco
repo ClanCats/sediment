@@ -5,7 +5,8 @@
 
 use ecotest::expect;
 use Sediment::Codec::{Attr, Event, Severity, Value};
-use Sediment::Guard::{Compiled, Expr, ExprError, Glob, Judge, Program, RuleBook, Verdict};
+use Sediment::Expr::{Expr, ExprError, Glob, Program};
+use Sediment::Guard::{Compiled, Judge, RuleBook, Verdict};
 
 use Sediment::DB::Model::Rule;
 
@@ -67,9 +68,12 @@ test globs_match_the_whole_value_and_ignore_case
 test a_rule_reads_attributes_own_fields_and_paths_into_json
 {
     Event $e = request('/.git/config', '203.0.113.1', 1000000000);
-    expect(hit('http.path == \'*.git*\'', $e))->yes();
-    expect(hit('http.path == \'*.env*\'', $e))->no();
-    expect(hit('http.path != \'*.env*\'', $e))->yes();
+    expect(hit('http.path ~ \'*.git*\'', $e))->yes();
+    expect(hit('http.path ~ \'*.env*\'', $e))->no();
+    expect(hit('http.path !~ \'*.env*\'', $e))->yes();
+    // == is exact: a star is a star
+    expect(hit('http.path == \'*.git*\'', $e))->no();
+    expect(hit('http.path == \'/.GIT/config\'', $e))->yes();
     expect(hit('http.host == regex(\'^[0-9]+(\\.[0-9]+){3}(:[0-9]+)?$\')', $e))->yes();
     expect(hit('http.host == regex(\'^[a-z]+$\')', $e))->no();
     expect(hit('http.ip == cidr(\'203.0.113.0/24\')', $e))->yes();
@@ -77,25 +81,26 @@ test a_rule_reads_attributes_own_fields_and_paths_into_json
     expect(hit('http.status >= 400 and http.status < 500', $e))->yes();
     expect(hit('http.status == 404', $e))->yes();
     expect(hit('http.status in [403, 404]', $e))->yes();
-    expect(hit('http.path in [\'/a\', \'*.git*\']', $e))->yes();
-    expect(hit('client.ua == \'*googlebot*\'', $e))->yes();
+    expect(hit('http.path in [\'/a\', \'*.git*\']', $e))->no();
+    expect(hit('http.path ~ [\'/a\', \'*.git*\']', $e))->yes();
+    expect(hit('client.ua ~ \'*googlebot*\'', $e))->yes();
     expect(hit('client.geo.country == \'ch\'', $e))->yes();
-    expect(hit('message == \'GET *\'', $e))->yes();
+    expect(hit('message ~ \'GET *\'', $e))->yes();
     expect(hit('instance == \'web-1\' and service == \'nginx\' and severity == \'info\'', $e))->yes();
     expect(hit('exists(http.ua)', $e))->no();
     expect(hit('exists(client.ua)', $e))->yes();
     // a field that is not there equals nothing, and differs from everything
-    expect(hit('http.ua == \'*\'', $e))->no();
-    expect(hit('http.ua != \'curl*\'', $e))->yes();
+    expect(hit('http.ua ~ \'*\'', $e))->no();
+    expect(hit('http.ua !~ \'curl*\'', $e))->yes();
     expect(hit('http.ua > 3', $e))->no();
-    expect(hit('not (http.path == \'*.git*\') or false', $e))->no();
-    expect(hit('(http.path == \'/x\' || http.path == \'*config\') && !exists(http.ua)', $e))->yes();
+    expect(hit('not (http.path ~ \'*.git*\') or false', $e))->no();
+    expect(hit('(http.path == \'/x\' || http.path ~ \'*config\') && !exists(http.ua)', $e))->yes();
 }
 
 #[group: "unit"]
 test a_rule_that_does_not_hang_together_says_why
 {
-    expect(refusal(''))->is('the rule says nothing: write a condition like http.path == \'*.env*\'');
+    expect(refusal(''))->is('the rule says nothing: write a condition like http.path ~ \'*.env*\'');
     expect(refusal('http.path == \'x'))->has('not closed');
     expect(refusal('http.path =='))->has('not closed');
     expect(refusal('http.path == regex(\'(\')'))->has('does not compile');
@@ -108,6 +113,41 @@ test a_rule_that_does_not_hang_together_says_why
     expect(refusal('http.path'))->has('not expected');
     expect(refusal('http.path == \'a\' )'))->has('not expected');
     expect(refusal('count() > 10k'))->is('');
+}
+
+#[group: "unit"]
+test bare_words_and_severities_compare_as_written
+{
+    Event $e = request('/v1/auth/sessions', 'shop.example.com', 1000000000);
+    $e->attrs[] = Attr('http.method', .text('POST'));
+    expect(hit('http.method == POST and http.path ~ \'*/v1/auth/sessions\'', $e))->yes();
+    expect(hit('http.method == get', $e))->no();
+    expect(hit('http.method in [GET, POST]', $e))->yes();
+    expect(hit('severity >= info', $e))->yes();
+    expect(hit('severity >= err', $e))->no();
+    expect(hit('severity == information', $e))->yes();
+    Event $bad = Event(1000, 1000, 2 as uint64, Severity::error, 'ERR', 'web-1', '', '', 'boom', []);
+    expect(hit('severity >= err', $bad))->yes();
+    expect(hit('level >= warning', $bad))->yes();
+    expect(hit('level < crit', $bad))->yes();
+    expect(hit('level == err', $bad))->yes();
+    expect(hit('level == error', $bad))->no();
+    expect(hit('severity != error', $bad))->no();
+    Event $odd = Event(1000, 1000, 3 as uint64, Severity::warn, 'notice-ish', 'web-1', '', '', 'hm', []);
+    // a level that names no severity is still text for == and !=
+    expect(hit('level == \'notice-ish\'', $odd))->yes();
+    expect(hit('level >= warn', $odd))->yes();
+}
+
+#[group: "unit"]
+test a_glob_or_a_severity_in_the_wrong_place_is_refused
+{
+    expect(refusal('severity >= loud'))->has('no severity');
+    expect(refusal('level > \'x\''))->has('no severity');
+    expect(refusal('http.path ~ 3'))->has('not expected');
+    expect(refusal('http.path ~ regex(\'a\')'))->has('not expected');
+    expect(refusal('http.path ~'))->has('not closed');
+    expect(refusal('http.path !~ \'*.php\''))->is('');
 }
 
 #[group: "unit"]
@@ -138,7 +178,7 @@ test an_event_rule_strikes_at_most_once_a_minute
 test seen_needs_every_part_within_the_window
 {
     Judge $j = Judge(1000);
-    Compiled $c = rule('seen(http.path == \'*.env*\') and seen(http.path == \'*.git*\')', 86400);
+    Compiled $c = rule('seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')', 86400);
     int64 $day = 86400000000000;
     expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/.env', 'x', 10 * $day)) == null)->yes();
     expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/index', 'x', 10 * $day + 1000)) == null)->yes();
@@ -160,7 +200,7 @@ test seen_needs_every_part_within_the_window
 test count_strikes_once_the_window_holds_enough_and_unless_is_not_counted
 {
     Judge $j = Judge(1000);
-    Compiled $c = rule('count() > 5', 3600, 'client.ua == \'*googlebot*\'');
+    Compiled $c = rule('count() > 5', 3600, 'client.ua ~ \'*googlebot*\'');
     Compiled $plain = rule('count() > 5', 3600);
     int64 $hour = 3600000000000;
     int32 $i = 0;

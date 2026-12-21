@@ -77,10 +77,10 @@ Here are the three rules most people start with:
 | Name | When | Within | Release after |
 |---|---|---|---|
 | direct-ip | `http.host == regex('^[0-9]+(\.[0-9]+){3}(:[0-9]+)?$')` | | 30d |
-| secret-probing | `seen(http.path == '*.env*') and seen(http.path == '*.git*')` | 1d | 14d |
+| secret-probing | `seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')` | 1d | 14d |
 | flood | `count() > 10000` | 1d | 1d |
 
-The first bans anyone who asks for your site by its IP address rather than its name, which browsers never do and scanners do all the time. The second bans whoever asked for both a `.env` and a `.git` path within a day. The third bans anyone with more than 10,000 events in a day, with `unless: http.ua == '*Googlebot*'` and your office on the [allow list](#the-allow-list).
+The first bans anyone who asks for your site by its IP address rather than its name, which browsers never do and scanners do all the time. The second bans whoever asked for both a `.env` and a `.git` path within a day. The third bans anyone with more than 10,000 events in a day, with `unless: http.ua ~ '*Googlebot*'` and your office on the [allow list](#the-allow-list).
 
 ### Conditions on one event
 
@@ -94,15 +94,16 @@ These are the comparisons:
 
 | Write | Holds when |
 |---|---|
-| `http.path == '/login'` | The text is exactly that, with ASCII case ignored. `!=` is the opposite. |
-| `http.path == '*.env*'` | A `*` (any run) or `?` (any one character) makes the text a glob, case ignored. `\*` is a literal star. |
+| `http.path == '/login'` | The text is exactly that, with ASCII case ignored. `!=` is the opposite. A single word needs no quotes: `http.method == POST`. |
+| `http.path ~ '*.env*'` | The text matches a glob: `*` is any run, `?` any one character, case ignored, and `\*` is a literal star. `!~` is the opposite. |
 | `http.host == regex('^[0-9.]+$')` | A POSIX extended regular expression matches. `regex('...', 'i')` ignores case. |
 | `http.ip == cidr('10.0.0.0/8')` | The address lies in the range. |
-| `http.method in ['POST', 'PUT']` | It equals any of them. |
+| `http.method in ['POST', 'PUT']` | It equals any of them. `http.path ~ ['*.env*', '*.git*']` matches any of the globs. |
 | `http.status >= 500` | A number compares: `<`, `<=`, `>` and `>=`. `10k` and `2m` are 10,000 and 2,000,000. |
+| `severity >= err` | The event is at least that serious. `severity` and `level` compare in order of seriousness, with the usual names (`warn`, `warning`, `err`, `error`, `crit`, `fatal`). |
 | `exists(http.referer)` | The event has that field at all. |
 
-Combine them with `and`, `or`, `not` and parentheses. A field the event does not have is never equal to anything, so `http.path == '*.env*'` does not hold for an event without a path, and `http.path != '/health'` does.
+Combine them with `and`, `or`, `not` and parentheses. A field the event does not have is never equal to anything, so `http.path ~ '*.env*'` does not hold for an event without a path, and `http.path != '/health'` does.
 
 Text in quotes may use `'` or `"`. Only the quote itself and the backslash are escapes inside it (`\'`, `\\`), so a regex is written the way you would write it anywhere else: `regex('^[0-9]+(\.[0-9]+){3}$')`. In JSON, as for the API, the backslash is doubled again: `"regex('^[0-9]+(\\.[0-9]+){3}$')"`.
 
@@ -115,7 +116,7 @@ Some behaviour is only visible across many events. `count()` and `seen()` look a
 - `count(condition)` is how many of them match, and `count()` is how many there are at all. It is compared with a number: `count(http.status == 404) > 200`.
 - `seen(condition)` holds when at least one matches. It is short for `count(condition) >= 1`.
 
-A rule with counts compares counts at the top level, so conditions on one event go inside them: `seen(http.path == '*.env*')`, not `http.path == '*.env*' and count() > 10`. When a rule strikes, the actor's counts for that rule start again, so the next strike needs new events of its own.
+A rule with counts compares counts at the top level, so conditions on one event go inside them: `seen(http.path ~ '*.env*')`, not `http.path ~ '*.env*' and count() > 10`. When a rule strikes, the actor's counts for that rule start again, so the next strike needs new events of its own.
 
 The window is a sliding one, and it is estimated rather than counted event by event. Guard counts the current stretch of `within` exactly, and weighs the stretch before it by how much of it still lies inside the window, as if its events had been spread evenly. For steady traffic, that is exact; for bursts, it is close. In return, each rule keeps a few numbers per actor whether its threshold is 10 or 10 million.
 
@@ -124,7 +125,7 @@ The window is a sliding one, and it is estimated rather than counted event by ev
 `unless` is a condition on one event, and events that match it are not counted at all, as if they had never arrived. The `flood` rule uses it to leave Google's crawler alone:
 
 ```txt
-unless: http.ua == '*Googlebot*'
+unless: http.ua ~ '*Googlebot*'
 ```
 
 ::: warning Anyone can say they are Googlebot
@@ -143,7 +144,7 @@ In the web UI, **New rule** offers the three rules above as starting points. Wit
 curl -X POST https://logs.example.com/v1/admin/guard/rules \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "secret-probing",
-       "when": "seen(http.path == '\''*.env*'\'') and seen(http.path == '\''*.git*'\'')",
+       "when": "seen(http.path ~ '\''*.env*'\'') and seen(http.path ~ '\''*.git*'\'')",
        "within": "1d", "release_after": "14d", "services": ["nginx"], "mode": "watch"}'
 ```
 

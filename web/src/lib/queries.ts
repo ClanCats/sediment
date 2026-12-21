@@ -7,7 +7,7 @@ import { del, get, patch, post } from './api'
 type Data<T> = { data: T }
 
 const data = <T,>(p: Promise<Data<T>>) => p.then((r) => r.data)
-import type { EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, RedactRule, ServerStats, Service, Token, User } from './types'
+import type { EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, Metric, MetricEpisode, MetricSeries, MetricTraining, MetricTrial, RedactRule, Resolution, ServerStats, Service, Token, User } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -26,6 +26,11 @@ export const keys = {
   rules: ['guard', 'rules'] as const,
   allow: ['guard', 'allow'] as const,
   listTokens: ['guard', 'tokens'] as const,
+  metrics: ['metrics'] as const,
+  metric: (id: number) => ['metrics', id] as const,
+  series: (id: number, q: string) => ['metrics', id, 'series', q] as const,
+  metricEvents: (id: number, q: string) => ['metrics', id, 'events', q] as const,
+  episodes: (id: number) => ['metrics', id, 'episodes'] as const,
 }
 
 export const useMeQuery = (enabled: boolean) => useQuery({ queryKey: keys.me, queryFn: () => data(get<Data<Me>>('/v1/me')), enabled, retry: false })
@@ -217,4 +222,64 @@ export function useCreateListToken() {
 export function useRevokeListToken() {
   const done = useInvalidate(keys.listTokens)
   return useMutation({ mutationFn: (id: string) => del(`/v1/admin/guard/tokens/${encodeURIComponent(id)}`), onSuccess: done })
+}
+
+// metrics: their rates are judged once a minute, so lists refresh about as often
+
+export const useMetrics = () => useQuery({ queryKey: keys.metrics, queryFn: () => data(get<Data<Metric[]>>('/v1/metrics')), refetchInterval: 30_000 })
+
+export const useMetric = (id: number) => useQuery({ queryKey: keys.metric(id), queryFn: () => data(get<Data<Metric>>(`/v1/metrics/${id}`)), refetchInterval: 30_000 })
+
+/** A metric's buckets of `res` from `from` (an age like `24h`, or a time) to now or `to`. */
+export function useSeries(id: number, res: Resolution, from: string, to = '', enabled = true) {
+  const p = new URLSearchParams({ res, from })
+  if (to) p.set('to', to)
+  const q = p.toString()
+  return useQuery({ queryKey: keys.series(id, q), queryFn: () => data(get<Data<MetricSeries>>(`/v1/metrics/${id}/series?${q}`)), placeholderData: keepPreviousData, refetchInterval: res === 'minute' ? 30_000 : 120_000, enabled })
+}
+
+/** Pages of the events a metric matched from `from` to `to`, newest first. */
+export function useMetricEvents(id: number, from: string, to: string, enabled = true) {
+  const q = new URLSearchParams({ from, to }).toString()
+  return useInfiniteQuery({
+    queryKey: keys.metricEvents(id, q),
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams(q)
+      p.set('limit', '200')
+      if (pageParam) p.set('cursor', pageParam)
+      return get<EventPage>(`/v1/metrics/${id}/events?${p}`)
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next ?? undefined,
+    placeholderData: keepPreviousData,
+    enabled,
+  })
+}
+
+export const useEpisodes = (id: number) => useQuery({ queryKey: keys.episodes(id), queryFn: () => data(get<Data<MetricEpisode[]>>(`/v1/metrics/${id}/episodes`)) })
+
+/** What a metric form sends. */
+export type MetricBody = Pick<Metric, 'name' | 'title' | 'when' | 'services' | 'enabled' | 'keep_hits' | 'window_mins' | 'sensitivity' | 'min_delta' | 'backfill_days' | 'note'>
+
+export function useSaveMetric() {
+  const done = useInvalidate(keys.metrics)
+  return useMutation({
+    mutationFn: ({ id, ...body }: Partial<MetricBody> & { id?: number }) => (id ? data(patch<Data<Metric>>(`/v1/admin/metrics/${id}`, body)) : data(post<Data<Metric>>('/v1/admin/metrics', body))),
+    onSuccess: done,
+    meta: { quiet: true },
+  })
+}
+
+export function useDeleteMetric() {
+  const done = useInvalidate(keys.metrics)
+  return useMutation({ mutationFn: (id: number) => del(`/v1/admin/metrics/${id}`), onSuccess: done })
+}
+
+export function useMetricTrial() {
+  return useMutation({ mutationFn: (body: { when: string; services: string[]; from: string }) => data(post<Data<MetricTrial>>('/v1/admin/metrics/trials', body)), meta: { quiet: true } })
+}
+
+export function useTrain() {
+  const done = useInvalidate(keys.metrics)
+  return useMutation({ mutationFn: (id: number) => data(post<Data<MetricTraining>>(`/v1/admin/metrics/${id}/trainings`, {})), onSuccess: done, meta: { quiet: true } })
 }

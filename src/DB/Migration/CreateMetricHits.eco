@@ -1,0 +1,28 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The events each metric matched, block by block: their sequence numbers, packed.
+ */
+#[carbon::migration: '20261222090200_create_metric_hits']
+public class CreateMetricHits : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metric_hits')
+            ->bigint('metric_id')
+            ->bigint('service_id')
+            ->bigint('first_seq')
+            ->bigint('last_seq')
+            ->bigint('min_t')
+            ->bigint('max_t')
+            ->bigint('n')
+            ->bytes('seqs')
+            ->primary(['metric_id', 'service_id', 'first_seq'])
+            ->index(['metric_id', 'max_t']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metric_hits');
+    }
+}

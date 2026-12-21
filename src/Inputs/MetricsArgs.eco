@@ -1,0 +1,20 @@
+namespace Sediment::Inputs;
+
+/**
+ * The metrics to list.
+ */
+#[nexus::input]
+public struct MetricsArgs
+{
+    /**
+     * Fields to show: `name,state,ratio` (only these), `+window_mins,-when` (more or fewer than the default), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a metric) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

@@ -1,0 +1,38 @@
+namespace Sediment::DB::Model;
+
+/**
+ * A stretch of time a metric's rate was far from what it expected (`up` or `down`), from
+ * `startedAt` until `endedAt` (unix seconds; null while it lasts), with the furthest it went:
+ * the ratio and deviations at its peak, and what was counted and expected then. `quiet` counts
+ * the checks in a row that found it normal again.
+ */
+#[carbon::model: 'metric_episodes']
+public class MetricEpisode : carbon::Model<MetricEpisode, MetricEpisodeRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    #[nexus::expose]
+    public int64 $id = 0;
+    public int64 $metricId;
+    #[nexus::expose]
+    public int64 $startedAt;
+    #[nexus::expose]
+    public int64? $endedAt = null;
+    #[nexus::expose]
+    public string $direction;
+    #[nexus::expose]
+    public float64 $peakRatio = 0.0;
+    #[nexus::expose]
+    public float64 $peakZ = 0.0;
+    #[nexus::expose]
+    public int64 $actual = 0;
+    #[nexus::expose]
+    public float64 $expected = 0.0;
+    public int64 $quiet = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+}

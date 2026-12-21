@@ -1,0 +1,57 @@
+namespace Sediment::Types;
+
+/**
+ * How long one bucket of a metric's counts is. The numbers are stored, so they never change.
+ */
+public enum Resolution : uint8
+{
+    case minute = 0;
+    case hour = 1;
+    case day = 2;
+
+    /**
+     * The resolution `$text` names (`minute`, `hour`, `day`, or `m`, `h`, `d`); null for none.
+     */
+    public static function parse(const string& $text) : Resolution?
+    {
+        string $t = str::lower($text);
+        if ($t == 'minute' || $t == 'm' || $t == '1m') { return Resolution::minute; }
+        if ($t == 'hour' || $t == 'h' || $t == '1h') { return Resolution::hour; }
+        if ($t == 'day' || $t == 'd' || $t == '1d') { return Resolution::day; }
+        return null;
+    }
+
+    /**
+     * How many seconds one bucket spans.
+     */
+    public const function secs() : int64
+    {
+        return match ($this) {
+            .minute => 60,
+            .hour => 3600,
+            .day => 86400,
+        };
+    }
+
+    public const function name() : string
+    {
+        return match ($this) {
+            .minute => 'minute',
+            .hour => 'hour',
+            .day => 'day',
+        };
+    }
+
+    /**
+     * Where the bucket holding unix second `$secs` starts, in unix seconds.
+     */
+    public const function floor(int64 $secs) : int64
+    {
+        int64 $span = $this->secs();
+        int64 $q = $secs / $span;
+        if ($secs < 0 && $q * $span != $secs) {
+            $q = $q - 1;
+        }
+        return $q * $span;
+    }
+}

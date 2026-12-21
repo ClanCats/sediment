@@ -28,7 +28,7 @@ Every app you allowed is listed under **Settings**, then **Connected apps**. Dis
 
 ## What the assistant can do
 
-There are five tools for reading, which everyone gets, and five for setting up producers and seven for [Guard](./guard.md), which only admins get. You never need to call them yourself, but knowing them helps you ask good questions.
+There are five tools for reading logs and three for [metrics](./metrics.md), which everyone gets, and five for setting up producers, seven for [Guard](./guard.md) and three more for metrics, which only admins get. You never need to call them yourself, but knowing them helps you ask good questions.
 
 #### list_services
 
@@ -134,6 +134,26 @@ Tries a rule on the logs already stored, without keeping it or banning anyone, a
 #### ban_actor and release_ban
 
 Bans an actor or a range by hand, or releases a ban by its id. The assistant uses them only when you ask.
+
+### Metrics
+
+[Metrics](./metrics.md) count the events a condition matches and know what rate to expect:
+
+#### list_metrics
+
+Every metric you may see, with its state (`normal`, `abnormal`, `learning` or `catching_up`) and how it stands over its window now: counted against expected, the ratio and change (`+300%`) and how many deviations away. "Is anything unusual right now?" starts here.
+
+#### metric_series
+
+One metric over time, per `minute`, `hour` or `day`, each bucket with what it counted and, once learned, what it expected and the usual range.
+
+#### metric_events
+
+The events a metric matched in a window, as `search_logs` lists them.
+
+#### test_metric, define_metric and update_metric (admins)
+
+Try a condition on the stored logs, define a metric, or change one. The assistant defines or changes metrics only when you ask.
 
 ## Asking good questions
 

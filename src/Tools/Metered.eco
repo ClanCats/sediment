@@ -1,0 +1,83 @@
+namespace Sediment::Tools;
+
+use Sediment::Codec::Clock;
+use Sediment::Shape::{Shaped, Shaper};
+
+/**
+ * What the metric tools share: a metric's row with how its rate stands written flat beside it, and
+ * times as people read them.
+ */
+public struct Metered
+{
+    /**
+     * `$doc`, a metric as its transformer writes it, with `now` flat: `actual`, `expected`, `ratio`
+     * (and `+300%` as `change`) and `z`, rounded, and its times readable.
+     */
+    public static function flat(const json::Value& $doc) : json::Value
+    {
+        if ($doc->isArray()) {
+            json::Value $out = json::arr();
+            foreach ($doc->asArray() ?? array<json::Value>() as const &$item) {
+                $out[] = Metered::flat($item);
+            }
+            return $out;
+        }
+        json::Value $o = json::object();
+        foreach ($doc->members() as $k => const &$v) {
+            if ($k == 'now') {
+                continue;
+            }
+            $o[$k] = $v->clone();
+        }
+        json::Value? $now = $doc->get('now');
+        if ($now != null) {
+            json::Value $n = guard $now;
+            float64 $ratio = $n->get('ratio')?->asFloat() ?? 0.0;
+            $o['actual'] = $n->get('actual')?->asInt() ?? 0;
+            $o['expected'] = json::Value::float(Metered::round($n->get('expected')?->asFloat() ?? 0.0, 1));
+            $o['ratio'] = json::Value::float(Metered::round($ratio, 2));
+            $o['z'] = json::Value::float(Metered::round($n->get('z')?->asFloat() ?? 0.0, 1));
+            if (($o['expected']->asFloat() ?? 0.0) > 0.0) {
+                int64 $pct = std::math::round(($ratio - 1.0) * 100.0) as int64;
+                string $sign = '';
+                if ($pct >= 0) {
+                    $sign = '+';
+                }
+                $o['change'] = json::str("{$sign}{$pct}%");
+            }
+        }
+        foreach (['created_at', 'updated_at', 'started_at', 'ended_at'] as const &$k) {
+            int64? $secs = $doc->get($k)?->asInt();
+            if ($secs != null) {
+                int64 $t = guard $secs;
+                $o[$k] = json::str(Metered::time($t));
+            }
+        }
+        return $o;
+    }
+
+    /**
+     * Unix second `$secs` as `2026-12-16 09:12` UTC.
+     */
+    public static function time(int64 $secs) : string
+    {
+        string $iso = Clock::format($secs * 1000000000);
+        string $day = string($iso->sub(0, 10));
+        string $clock = string($iso->sub(11, 5));
+        return "{$day} {$clock}";
+    }
+
+    public static function round(float64 $v, int32 $places) : float64
+    {
+        float64 $scale = std::math::pow(10.0, $places as float64);
+        return std::math::round($v * $scale) / $scale;
+    }
+
+    /**
+     * A metric just written, as a write answers it.
+     */
+    public static function answer(const json::Value& $metric, const string& $notes) : result<nexus::Response, nexus::Problem>
+    {
+        return .ok(Shaped::one(Metered::flat($metric), 'all', '', Shaper(0), $notes));
+    }
+}

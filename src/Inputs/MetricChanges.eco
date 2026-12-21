@@ -1,0 +1,43 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a metric; only what is given changes. A new `when` or `services` starts its counts
+ * again, from `backfill_days` back; the rest keeps them.
+ */
+#[nexus::input]
+public struct MetricChanges
+{
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64, check: 'Sediment::Rules::MetricName' }]
+    public string? $name = null;
+
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string? $title = null;
+
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string? $when = null;
+
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string>? $services = null;
+
+    public bool? $enabled = null;
+
+    #[nexus::name: 'keep_hits']
+    public bool? $keepHits = null;
+
+    #[nexus::name: 'window_mins']
+    #[nexus::rule: { min: 1, max: 1440 }]
+    public int64? $windowMins = null;
+
+    public float64? $sensitivity = null;
+
+    #[nexus::name: 'min_delta']
+    #[nexus::rule: { min: 0, max: 1000000000 }]
+    public int64? $minDelta = null;
+
+    #[nexus::name: 'backfill_days']
+    #[nexus::rule: { min: 0, max: 400 }]
+    public int64? $backfillDays = null;
+
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string? $note = null;
+}

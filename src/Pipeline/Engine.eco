@@ -8,6 +8,7 @@ use Sediment::Codec::Event;
 use Sediment::Config::{CompactionConfig, FaultConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig};
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
 use Sediment::Lifecycle::{Compactor, Keeper, Pressure};
+use Sediment::Meter::{Classifier, Matched};
 use Sediment::Native::{File, Lock};
 use Sediment::Services::Directory;
 use Sediment::Store::{BlockHeader, OpenSegment, Readers, SegmentHeader, SegmentPaths};
@@ -59,6 +60,8 @@ public class Engine
     private Pressure $pressure = Pressure();
     private atomic<bool> $running = atomic<bool>(false);
     private array<function<void(const array<Record>&)>> $listeners = [];
+    private array<function<void(const array<Matched>&)>> $published = [];
+    private Classifier? $classifier = null;
     private array<function<void()>> $starts = [];
     private array<function<void()>> $stops = [];
     private uint64 $began = 0;
@@ -87,6 +90,24 @@ public class Engine
     public function listen(function<void(const array<Record>&)> $listener) : void
     {
         $this->listeners[] = $listener;
+    }
+
+    /**
+     * Has the encoders sort every new block's events into the metrics `$classifier` holds. Set
+     * before `start`.
+     */
+    public function classify(Classifier $classifier) : void
+    {
+        $this->classifier = $classifier;
+    }
+
+    /**
+     * `$hook` hears what the metrics matched in each round of published blocks, on the coordinator
+     * thread, once the catalog holds them: the meter. Add before `start`.
+     */
+    public function published(function<void(const array<Matched>&)> $hook) : void
+    {
+        $this->published[] = $hook;
     }
 
     /**
@@ -222,6 +243,7 @@ public class Engine
         $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->storage->segmentBytes, $this->storage->segmentAge->as_nanos() as int64, $this->tally, $this->ids, $this->log);
         $this->ids->seed($r->nextBlock, $r->nextSegment);
         $coordinator->resume($r->progress, $r->open);
+        $coordinator->publishing($this->published);
 
         $done = thread::channel<Publish>(256);
         thread::sender<Publish> $doneTx = $done->tx();
@@ -232,7 +254,7 @@ public class Engine
             $ch = thread::channel<Job>(64);
             thread::receiver<Job> $rx = $ch->rx();
             $jobs[] = $ch->tx();
-            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level, Encoder::mode($this->storage->codec)) else ($e) {
+            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level, Encoder::mode($this->storage->codec), $this->classifier) else ($e) {
                 return .error(.thread($e->message()));
             };
             $this->encoders[] = $h;
