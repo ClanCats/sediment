@@ -1,0 +1,10 @@
+namespace Sediment::Query;
+
+/**
+ * One attribute filter: the attribute `key` whose value, written as text, is `value`.
+ */
+public struct AttrFilter
+{
+    public string $key;
+    public string $value;
+}

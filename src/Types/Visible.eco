@@ -1,0 +1,9 @@
+namespace Sediment::Types;
+
+/**
+ * The ids of the services the signed-in user reads, as `/v1/me` hands them to `UserTransformer`.
+ */
+public struct Visible
+{
+    public array<int64> $ids;
+}

@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard could not write its counts and strikes; the strikes it held are lost.
+ */
+#[nexus::log: { level: "warn", message: "guard could not write its counts and strikes" }]
+public struct GuardUnwritten
+{
+    public string $error;
+    public int64 $strikes;
+}

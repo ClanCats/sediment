@@ -1,0 +1,62 @@
+namespace Sediment::Tools;
+
+use Sediment::Services::ActorService;
+
+use Sediment::Shape::Shaped;
+use Sediment::Inputs::ActorArgs;
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::DB::Model::Actor;
+use Sediment::Types::ActorDetail;
+
+/**
+ * One actor (by `id`, or by `value` and `kind`) with everything Guard knows: its totals, events
+ * per day and service, the services and attribute to search its logs by, whether it is allowed,
+ * and every ban it ever had with the strikes that made it: when, which rule (and what it said),
+ * how many matching events and samples of them. The answer to "why is this IP blocked". Admins
+ * only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class GetActorTool : nexus::mcp::Tool
+{
+    private ActorService $actors;
+    private ActorTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(ActorService $actors, ActorTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload, ActorArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        int64 $id = $in->id;
+        if ($id == 0) {
+            if ($in->value->empty()) {
+                return .error(.badRequest('give the actor\'s id (list_actors, list_bans) or its value, like 203.0.113.7'));
+            }
+            int64? $found = try $this->actors->idOf($in->kind, $in->value);
+            int64 $known = guard $found else {
+                return .error(.notFound("Guard has not seen {$in->kind} {$in->value}"));
+            };
+            $id = $known;
+        }
+        ActorDetail $found = try $this->actors->one($id);
+        json::Value $doc = Documents::one<Actor>($this->transformer, $found->actor, $this->network, ActorTransformer::detail($found), ActorTransformer::whole());
+        if (Shaped::wantsJson($in->format, '')) {
+            return .ok(Shaped::json($doc));
+        }
+        json::Value $services = $doc->get('services') ?? json::arr();
+        string $notes = '';
+        if ($services->count() > 0) {
+            json::Value $first = $services[0];
+            string $name = $first->get('name')?->asStr() ?? '';
+            string $attr = $first->get('actor_attr')?->asStr() ?? '';
+            string $value = $doc->get('value')?->asStr() ?? '';
+            $notes = "its logs: search_logs service={$name} attrs \{\"{$attr}\": \"{$value}\"}\n";
+        }
+        return .ok(Shaped::whole(Guarded::dated($doc), $notes));
+    }
+}

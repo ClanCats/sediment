@@ -1,0 +1,30 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The strikes Guard's rules gave, each with the ban it made or extended.
+ */
+#[carbon::migration: '20261221100250_create_guard_strikes']
+public class CreateGuardStrikes : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('guard_strikes')
+            ->id()
+            ->string('kind', 32)
+            ->string('value', 200)
+            ->bigint('ban_id', $nullable: true)
+            ->bigint('rule_id', $nullable: true)
+            ->string('rule_name', 100)
+            ->text('rule_expr')
+            ->string('mode', 16)
+            ->bigint('at')
+            ->text('evidence')
+            ->index(['kind', 'value', 'at'])
+            ->index(['ban_id']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_strikes');
+    }
+}

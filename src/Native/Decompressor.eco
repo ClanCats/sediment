@@ -1,0 +1,27 @@
+namespace Sediment::Native;
+
+/**
+ * A zstd decompression context for one thread that reads block after block. Never shared between
+ * threads.
+ */
+public class Decompressor
+{
+    private ptr<ZstdDCtx> $ctx;
+
+    public constructor()
+    {
+        $this->ctx = sed_zstd_dctx_new();
+    }
+
+    destructor()
+    {
+        if ($this->ctx != null) {
+            sed_zstd_dctx_free($this->ctx);
+        }
+    }
+
+    public function decompress(const string& $frame, usize $size) : result<string, ZstdError>
+    {
+        return Zstd::unpack($this->ctx, $frame, $size);
+    }
+}

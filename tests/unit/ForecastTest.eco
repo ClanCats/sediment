@@ -1,0 +1,164 @@
+/**
+ * The learned rate: from four weeks of hours with a daily and a weekly shape it expects about what
+ * the shape says, its band holds ordinary minutes, and a burst four times the rate stands out.
+ * Also the packing of matched sequence numbers and the buckets counts go into.
+ */
+
+use std::time;
+use ecotest::expect;
+use Sediment::Meter::{Features, Forecast, MetricMatch, SeqList, Trained};
+use Sediment::DB::Model::MetricModel;
+use Sediment::Types::Resolution;
+
+internal struct Shape
+{
+    /**
+     * The true hourly rate at unix second `$t`: busy by day, quiet at night, half on weekends.
+     */
+    public static function rate(int64 $t) : float64
+    {
+        float64 $day = (($t % 86400) as float64) / 86400.0;
+        float64 $r = 120.0 * (1.0 + 0.8 * std::math::sin(2.0 * std::math::PI * ($day - 0.25)));
+        int64 $weekday = ($t / 86400 + 3) % 7;
+        if ($weekday >= 5) {
+            $r = $r * 0.5;
+        }
+        return $r + 5.0;
+    }
+
+    /**
+     * 28 days of hour counts from `$from`, each the true rate give or take a tenth.
+     */
+    public static function hours(int64 $from) : array<int64>
+    {
+        array<int64> $out = [];
+        uint64 $seed = 42;
+        int64 $h = 0;
+        while ($h < 28 * 24) {
+            $seed = $seed * 6364136223846793005 + 1442695040888963407;
+            float64 $noise = ((($seed >> 33) % 2001) as float64) / 10000.0 - 0.1;
+            float64 $r = Shape::rate($from + $h * 3600 + 1800);
+            $out[] = std::math::round($r * (1.0 + $noise)) as int64;
+            $h++;
+        }
+        return $out;
+    }
+
+    public static function forecast(const Trained& $t) : Forecast
+    {
+        MetricModel $m = MetricModel($metricId: 1, $generation: 1, $trainedAt: 1, $fromT: 0, $toT: 0, $samples: $t->samples, $weights: hydrahon::Bytes($t->weights), $scaler: Forecast::scaler($t), $sigma: $t->sigma, $holdoutMae: $t->mae);
+        Forecast $f = guard Forecast::load($m) else ($e) {
+            die("the rate does not read back: {$e}");
+        };
+        return $f;
+    }
+}
+
+#[group: "unit"]
+test the_learned_rate_follows_the_day_and_the_week_and_finds_a_burst
+{
+    // a Monday at midnight
+    int64 $from = 1765756800;
+    array<int64> $hours = Shape::hours($from);
+    int64 $began = time::timestamp::now()->unix_millis();
+    Trained $t = guard Forecast::train($hours, $from) else ($e) {
+        die("it did not learn: {$e}");
+    };
+    int64 $took = time::timestamp::now()->unix_millis() - $began;
+    echo "trained on {$t->samples} hours in {$took} ms, sigma {$t->sigma:.3f}, mae {$t->mae:.2f}/h";
+    expect($t->samples)->is(672 as int64);
+    expect($t->sigma < 0.3)->yes();
+    Forecast $f = Shape::forecast($t);
+    // the week after: within a fifth of the true rate at every sixth hour
+    int64 $next = $from + 28 * 86400;
+    array<int64> $at = [];
+    int64 $h = 0;
+    while ($h < 7 * 24) {
+        $at[] = $next + $h * 3600 + 1800;
+        $h = $h + 6;
+    }
+    array<float64> $rates = $f->rates($at);
+    int64 $off = 0;
+    foreach ($at as $i => $t2) {
+        float64 $want = Shape::rate($t2);
+        float64 $got = $rates[$i];
+        if (std::math::abs($got - $want) > 0.2 * $want + 3.0) {
+            echo "at {$t2}: expected {$want:.1f}, learned {$got:.1f}";
+            $off++;
+        }
+    }
+    expect($off)->is(0 as int64);
+    // fifteen ordinary minutes at noon on a weekday stay inside, four times as many do not
+    int64 $noon = $next + 2 * 86400 + 12 * 3600;
+    array<int64> $minutes = [];
+    int64 $m = 0;
+    while ($m < 15) {
+        $minutes[] = $noon + $m * 60 + 30;
+        $m++;
+    }
+    float64 $expected = 0.0;
+    foreach ($f->rates($minutes) as $r) {
+        $expected = $expected + $r / 60.0;
+    }
+    float64 $actual = 0.0;
+    foreach ($minutes as $x) {
+        $actual = $actual + Shape::rate($x) / 60.0;
+    }
+    float64 $calm = ($actual - $expected) / $f->spread($expected);
+    float64 $burst = (4.0 * $actual - $expected) / $f->spread($expected);
+    echo "noon: expected {$expected:.1f}, actual {$actual:.1f}, z {$calm:.2f}, burst z {$burst:.2f}";
+    expect(std::math::abs($calm) < 4.0)->yes();
+    expect($burst > 4.0)->yes();
+}
+
+#[group: "unit"]
+test too_few_hours_learn_nothing
+{
+    array<int64> $hours = [1, 2, 3];
+    expect(Forecast::train($hours, 0)->failed())->yes();
+}
+
+#[group: "unit"]
+test the_features_are_continuous_and_name_the_weekday
+{
+    array<float64> $a = [];
+    Features::of(1765756800, $a);
+    expect($a->count())->is(Features::COUNT);
+    // a Monday
+    expect($a[10])->is(1.0);
+    array<float64> $b = [];
+    Features::of(1765756800 + 60, $b);
+    expect(std::math::abs($a[0] - $b[0]) < 0.01)->yes();
+}
+
+#[group: "unit"]
+test matched_sequence_numbers_pack_and_unpack
+{
+    array<uint64> $seqs = [101 as uint64, 102 as uint64, 103 as uint64, 400 as uint64, 70000 as uint64, 5000000000 as uint64];
+    string $packed = SeqList::pack($seqs, 100 as uint64);
+    expect($packed->size() < 16)->yes();
+    array<uint64> $none = [];
+    array<uint64> $back = SeqList::unpack($packed, 100 as uint64) ?? $none;
+    expect($back->count())->is(6 as usize);
+    expect($back[5])->is(5000000000 as uint64);
+    expect($back[3])->is(400 as uint64);
+    // cut short
+    string $cut = $packed->sub(0, $packed->size() - 1)->clone();
+    expect(SeqList::unpack($cut, 100 as uint64) == null)->yes();
+}
+
+#[group: "unit"]
+test counts_fall_into_their_minutes_and_an_early_clock_into_its_arrival
+{
+    $m = MetricMatch(1);
+    $m->add(120500000000, 121000000000, 7 as uint64, true);
+    $m->add(179000000000, 180000000000, 8 as uint64, true);
+    // an hour ahead of its arrival: counted when it arrived
+    $m->add(3800000000000, 200000000000, 9 as uint64, false);
+    expect($m->n)->is(3 as int64);
+    expect($m->minutes->get(120))->is(2 as int64);
+    expect($m->minutes->get(180))->is(1 as int64);
+    expect($m->seqs->count())->is(2 as usize);
+    expect(Resolution::hour->floor(7300))->is(7200 as int64);
+    expect(Resolution::day->floor(-1))->is(-86400 as int64);
+}

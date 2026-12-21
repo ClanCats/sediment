@@ -1,0 +1,29 @@
+namespace Sediment::DB;
+
+use std::fs;
+use Sediment::Config::SedimentConfig;
+
+/**
+ * Fills `NEXUS_DATABASE_URL` when it is not set: `app.sqlite` in the data folder. List it before
+ * `nexus::carbon::Extension`.
+ */
+public class DatabaseUrl : nexus::Extension
+{
+    public function name() : string
+    {
+        return 'sediment-database-url';
+    }
+
+    public function services(nexus::Services& $s) : status<nexus::BootError>
+    {
+        nexus::carbon::DatabaseConfig $db = $s->get<nexus::carbon::DatabaseConfig>();
+        if (!$db->url->empty()) {
+            return .ok;
+        }
+        SedimentConfig $config = $s->get<SedimentConfig>();
+        fs::path $file = fs::path($config->data) / FILE;
+        $db->url = "sqlite:{$file}";
+        $s->replace<nexus::carbon::DatabaseConfig>(put: $db);
+        return .ok;
+    }
+}

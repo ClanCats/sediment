@@ -4,90 +4,7 @@ use std::thread;
 use std::time;
 use Sediment::Codec::{Clock, Event};
 use Sediment::Ingest::{Accepted, IngestService, Parse, Parsed};
-use Sediment::Services::Keys;
-
-/**
- * What the intake did since it started, for the log and the admin statistics.
- */
-public struct IntakeStats
-{
-    public int64 $connections;
-    public int64 $open;
-    public int64 $lines;
-    public int64 $stored;
-    public int64 $badToken;
-    public int64 $tooLong;
-    public int64 $failed;
-    public int64 $refused;
-}
-
-/**
- * One producer's connection, on the reader thread only.
- */
-internal class Conn
-{
-    public tcp::Stream $stream;
-
-    /**
-     * What arrived after the last whole line.
-     */
-    public string $buf = '';
-
-    /**
-     * The tokens this connection used, with what checking them last said.
-     */
-    public map<string, Checked> $tokens = map<string, Checked>();
-
-    public int32 $bad = 0;
-
-    /**
-     * Dropping the rest of a line that grew past the limit, up to its end.
-     */
-    public bool $skipping = false;
-
-    /**
-     * The sender's address without its port: the instance of events that name none.
-     */
-    public string $origin;
-
-    public constructor(tcp::Stream $stream)
-    {
-        $this->stream = $stream;
-        $this->origin = $stream->peer->host();
-    }
-}
-
-/**
- * What checking a token said, and when.
- */
-internal struct Checked
-{
-    /**
-     * The service it sends for; 0 for a token that is not valid.
-     */
-    public int64 $service;
-
-    /**
-     * When it was checked, unix nanoseconds.
-     */
-    public int64 $at;
-}
-
-/**
- * Events of one service waiting to be committed together, from any connection.
- */
-internal struct Pending
-{
-    public array<Event> $events = [];
-    public usize $bytes = 0;
-    public int64 $since = 0;
-}
-
-internal struct Job
-{
-    public int64 $service;
-    public array<Event> $events;
-}
+use Sediment::Services::{Keys, TokenService};
 
 /**
  * The line intake: producers that would rather keep a TCP connection open than make requests
@@ -118,7 +35,8 @@ public class LineIntake
     const uint64 LISTENER = 0;
 
     private IngestService $ingest;
-    private Keys $keys;
+    // ingest tokens are looked up on a session of their own: a connection is no request
+    private carbon::DB $db;
     private nexus::Logger $log;
     private usize $maxLine;
     private int64 $maxConns;
@@ -144,10 +62,10 @@ public class LineIntake
      */
     public int64 $recheckMs = 30000;
 
-    public constructor(IngestService $ingest, Keys $keys, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
+    public constructor(IngestService $ingest, carbon::DB $db, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
     {
         $this->ingest = $ingest;
-        $this->keys = $keys;
+        $this->db = $db;
         $this->log = $log;
         // the token, a space and a little slack beside the event itself
         $this->maxLine = ($maxEvent as usize) + 1024;
@@ -449,7 +367,7 @@ public class LineIntake
             }
         }
         if (!$fresh) {
-            $service = $this->keys->producerService($token);
+            $service = Keys::producerOf(TokenService($this->db->scoped()), $token);
             // a few tokens per connection at most; a sender trying many is not cached
             if ($c->tokens->has($token) || $c->tokens->count() < 16) {
                 $c->tokens[$token] = Checked($service, $now);

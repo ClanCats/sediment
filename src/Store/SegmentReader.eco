@@ -1,0 +1,79 @@
+namespace Sediment::Store;
+
+use std::fs;
+use Sediment::Native::{Crc, File};
+
+/**
+ * Reads blocks back from segment files.
+ */
+public struct SegmentReader
+{
+    /**
+     * The block of `$length` bytes at `$offset` in `$file`, checked: its header, its lengths and
+     * its payload checksum.
+     */
+    public static function block(const File& $file, int64 $offset, int64 $length) : result<Block, StoreError>
+    {
+        if ($length < BlockHeader::SIZE as int64 || $length > 1073741824) {
+            return .error(.badLength($file->path, $offset, $length));
+        }
+        string $bytes = try $file->read($offset, $length as usize);
+        if ($bytes->size() as int64 != $length) {
+            return .error(.torn($file->path, $offset));
+        }
+        $h = guard BlockHeader::decode($bytes) else {
+            return .error(.badHeader($file->path, $offset));
+        };
+        if ($h->length() != $length) {
+            return .error(.wrongLength($file->path, $offset, $h->length(), $length));
+        }
+        string $payload = string($bytes->sub(BlockHeader::SIZE, $h->storedLen as usize));
+        string $bloom = string($bytes->sub(BlockHeader::SIZE + ($h->storedLen as usize), $h->bloomLen as usize));
+        if (Crc::more(Crc::of($payload), $bloom) != $h->payloadCrc) {
+            return .error(.checksum($file->path, $offset));
+        }
+        return .ok(Block($h, $payload, $bloom));
+    }
+
+    /**
+     * Walks `$path` from its header, block by block, until the file ends or a block does not
+     * check out. Every block before that point is complete and intact; `end` is where it stops.
+     * With `$verify` the payloads are checksummed too, not just the headers.
+     */
+    public static function scan(const fs::path& $path, bool $verify) : result<Scan, StoreError>
+    {
+        $f = try File::open($path, .read);
+        int64 $size = try $f->size();
+        string $head = try $f->read(0, SegmentHeader::SIZE);
+        $h = guard SegmentHeader::decode($head) else {
+            return .error(.notSegment($path));
+        };
+        $out = Scan($h, [], SegmentHeader::SIZE as int64, $size);
+        int64 $at = SegmentHeader::SIZE as int64;
+        while ($at + (BlockHeader::SIZE as int64) <= $size) {
+            string $bh = guard $f->read($at, BlockHeader::SIZE) else {
+                break;
+            };
+            $b = guard BlockHeader::decode($bh) else {
+                break;
+            };
+            if ($at + $b->length() > $size) {
+                break;
+            }
+            if ($verify) {
+                result<Block, StoreError> $checked = SegmentReader::block($f, $at, $b->length());
+                if ($checked->failed()) {
+                    break;
+                }
+            }
+            string $bloom = '';
+            if ($b->bloomLen > 0) {
+                $bloom = $f->read($at + (BlockHeader::SIZE as int64) + ($b->storedLen as int64), $b->bloomLen as usize)->or('');
+            }
+            $out->blocks[] = Located($at, $b, $bloom);
+            $at = $at + $b->length();
+        }
+        $out->end = $at;
+        return .ok($out);
+    }
+}

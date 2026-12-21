@@ -1,0 +1,145 @@
+namespace Sediment::Meter;
+
+use Sediment::DB::Model::{MetricCountTable, MetricEpisodeTable, MetricHitTable, MetricModelTable, MetricProgressTable};
+use Sediment::Types::Resolution;
+
+/**
+ * What the meter writes of its counts, inside the transaction of its session, as statements rather
+ * than models: a flush adds to thousands of buckets at once. The counts of a minute go into its
+ * hour and day in the same statement, so nothing needs to roll them up later.
+ */
+public struct CountWriter
+{
+    /**
+     * How many rows one statement writes.
+     */
+    public const usize ROWS = 300;
+
+    /**
+     * Adds `$minutes` (unix seconds of each minute's start, and its count) to metric `$metric`'s
+     * counts of service `$service`, at every resolution.
+     */
+    public static function counts(carbon::Connection $db, int64 $metric, int64 $service, const map<int64, int64>& $minutes) : status<carbon::Error>
+    {
+        // the hours and days, summed here, so each bucket is one row of the statement
+        map<int64, int64> $hours = map<int64, int64>();
+        map<int64, int64> $days = map<int64, int64>();
+        foreach ($minutes as $at => $n) {
+            CountWriter::sum($hours, Resolution::hour->floor($at), $n);
+            CountWriter::sum($days, Resolution::day->floor($at), $n);
+        }
+        array<hydrahon::Values> $rows = [];
+        CountWriter::rows($rows, $metric, $service, Resolution::minute, $minutes);
+        CountWriter::rows($rows, $metric, $service, Resolution::hour, $hours);
+        CountWriter::rows($rows, $metric, $service, Resolution::day, $days);
+        usize $i = 0;
+        while ($i < $rows->count()) {
+            hydrahon::Insert $q = hydrahon::Insert(into: MetricCountTable());
+            usize $in = 0;
+            while ($i < $rows->count() && $in < CountWriter::ROWS) {
+                $q->row($rows[$i]);
+                $i++;
+                $in++;
+            }
+            $q->conflict([MetricCountTable::$metricId, MetricCountTable::$res, MetricCountTable::$bucket, MetricCountTable::$serviceId]);
+            $q->update([MetricCountTable::$n => MetricCountTable::$n + hydrahon::excluded(MetricCountTable::$n)]);
+            try $db->exec($q);
+        }
+        return .ok;
+    }
+
+    /**
+     * Keeps which events metric `$metric` matched in service `$service` from sequence number
+     * `$from` to `$to`: `$m`'s sequence numbers, packed.
+     */
+    public static function hits(carbon::Connection $db, int64 $metric, int64 $service, uint64 $from, uint64 $to, const MetricMatch& $m) : status<carbon::Error>
+    {
+        hydrahon::Values $v = hydrahon::Values();
+        $v[MetricHitTable::$metricId] = $metric;
+        $v[MetricHitTable::$serviceId] = $service;
+        $v[MetricHitTable::$firstSeq] = $from as int64;
+        $v[MetricHitTable::$lastSeq] = $to as int64;
+        $v[MetricHitTable::$minT] = $m->minT;
+        $v[MetricHitTable::$maxT] = $m->maxT;
+        $v[MetricHitTable::$n] = $m->seqs->count() as int64;
+        $v[MetricHitTable::$seqs] = hydrahon::Bytes(SeqList::pack($m->seqs, $from - 1));
+        try $db->exec(hydrahon::Insert(into: MetricHitTable())->row($v));
+        return .ok;
+    }
+
+    /**
+     * Records that metric `$metric` (at generation `$generation`) counted service `$service` up to
+     * sequence number `$seq`, in mode `$mode`, counting events from `$cutoff` on.
+     */
+    public static function progress(carbon::Connection $db, int64 $metric, int64 $service, int64 $generation, uint64 $seq, int64 $cutoff, const string& $mode) : status<carbon::Error>
+    {
+        hydrahon::Values $v = hydrahon::Values();
+        $v[MetricProgressTable::$metricId] = $metric;
+        $v[MetricProgressTable::$serviceId] = $service;
+        $v[MetricProgressTable::$generation] = $generation;
+        $v[MetricProgressTable::$seq] = $seq as int64;
+        $v[MetricProgressTable::$cutoff] = $cutoff;
+        $v[MetricProgressTable::$mode] = $mode;
+        hydrahon::Insert $q = hydrahon::Insert(into: MetricProgressTable())->row($v);
+        $q->conflict([MetricProgressTable::$metricId, MetricProgressTable::$serviceId]);
+        $q->update(inserted: [MetricProgressTable::$generation, MetricProgressTable::$seq, MetricProgressTable::$cutoff, MetricProgressTable::$mode]);
+        try $db->exec($q);
+        return .ok;
+    }
+
+    /**
+     * Forgets everything metric `$metric` counted, matched and learned: it starts again, or is gone.
+     */
+    public static function purge(carbon::Connection $db, int64 $metric) : status<carbon::Error>
+    {
+        try $db->exec(hydrahon::Delete(from: MetricCountTable())->where(MetricCountTable::$metricId == $metric));
+        try $db->exec(hydrahon::Delete(from: MetricHitTable())->where(MetricHitTable::$metricId == $metric));
+        try $db->exec(hydrahon::Delete(from: MetricProgressTable())->where(MetricProgressTable::$metricId == $metric));
+        try $db->exec(hydrahon::Delete(from: MetricModelTable())->where(MetricModelTable::$metricId == $metric));
+        try $db->exec(hydrahon::Delete(from: MetricEpisodeTable())->where(MetricEpisodeTable::$metricId == $metric));
+        return .ok;
+    }
+
+    /**
+     * Forgets the minute counts before `$minutes` and the hour counts before `$hours` (unix
+     * seconds); day counts stay.
+     */
+    public static function prune(carbon::Connection $db, int64 $minutes, int64 $hours) : status<carbon::Error>
+    {
+        try $db->exec(hydrahon::Delete(from: MetricCountTable())->where(MetricCountTable::$res == (Resolution::minute->value() as int64))->where(MetricCountTable::$bucket < $minutes));
+        try $db->exec(hydrahon::Delete(from: MetricCountTable())->where(MetricCountTable::$res == (Resolution::hour->value() as int64))->where(MetricCountTable::$bucket < $hours));
+        return .ok;
+    }
+
+    /**
+     * Forgets the matched events of service `$service` below sequence number `$seq`, which its
+     * retention removed from the store.
+     */
+    public static function expire(carbon::Connection $db, int64 $service, uint64 $seq) : status<carbon::Error>
+    {
+        try $db->exec(hydrahon::Delete(from: MetricHitTable())->where(MetricHitTable::$serviceId == $service)->where(MetricHitTable::$lastSeq < ($seq as int64)));
+        return .ok;
+    }
+
+    private static function sum(map<int64, int64>& $into, int64 $at, int64 $n) : void
+    {
+        if ($into->has($at)) {
+            $into[$at] = $into->get($at) + $n;
+        } else {
+            $into[$at] = $n;
+        }
+    }
+
+    private static function rows(array<hydrahon::Values>& $rows, int64 $metric, int64 $service, Resolution $res, const map<int64, int64>& $buckets) : void
+    {
+        foreach ($buckets as $at => $n) {
+            hydrahon::Values $v = hydrahon::Values();
+            $v[MetricCountTable::$metricId] = $metric;
+            $v[MetricCountTable::$res] = $res->value() as int64;
+            $v[MetricCountTable::$bucket] = $at;
+            $v[MetricCountTable::$serviceId] = $service;
+            $v[MetricCountTable::$n] = $n;
+            $rows[] = $v;
+        }
+    }
+}

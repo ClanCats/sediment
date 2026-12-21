@@ -26,7 +26,7 @@ internal struct Cli
         }
         $argv[] = '--env-file';
         $argv[] = $file->string();
-        return nexus::Console::run(Sediment::extensions(), $argv);
+        return nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv);
     }
 
     /**
@@ -63,9 +63,9 @@ test token_create_makes_ingest_and_personal_tokens
     $old = World();
     $old->shut();
     array<string> $neither = ['token:create'];
-    expect(Cli::run($old, $neither))->is(2);
+    expect(Cli::run($old, $neither))->is(1);
     array<string> $both = ['token:create', '--service', 'search', '--user', 'admin@example.com'];
-    expect(Cli::run($old, $both))->is(2);
+    expect(Cli::run($old, $both))->is(1);
     array<string> $nobody = ['token:create', '--user', 'nobody@example.com'];
     expect(Cli::run($old, $nobody))->is(1);
     array<string> $service = ['token:create', '--service', 'search', '--name', 'search-prod'];
@@ -160,9 +160,9 @@ test bench_measures_a_file_of_events
     array<string> $bench = ['bench', $file->string(), '--blocks', '64k', '--levels', '1', '--json'];
     expect(Cli::run($w, $bench))->is(0);
     array<string> $nothing = ['bench'];
-    expect(Cli::run($w, $nothing))->is(2);
+    expect(Cli::run($w, $nothing))->is(1);
     array<string> $badSize = ['bench', $file->string(), '--blocks', 'huge'];
-    expect(Cli::run($w, $badSize))->is(2);
+    expect(Cli::run($w, $badSize))->is(1);
 }
 
 #[group: "integration"]

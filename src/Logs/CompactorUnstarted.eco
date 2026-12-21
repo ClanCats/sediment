@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The compactor's thread did not start: nothing is compacted.
+ */
+#[nexus::log: { level: "warn", message: "the compactor did not start" }]
+public struct CompactorUnstarted
+{
+    public string $error;
+}

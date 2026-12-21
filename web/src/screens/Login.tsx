@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { errorText, post, setToken } from '@/lib/api'
+import { errorText, postData, setToken } from '@/lib/api'
 import { reduced } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -20,7 +20,7 @@ export function Login({ onIn }: { onIn: () => void }) {
     setBusy(true)
     setError('')
     try {
-      const r = await post<{ token: string }>('/v1/auth/login', { email, password })
+      const r = await postData<{ token: string }>('/v1/auth/login', { email, password })
       setToken(r.token)
       // the card shuts before the app comes up
       setLeaving(true)

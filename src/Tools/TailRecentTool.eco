@@ -1,11 +1,11 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Tail::Tail;
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::{Hit, Params, Render};
 use Sediment::Services::Directory;
 use Sediment::Shape::Shaped;
 use Sediment::Tail::{Filter, TailFeed};
+use Sediment::Inputs::RecentArgs;
 
 /**
  * The newest accepted events, newest first, straight from memory: what arrived in the last seconds, before search_logs can find it. Only events accepted since the server started and still within the tail's memory budget; older ones are in search_logs.
@@ -32,7 +32,8 @@ public class TailRecentTool : nexus::mcp::Tool
         SearchLogsTool::put($p, 'trace', $in->trace);
         SearchLogsTool::put($p, 'instance', $in->instance);
         try ServiceNames::check($this->directory, $c, $in->service);
-        $f = try Tail::filter($p, $this->directory, $c);
+        $q = try Params::query($p, $this->directory);
+        $f = try Filter::of($q, $c);
         array<Hit> $hits = $this->feed->recent($f, Params::clamp($in->limit, 1, 500));
         json::Value $events = json::arr();
         foreach ($hits as const &$h) {

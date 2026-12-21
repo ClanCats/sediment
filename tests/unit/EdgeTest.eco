@@ -16,6 +16,7 @@ internal function who(const Subject& $s) : string
     return match ($s) {
         .user($id) => "user {$id}",
         .service($id) => "service {$id}",
+        .blocklist($by) => "list reader by {$by}",
         .unknown => 'unknown',
     };
 }
@@ -65,6 +66,10 @@ test subjects_name_a_user_a_service_or_nothing
     expect(who(Subject::parse('')))->is('unknown');
     expect(who(Subject::parse(Subject::ofUser(42))))->is('user 42');
     expect(who(Subject::parse(Subject::ofService(3))))->is('service 3');
+    expect(who(Subject::parse(Subject::ofBlocklist(5))))->is('list reader by 5');
+    expect(Subject::parse('b:5')->blocklist())->yes();
+    expect(Subject::parse('u:5')->blocklist())->no();
+    expect(Subject::parse('b:5')->service() == null)->yes();
 }
 
 #[group: "unit"]

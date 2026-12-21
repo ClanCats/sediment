@@ -1,0 +1,31 @@
+namespace Sediment::Inputs;
+
+/**
+ * A metric's counts over time.
+ */
+#[nexus::input]
+public struct MetricSeriesArgs
+{
+    /**
+     * The metric's name (list_metrics).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $metric;
+
+    /**
+     * Which buckets: `res`, `from`, `to` and `service`; the last 7 days of hours of every service when left out.
+     */
+    public SeriesQuery $query = SeriesQuery();
+
+    /**
+     * Fields to show per bucket: `t,n` (only these), `-low,-high`, `all`, or `?`.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

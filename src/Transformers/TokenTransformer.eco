@@ -1,0 +1,54 @@
+namespace Sediment::Transformers;
+
+use Sediment::Auth::Subject;
+use Sediment::Services::Directory;
+
+/**
+ * A stored token as the API lists it, never its hash: its id, name, when it was made and when it
+ * expires (unix seconds, null for never) and, for an ingest token, its service's name.
+ */
+#[atomic]
+public class TokenTransformer : nexus::rest::Transformer<nexus::auth::StoredToken>
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function name() : string
+    {
+        return 'token';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const nexus::auth::StoredToken& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('id', $t->id);
+        $item->text('name', $t->name);
+        $item->int('created_at', $t->createdAt->unix_secs());
+        if ($t->expiresAt != null) {
+            std::time::timestamp $e = guard $t->expiresAt;
+            $item->int('expires_at', $e->unix_secs());
+        } else {
+            $item->nil('expires_at');
+        }
+        int64? $service = Subject::parse($t->subject)->service();
+        if ($service != null) {
+            int64 $id = guard $service;
+            $item->text('service', $this->directory->nameOf($id));
+        }
+    }
+}

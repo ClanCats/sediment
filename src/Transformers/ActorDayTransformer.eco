@@ -1,0 +1,28 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{ActorDay, ActorDayMapping};
+use Sediment::Services::Directory;
+
+/**
+ * One day of an actor in one service, the service by name.
+ */
+#[atomic]
+public class ActorDayTransformer : nexus::rest::Transformer<ActorDay>, ActorDayMapping
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function name() : string
+    {
+        return 'day';
+    }
+
+    public function transform(const ActorDay& $d, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('service', $this->directory->nameOf($d->serviceId));
+    }
+}

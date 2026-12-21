@@ -1,5 +1,5 @@
 ---
-description: Admins and readers, limiting readers to some services, and the three kinds of tokens sediment hands out. With the admin API for scripting all of it.
+description: Admins and readers, limiting readers to some services, and the kinds of tokens sediment hands out. With the admin API for scripting all of it.
 ---
 
 # Users, roles and tokens
@@ -66,7 +66,7 @@ curl -X POST https://logs.example.com/v1/auth/login \
 ```
 
 ```json
-{"token": "sed_..."}
+{"data": {"token": "sed_..."}}
 ```
 
 A wrong email and a wrong password get the same answer, so the login does not reveal who has an account.
@@ -88,13 +88,25 @@ curl https://logs.example.com/v1/me -H "Authorization: Bearer $USER_TOKEN"
 ```
 
 ```json
-{"id": 1, "email": "you@example.com", "role": "admin", "services": [], "created_at": 1797521617, "visible": [1]}
+{"data": {"id": 1, "email": "you@example.com", "role": "admin", "created_at": 1797521617, "services": [], "service_names": [], "visible": [1]}}
 ```
+
+### List tokens
+
+A list token reads [Guard's blocklist](./guard.md#fetching-the-blocklist) and nothing else. It is meant for a firewall or a proxy, which should not be able to read a single log line if the machine is ever broken into:
+
+```bash
+sediment token:create --blocklist --name edge-firewall
+curl https://logs.example.com/v1/guard/blocklist -H "Authorization: Bearer $LIST_TOKEN"
+```
+
+Admins also make and revoke them in the web UI under **Guard**, then **List tokens**. They never expire.
 
 ### When tokens end
 
 - **Changing a password** ends every token that user has, including assistants' connections.
 - **Removing a user** removes their tokens and connections with them.
+- **Revoking a list token** stops whatever fetches the blocklist with it, with `401`.
 - **Revoking an ingest token** stops that sender at its next batch. It gets `401` and keeps its batches for when it has a new token, if it spools.
 
 ## Scripting with the admin API

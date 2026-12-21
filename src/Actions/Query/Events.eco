@@ -1,7 +1,8 @@
 namespace Sediment::Actions::Query;
 
-use Sediment::Middleware::Caller;
-use Sediment::Query::{Hit, Page, Params, Query, Render, Search};
+use Sediment::Types::Caller;
+use Sediment::Query::{Page, Params, Search};
+use Sediment::Transformers::EventTransformer;
 use Sediment::Services::Directory;
 
 /**
@@ -13,47 +14,20 @@ public class Events : nexus::Action
 {
     private Search $search;
     private Directory $directory;
+    private EventTransformer $transformer;
 
-    public constructor(Search $search, Directory $directory)
+    public constructor(Search $search, Directory $directory, EventTransformer $transformer)
     {
         $this->search = $search;
         $this->directory = $directory;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
         $q = try Params::query($payload->request->query, $this->directory);
-        $page = try $this->search->run($q, $c->visible);
-        return .ok(nexus::Response(json: Events::page($page, $this->directory)));
-    }
-
-    public static function page(const Page& $page, Directory $directory) : json::Value
-    {
-        json::Value $events = json::arr();
-        foreach ($page->hits as const &$h) {
-            $events[] = Render::event($h, $directory->nameOf($h->service));
-        }
-        json::Value $o = json::object();
-        $o['events'] = $events;
-        if ($page->next != null) {
-            Sediment::Query::Cursor $n = guard $page->next;
-            $o['next'] = $n->text();
-        } else {
-            $o['next'] = json::Value::nil();
-        }
-        $o['partial'] = $page->partial;
-        if ($page->partial) {
-            $o['reason'] = $page->reason;
-        }
-        if (!$page->errors->empty()) {
-            json::Value $errors = json::arr();
-            foreach ($page->errors as const &$e) {
-                $errors[] = $e;
-            }
-            $o['errors'] = $errors;
-        }
-        $o['stats'] = $page->stats();
-        return $o;
+        Page $page = try $this->search->run($q, $c->visible);
+        return $this->transformer->page($payload, $page);
     }
 }

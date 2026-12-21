@@ -1,0 +1,21 @@
+namespace Sediment::Ingest;
+
+use Sediment::Catalog::CatalogError;
+
+public enum ProducerError
+{
+    /**
+     * The producer's name is longer than `$limit` bytes.
+     */
+    case tooLong(int64 $limit);
+
+    /**
+     * The catalog could not store or read the producer.
+     */
+    case catalog(CatalogError $e);
+
+    /**
+     * The producer was stored and then not found again.
+     */
+    case vanished;
+}

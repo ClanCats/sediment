@@ -1,0 +1,54 @@
+namespace Sediment::Transformers;
+
+/**
+ * Models as JSON outside a request, the way their transformer answers them, with what the caller
+ * knows in `$ctx`: what the MCP tools shape into their compact text. `Transformer::json` does the
+ * same without a context.
+ */
+public struct Documents
+{
+    /**
+     * `$m` as its transformer `$t` writes it, with includes `$inc`.
+     */
+    public static function one<M>(nexus::rest::Transformer<M> $t, const M& $m, nexus::rest::TransformerNetwork $network, const nexus::rest::TransformerContext& $ctx, const array<string>& $inc) : json::Value
+    {
+        $o = nexus::rest::Out(EchoPack::Rest::Format::json, EchoPack::Rest::Includes::of($inc));
+        $o->network = $network;
+        $o->begin(nexus::rest::Meta());
+        $t->transformEntity($o, $ctx, $m);
+        json::Value $doc = $o->document();
+        return $doc->get('data') ?? json::Value::nil();
+    }
+
+    /**
+     * `$m` as its transformer `$t` writes it, nothing nested.
+     */
+    public static function one<M>(nexus::rest::Transformer<M> $t, const M& $m, nexus::rest::TransformerNetwork $network) : json::Value
+    {
+        $ctx = nexus::rest::TransformerContext();
+        array<string> $none = [];
+        return Documents::one<M>($t, $m, $network, $ctx, $none);
+    }
+
+    /**
+     * Each of `$ms` as `$t` writes it, in order.
+     */
+    public static function many<M>(nexus::rest::Transformer<M> $t, const array<M>& $ms, nexus::rest::TransformerNetwork $network, const nexus::rest::TransformerContext& $ctx) : json::Value
+    {
+        array<string> $none = [];
+        json::Value $out = json::arr();
+        foreach ($ms as const &$m) {
+            $out[] = Documents::one<M>($t, $m, $network, $ctx, $none);
+        }
+        return $out;
+    }
+
+    /**
+     * Each of `$ms` as `$t` writes it, nothing nested.
+     */
+    public static function many<M>(nexus::rest::Transformer<M> $t, const array<M>& $ms, nexus::rest::TransformerNetwork $network) : json::Value
+    {
+        $ctx = nexus::rest::TransformerContext();
+        return Documents::many<M>($t, $ms, $network, $ctx);
+    }
+}

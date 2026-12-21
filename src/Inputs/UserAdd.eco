@@ -1,0 +1,43 @@
+namespace Sediment::Inputs;
+
+/**
+ * Who `user:create` adds: an admin, or a reader of every service or only of the `--scope` ones.
+ */
+#[nexus::input]
+public struct UserAdd
+{
+    /**
+     * What they sign in with.
+     */
+    #[nexus::rule: { trim: true, notBlank: true, max: 320 }]
+    public string $email;
+
+    /**
+     * 10 to 200 bytes.
+     */
+    #[nexus::rule: { notBlank: true, max: 200 }]
+    public string $password;
+
+    /**
+     * Manages users, services and retention, and sees everything.
+     */
+    public bool $admin = false;
+
+    /**
+     * Limits a reader to this service; give it once per service.
+     */
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string> $scope = [];
+
+    /**
+     * As the admin API takes it.
+     */
+    public const function user() : NewUser
+    {
+        string $role = 'reader';
+        if ($this->admin) {
+            $role = 'admin';
+        }
+        return NewUser($this->email, $this->password, $role, $this->scope);
+    }
+}

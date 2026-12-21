@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard's clock thread did not start: counts are not written and bans not released on time.
+ */
+#[nexus::log: { level: "error", message: "guard did not start its clock: nothing is written or released on time" }]
+public struct GuardClockUnstarted
+{
+    public string $error;
+}

@@ -1,0 +1,589 @@
+namespace Sediment::Guard;
+
+use Sediment::Codec::{Clock, Event, Severity};
+use Sediment::Expr::{Docs, Fields};
+use Sediment::Config::GuardConfig;
+use Sediment::DB::Model::{Actor, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
+use Sediment::DB::Repository::BanRepository;
+use Sediment::Journal::Record;
+use Sediment::Lifecycle::Worker;
+use Sediment::Metrics::Metrics;
+use Sediment::Services::Directory;
+use Sediment::Logs::{CountsUnforgotten, GuardClockUnstarted, GuardUnwritten, QuietReleased, ReleasesFailed};
+
+/**
+ * One actor's events since the last flush, on their way to `guard_actors`. Times are unix seconds.
+ */
+internal struct Counted
+{
+    public string $kind;
+    public string $value;
+    public int64 $first;
+    public int64 $last;
+    public int64 $events = 0;
+}
+
+/**
+ * One actor's events in one service on one day since the last flush, on their way to
+ * `guard_daily`.
+ */
+internal struct DayCounted
+{
+    public string $kind;
+    public string $value;
+    public string $day;
+    public int64 $service;
+    public int64 $events = 0;
+    public int64 $warnings = 0;
+}
+
+internal enum GuardJob
+{
+    case events(int64 $service, string $name, string $kind, string $attr, array<Event> $events);
+    case open;
+    case close;
+    case flush;
+    case release(int64 $now);
+    case prune(int64 $now);
+}
+
+/**
+ * Guard watches the actors of every service that names an actor attribute (`http.ip` on an
+ * access log): it counts what each one sends, judges them by the rules, keeps the bans their
+ * strikes make, and releases them once an actor stayed quiet long enough. Services without one
+ * cost nothing.
+ *
+ * The journal thread hands each accepted group here (`take`) after its fsync and before it answers
+ * the requests, so a retried batch is never counted twice, events are already redacted, and a
+ * `sync` after the answer finds them. One thread of its own judges them and
+ * writes the counts, strikes and bans every `SEDIMENT_GUARD_FLUSH` in one transaction of a
+ * session of its own on Guard's database. More than `SEDIMENT_GUARD_QUEUE` events waiting are
+ * dropped (and counted), never waited for: Guard must not hold up ingestion.
+ */
+#[atomic]
+public class Guard
+{
+    private nexus::Logger $log;
+    private Directory $directory;
+    private Metrics $metrics;
+    private GuardState $state;
+    private nexus::Mailbox<GuardJob> $mail;
+    private Worker $clock;
+    private int64 $most;
+    private int64 $flushMs;
+
+    public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const GuardConfig& $config, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->directory = $directory;
+        $this->metrics = $metrics;
+        $this->most = $config->guardQueue;
+        $this->flushMs = $config->guardFlush->as_millis() as int64;
+        $state = GuardState($db, $changes, $allow, $rules, $metrics, $config->guardKeepDays, $config->guardActors, $log);
+        $this->state = $state;
+        $mail = nexus::Mailbox<GuardJob>(function[$state](GuardJob $job) : void {
+            $state->run($job);
+        });
+        $this->mail = $mail;
+        $this->clock = Worker(50, settle: function[$mail]() : void {
+            $mail->settle();
+        });
+    }
+
+    /**
+     * An accepted group of journal records: the engine's listener. Only events of services with an
+     * actor attribute are kept, and only while fewer than `SEDIMENT_GUARD_QUEUE` wait.
+     */
+    public function take(const array<Record>& $records) : void
+    {
+        foreach ($records as const &$r) {
+            if ($r->events->empty()) {
+                continue;
+            }
+            $s = guard $this->directory->byId($r->service) else {
+                continue;
+            };
+            if ($s->actorAttr->empty()) {
+                continue;
+            }
+            int64 $n = $r->events->count() as int64;
+            if ($this->state->queued->load() + $n > $this->most) {
+                $this->metrics->guardDropped->add($n);
+                continue;
+            }
+            $this->state->queued->add($n);
+            array<Event> $events = $r->events;
+            $this->mail->put(.events($r->service, $s->name, $s->actorKind, $s->actorAttr, mv $events));
+        }
+    }
+
+    /**
+     * Starts writing: a session of its own on Guard's database, and the clock that flushes every
+     * `SEDIMENT_GUARD_FLUSH`, releases every minute and prunes every hour.
+     */
+    public function start() : void
+    {
+        if ($this->clock->alive()) {
+            return;
+        }
+        $this->mail->put(.open);
+        nexus::Mailbox<GuardJob> $mail = $this->mail;
+        $this->clock->every($this->flushMs, function[$mail](int64 $now) : void {
+            $mail->put(.flush);
+        });
+        $this->clock->every(60000, function[$mail](int64 $now) : void {
+            $mail->put(.release($now / 1000000000));
+        });
+        $this->clock->every(3600000, function[$mail](int64 $now) : void {
+            $mail->put(.prune($now / 1000000000));
+        });
+        guard $this->clock->start() else ($e) {
+            $this->log->emit<GuardClockUnstarted>($e->message());
+            return;
+        };
+        // bans whose quiet time ran out while the server was down
+        $this->mail->put(.release($this->clock->now() / 1000000000));
+    }
+
+    /**
+     * Stops the clock, writes what was counted and lets go of Guard's session. After the journal
+     * stopped, so nothing more arrives.
+     */
+    public function stop() : void
+    {
+        $this->clock->stop();
+        $this->sync();
+        $this->mail->put(.close);
+        $this->mail->settle();
+    }
+
+    /**
+     * Judges everything handed over so far and writes it, then answers: for tests, and at stop.
+     * Everything a request handed over is here once it was answered.
+     */
+    public function sync() : void
+    {
+        $this->mail->settle();
+        $this->mail->put(.flush);
+        $this->mail->settle();
+    }
+
+    /**
+     * The clock that flushes, releases and prunes, which a test holds and moves ahead
+     * (`advance`) instead of waiting for it.
+     */
+    public function clock() : Worker
+    {
+        return $this->clock;
+    }
+
+    /**
+     * Events handed over and not judged yet.
+     */
+    public const function queued() : int64
+    {
+        return $this->state->queued->load();
+    }
+}
+
+/**
+ * What Guard counted and judged and not yet wrote, changed only on its own thread, with the
+ * session it writes in.
+ */
+#[atomic]
+internal class GuardState
+{
+    private nexus::Logger $log;
+    /**
+     * How many values one `IN (...)` names.
+     */
+    public const usize CHUNK = 400;
+
+    public atomic<int64> $queued = atomic<int64>(0);
+    private carbon::DB $db;
+    private Changes $changes;
+    private AllowList $allow;
+    private RuleBook $rules;
+    private Metrics $metrics;
+    private int64 $keepDays;
+    private Judge $judge;
+    private carbon::Session? $session = null;
+    private map<string, Counted> $actors = map<string, Counted>();
+    private map<string, DayCounted> $days = map<string, DayCounted>();
+    private array<Verdict> $verdicts = [];
+
+    public constructor(carbon::DB $db, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, int64 $keepDays, int64 $actors, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->db = $db;
+        $this->changes = $changes;
+        $this->allow = $allow;
+        $this->rules = $rules;
+        $this->metrics = $metrics;
+        $this->keepDays = $keepDays;
+        $this->judge = Judge($actors);
+    }
+
+    public function run(GuardJob $job) : void
+    {
+        match ($job) {
+            .events($service, $name, $kind, $attr, $events) => {
+                $this->count($service, $name, $kind, $attr, $events);
+                $this->queued->add(0 - ($events->count() as int64));
+            },
+            .open => {
+                // a session belongs to the thread it works on: this one
+                $this->session = $this->db->scoped();
+            },
+            .close => {
+                $this->session = null;
+            },
+            .flush => {
+                $this->flush();
+            },
+            .release($now) => {
+                $this->release($now);
+            },
+            .prune($now) => {
+                $this->prune($now);
+            },
+        };
+    }
+
+    private function count(int64 $service, const string& $name, const string& $kind, const string& $attr, const array<Event>& $events) : void
+    {
+        // the rules of this service's actors, and the allow list, once for the whole group
+        array<Compiled> $rules = [];
+        foreach ($this->rules->compiled()->rules as const &$c) {
+            if ($c->rule->covers($name, $kind)) {
+                $rules[] = $c;
+            }
+        }
+        AllowedKind $allowed = AllowedKind($kind, []);
+        if (!$rules->empty()) {
+            $allowed = $this->allow->of($kind);
+        }
+        foreach ($events as const &$e) {
+            $this->metrics->guardEvents->add(1);
+            // the event's JSON attributes, parsed once for the actor and every rule
+            Docs $docs = Docs();
+            string $raw = guard Fields::get($e, $docs, $name, $attr) else {
+                continue;
+            };
+            string $value = guard Actors::normal($kind, $raw) else {
+                $this->metrics->guardUnnamed->add(1);
+                continue;
+            };
+            int64 $t = $e->t / 1000000000;
+            string $key = "{$kind}\n{$value}";
+            if (!$this->actors->has($key)) {
+                $this->actors[$key] = Counted($kind, $value, $t, $t);
+            }
+            Counted& $c = $this->actors->at($key);
+            $c->events = $c->events + 1;
+            if ($t < $c->first) {
+                $c->first = $t;
+            }
+            if ($t > $c->last) {
+                $c->last = $t;
+            }
+            string $day = Clock::day($e->t);
+            string $dkey = "{$key}\n{$day}\n{$service}";
+            if (!$this->days->has($dkey)) {
+                $this->days[$dkey] = DayCounted($kind, $value, $day, $service);
+            }
+            DayCounted& $d = $this->days->at($dkey);
+            $d->events = $d->events + 1;
+            if ($e->severity->value() >= Severity::warn->value()) {
+                $d->warnings = $d->warnings + 1;
+            }
+            if ($rules->empty() || AllowList::within($allowed, $value)) {
+                continue;
+            }
+            foreach ($rules as const &$r) {
+                Verdict? $v = $this->judge->see($r, $name, $attr, $kind, $value, $e, $docs);
+                if ($v != null) {
+                    Verdict $made = guard $v;
+                    $this->verdicts[] = mv $made;
+                    $this->metrics->guardStrikes->add(1);
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes what was counted and judged since the last flush in one transaction. A flush that
+     * fails is logged and its counts and strikes are lost: the statistics come out low, and an
+     * actor that goes on gets struck again.
+     */
+    private function flush() : void
+    {
+        if ($this->actors->empty() && $this->days->empty() && $this->verdicts->empty()) {
+            return;
+        }
+        carbon::Session $s = guard $this->session else {
+            return;
+        };
+        // handed over to the transaction, never copied
+        array<Counted> $actors = arr::room<Counted>($this->actors->count());
+        array<string> $keys = $this->actors->keys();
+        foreach ($keys as const &$k) {
+            $actors[] = $this->actors->take($k);
+        }
+        array<DayCounted> $days = arr::room<DayCounted>($this->days->count());
+        $keys = $this->days->keys();
+        foreach ($keys as const &$k) {
+            $days[] = $this->days->take($k);
+        }
+        array<Verdict> $verdicts = [];
+        $verdicts->take_from($this->verdicts);
+        $this->actors = map<string, Counted>();
+        $this->days = map<string, DayCounted>();
+        int64 $struck = $verdicts->count() as int64;
+        Flush $f = guard Flush::of($s) else ($e) {
+            $this->log->emit<GuardUnwritten>("{$e}", 0);
+            return;
+        };
+        guard $s->transaction(function[$f, mv $actors, mv $days, mv $verdicts]() : status<carbon::Error> {
+            return $f->write($actors, $days, $verdicts);
+        }) else ($e) {
+            $this->log->emit<GuardUnwritten>("{$e}", $struck);
+            return;
+        };
+        if ($f->banned) {
+            $this->changes->banned();
+        }
+    }
+
+    private function release(int64 $now) : void
+    {
+        carbon::Session $s = guard $this->session else {
+            return;
+        };
+        BanRepository $repo = guard $s->repo<BanRepository>() else ($e) {
+            $this->log->emit<ReleasesFailed>("{$e}");
+            return;
+        };
+        int64 $n = guard BanWriter::due($repo, $this->changes, $now) else ($e) {
+            $this->log->emit<ReleasesFailed>("{$e}");
+            return;
+        };
+        if ($n > 0) {
+            $this->log->emit<QuietReleased>($n);
+        }
+    }
+
+    private function prune(int64 $now) : void
+    {
+        carbon::Session $s = guard $this->session else {
+            return;
+        };
+        int64 $cutoff = $now - $this->keepDays * 86400;
+        string $day = Clock::day($cutoff * 1000000000);
+        guard GuardState::forget($s, $day, $cutoff) else ($e) {
+            $this->log->emit<CountsUnforgotten>("{$e}");
+            return;
+        };
+    }
+
+    // drops the daily counts before `$day`, and the actors last seen before `$cutoff` that were
+    // never struck or banned
+    private static function forget(carbon::Session $s, const string& $day, int64 $cutoff) : status<carbon::Error>
+    {
+        ActorDayRepository $days = try $s->repo<ActorDayRepository>();
+        try $days->find()->where(ActorDayTable::$day < $day)->purge();
+        ActorRepository $actors = try $s->repo<ActorRepository>();
+        BanRepository $bans = try $s->repo<BanRepository>();
+        int64 $after = 0;
+        while (true) {
+            array<Actor> $old = try $actors->find()->where(ActorTable::$lastSeen < $cutoff)->where(ActorTable::$strikes == 0)->where(ActorTable::$id > $after)->order(asc: ActorTable::$id)->limit(GuardState::CHUNK as uint64)->get();
+            if ($old->empty()) {
+                break;
+            }
+            // the bans of the whole chunk in one query per kind, not one per actor
+            map<string, array<string>> $byKind = map<string, array<string>>();
+            foreach ($old as const &$a) {
+                $after = $a->id;
+                if (!$byKind->has($a->kind)) {
+                    $byKind[$a->kind] = [];
+                }
+                $byKind->at($a->kind)[] = $a->value;
+            }
+            map<string, bool> $kept = map<string, bool>();
+            foreach ($byKind as $kind => const &$values) {
+                array<Ban> $found = try $bans->find()->readonly()->where(BanTable::$kind == $kind)->where(BanTable::$value in $values)->get();
+                foreach ($found as const &$b) {
+                    $kept["{$b->kind}\n{$b->value}"] = true;
+                }
+            }
+            array<int64> $gone = [];
+            foreach ($old as const &$a) {
+                if (!$kept->has("{$a->kind}\n{$a->value}")) {
+                    $gone[] = $a->id;
+                }
+            }
+            if (!$gone->empty()) {
+                try $actors->find()->where(ActorTable::$id in $gone)->purge();
+            }
+        }
+        return .ok;
+    }
+}
+
+/**
+ * One flush of Guard's counts and verdicts, inside the transaction of Guard's session: the actors
+ * and their daily counts added to as upserts, a few hundred rows to a statement, like the meter's
+ * `CountWriter`.
+ */
+internal class Flush
+{
+    public carbon::Connection $db;
+    public ActorRepository $actors;
+    public StrikeRepository $strikes;
+    public BanRepository $bans;
+    public bool $banned = false;
+
+    public constructor(carbon::Connection $db, ActorRepository $actors, StrikeRepository $strikes, BanRepository $bans)
+    {
+        $this->db = $db;
+        $this->actors = $actors;
+        $this->strikes = $strikes;
+        $this->bans = $bans;
+    }
+
+    public static function of(carbon::Session $s) : result<Flush, carbon::Error>
+    {
+        ActorRepository $actors = try $s->repo<ActorRepository>();
+        StrikeRepository $strikes = try $s->repo<StrikeRepository>();
+        BanRepository $bans = try $s->repo<BanRepository>();
+        return .ok(Flush($s->connection(), $actors, $strikes, $bans));
+    }
+
+    public function write(const array<Counted>& $counted, const array<DayCounted>& $days, const array<Verdict>& $verdicts) : status<carbon::Error>
+    {
+        // the strikes go onto the counted actors in the same statement as their events
+        map<string, int64> $struck = map<string, int64>();
+        foreach ($verdicts as const &$v) {
+            string $key = "{$v->kind}\n{$v->value}";
+            int64 $n = 0;
+            if ($struck->has($key)) {
+                $n = $struck->get($key);
+            }
+            $struck[$key] = $n + 1;
+        }
+        try $this->upsertActors($counted, $struck);
+        map<string, int64> $ids = try $this->ids($counted);
+        try $this->upsertDays($ids, $days);
+        foreach ($verdicts as const &$v) {
+            int64? $banId = null;
+            if ($v->mode == 'ban') {
+                int64 $id = try BanWriter::struck($this->bans, $v);
+                $banId = $id;
+                $this->banned = true;
+            }
+            try $this->strikes->create(Strike($kind: $v->kind, $value: $v->value, $banId: $banId, $ruleId: $v->ruleId, $ruleName: $v->ruleName, $ruleExpr: $v->ruleExpr, $mode: $v->mode, $at: $v->at, $evidence: $v->evidence));
+        }
+        return .ok;
+    }
+
+    // adds `$counted` (and the strikes of `$struck` on them) to the actors, made when they are new
+    private function upsertActors(const array<Counted>& $counted, const map<string, int64>& $struck) : status<carbon::Error>
+    {
+        usize $i = 0;
+        while ($i < $counted->count()) {
+            hydrahon::Insert $q = hydrahon::Insert(into: ActorTable());
+            usize $in = 0;
+            while ($i < $counted->count() && $in < GuardState::CHUNK) {
+                const Counted& $c = $counted[$i];
+                string $key = "{$c->kind}\n{$c->value}";
+                hydrahon::Values $v = hydrahon::Values();
+                $v[ActorTable::$kind] = $c->kind;
+                $v[ActorTable::$value] = $c->value;
+                $v[ActorTable::$firstSeen] = $c->first;
+                $v[ActorTable::$lastSeen] = $c->last;
+                $v[ActorTable::$events] = $c->events;
+                int64 $strikes = 0;
+                if ($struck->has($key)) {
+                    $strikes = $struck->get($key);
+                }
+                $v[ActorTable::$strikes] = $strikes;
+                $q->row($v);
+                $i++;
+                $in++;
+            }
+            $q->conflict([ActorTable::$kind, ActorTable::$value]);
+            $q->update([
+                ActorTable::$events => ActorTable::$events + hydrahon::excluded(ActorTable::$events),
+                ActorTable::$strikes => ActorTable::$strikes + hydrahon::excluded(ActorTable::$strikes),
+                ActorTable::$firstSeen => hydrahon::raw<int64>('MIN(first_seen, excluded.first_seen)', []),
+                ActorTable::$lastSeen => hydrahon::raw<int64>('MAX(last_seen, excluded.last_seen)', []),
+            ]);
+            try $this->db->exec($q);
+        }
+        return .ok;
+    }
+
+    // the ids of the actors `$counted`, by "kind\nvalue"
+    private function ids(const array<Counted>& $counted) : result<map<string, int64>, carbon::Error>
+    {
+        map<string, int64> $out = map<string, int64>();
+        map<string, array<string>> $byKind = map<string, array<string>>();
+        foreach ($counted as const &$c) {
+            if (!$byKind->has($c->kind)) {
+                $byKind[$c->kind] = [];
+            }
+            $byKind->at($c->kind)[] = $c->value;
+        }
+        foreach ($byKind as $kind => const &$values) {
+            usize $i = 0;
+            while ($i < $values->count()) {
+                array<string> $some = [];
+                while ($i < $values->count() && $some->count() < GuardState::CHUNK) {
+                    $some[] = $values[$i];
+                    $i++;
+                }
+                array<Actor> $found = try $this->actors->find()->readonly()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $some)->get();
+                foreach ($found as const &$a) {
+                    $out["{$a->kind}\n{$a->value}"] = $a->id;
+                }
+            }
+        }
+        return .ok($out);
+    }
+
+    // adds `$days` to the daily counts of the actors `$ids` names
+    private function upsertDays(const map<string, int64>& $ids, const array<DayCounted>& $days) : status<carbon::Error>
+    {
+        usize $i = 0;
+        while ($i < $days->count()) {
+            hydrahon::Insert $q = hydrahon::Insert(into: ActorDayTable());
+            usize $in = 0;
+            while ($i < $days->count() && $in < GuardState::CHUNK) {
+                const DayCounted& $d = $days[$i];
+                $i++;
+                string $key = "{$d->kind}\n{$d->value}";
+                if (!$ids->has($key)) {
+                    continue;
+                }
+                hydrahon::Values $v = hydrahon::Values();
+                $v[ActorDayTable::$actorId] = $ids->get($key);
+                $v[ActorDayTable::$day] = $d->day;
+                $v[ActorDayTable::$serviceId] = $d->service;
+                $v[ActorDayTable::$events] = $d->events;
+                $v[ActorDayTable::$warnings] = $d->warnings;
+                $q->row($v);
+                $in++;
+            }
+            if ($in == 0) {
+                continue;
+            }
+            $q->conflict([ActorDayTable::$actorId, ActorDayTable::$day, ActorDayTable::$serviceId]);
+            $q->update([
+                ActorDayTable::$events => ActorDayTable::$events + hydrahon::excluded(ActorDayTable::$events),
+                ActorDayTable::$warnings => ActorDayTable::$warnings + hydrahon::excluded(ActorDayTable::$warnings),
+            ]);
+            try $this->db->exec($q);
+        }
+        return .ok;
+    }
+}

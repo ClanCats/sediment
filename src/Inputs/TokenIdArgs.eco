@@ -1,0 +1,14 @@
+namespace Sediment::Inputs;
+
+/**
+ * One ingest token.
+ */
+#[nexus::input]
+public struct TokenIdArgs
+{
+    /**
+     * The token's id, as list_ingest_tokens shows it (not the token's text).
+     */
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string $id;
+}

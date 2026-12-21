@@ -1,0 +1,30 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Inputs::NewKey;
+use Sediment::Services::Keys;
+use Sediment::Transformers::IssuedTokenTransformer;
+use Sediment::Types::IssuedToken;
+
+/**
+ * `POST /v1/admin/keys`: a new ingest token for a service (made when it does not exist). The
+ * token's text is in this answer only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateKey : nexus::Action
+{
+    private Keys $keys;
+    private IssuedTokenTransformer $transformer;
+
+    public constructor(Keys $keys, IssuedTokenTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->keys = $keys;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewKey> $in) : result<nexus::Response, nexus::Problem>
+    {
+        string $name = Keys::named($in->value->service, $in->value->name);
+        string $token = try $this->keys->issue($in->value->service, $name);
+        return $this->transformer->createResponse($payload, IssuedToken($token, $name, $in->value->service), status: 201);
+    }
+}

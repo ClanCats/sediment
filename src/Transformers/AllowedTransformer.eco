@@ -1,0 +1,11 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Allowed, AllowedMapping};
+
+/**
+ * An entry of the allow list as the API shows it.
+ */
+#[atomic]
+public class AllowedTransformer : nexus::rest::Transformer<Allowed>, AllowedMapping
+{
+}

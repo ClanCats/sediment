@@ -1,0 +1,11 @@
+namespace Sediment::Pipeline;
+
+/**
+ * What reaches the coordinator: a block to publish, or the ticker's reminder to seal segments that
+ * grew old while their service sent nothing.
+ */
+public enum Publish
+{
+    case block(Encoded $e);
+    case tick;
+}

@@ -1,0 +1,91 @@
+/**
+ * A data folder sediment 0.1 left behind, with users, a reader's limits and tokens in the catalog
+ * and no app database, boots into this version: everything moves across with its ids, the old
+ * tokens still sign in, and the catalog no longer holds those tables.
+ */
+
+use std::fs;
+use std::time;
+use ecotest::expect;
+use Sediment::Catalog::Catalog;
+
+internal struct Legacy
+{
+    /**
+     * The tables 0.1 kept users and tokens in, as it made them.
+     */
+    public const string SCHEMA = '
+        CREATE TABLE tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER);
+        CREATE TABLE oauth_clients (id TEXT PRIMARY KEY, doc TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER);
+        CREATE TABLE oauth_grants (id TEXT PRIMARY KEY, subject TEXT NOT NULL, refresh_hash TEXT NOT NULL, refresh_expires INTEGER NOT NULL, doc TEXT NOT NULL);
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE user_services (user_id INTEGER NOT NULL, service_id INTEGER NOT NULL, PRIMARY KEY (user_id, service_id));
+    ';
+
+    /**
+     * Turns `$data` (a stopped server's) into what 0.1 left: no app database, and in the catalog a
+     * reader `old@example.com` with id 7 limited to `billing`, holding a personal token, and an
+     * OAuth client. The token's text.
+     */
+    public static function make(const fs::path& $data) : string
+    {
+        foreach (['app.sqlite', 'app.sqlite-wal', 'app.sqlite-shm'] as const &$f) {
+            fs::remove($data / $f);
+        }
+        Catalog $c = guard Catalog::open($data / Catalog::FILE) else ($e) {
+            die("{$e}");
+        };
+        array<sqlite::Value> $none = [];
+        foreach (str::split(Legacy::SCHEMA, ';') as const &$raw) {
+            string $sql = string(str::trim($raw));
+            if ($sql->empty()) {
+                continue;
+            }
+            guard $c->run($sql, $none) else ($e) {
+                die("{$e}");
+            };
+        }
+        int64 $billing = guard $c->scalar('SELECT id FROM services WHERE name = \'billing\'', $none)->or(null) else {
+            die('no billing');
+        };
+        guard $c->run('INSERT INTO services (name, created_at) VALUES (\'audit\', 0)', $none);
+        int64 $now = time::timestamp::now()->unix_secs();
+        array<sqlite::Value> $user = [.int($now)];
+        guard $c->run('INSERT INTO users (id, email, pw_hash, role, created_at) VALUES (7, \'old@example.com\', \'x\', \'reader\', ?)', $user);
+        array<sqlite::Value> $limit = [.int($billing)];
+        guard $c->run('INSERT INTO user_services (user_id, service_id) VALUES (7, ?)', $limit);
+        $t = nexus::auth::Token(fresh: Sediment::Services::Users::PREFIX);
+        array<sqlite::Value> $token = [.text($t->id), .text($t->hash()), .int($now)];
+        guard $c->run('INSERT INTO tokens (id, hash, subject, name, scopes, created_at) VALUES (?, ?, \'u:7\', \'script\', \'\', ?)', $token);
+        array<sqlite::Value> $client = [.int($now * 1000)];
+        guard $c->run('INSERT INTO oauth_clients (id, doc, created_at) VALUES (\'client-1\', \'{"name":"Claude","redirects":["https://claude.ai/cb"]}\', ?)', $client);
+        $c->close();
+        return $t->text();
+    }
+}
+
+#[group: "integration"]
+test an_old_catalogs_users_and_tokens_move_to_the_app_database
+{
+    $old = World();
+    $old->shut();
+    string $token = Legacy::make($old->data);
+    $w = World(reboot: $old);
+    // the old token signs in as the old user, still limited to billing
+    json::Value $me = $w->app->api()->bearer($token)->get('/v1/me')->status(200)->json('data.id', 7)->json('data.email', 'old@example.com')->json('data.role', 'reader')->document()->get('data') ?? json::object();
+    expect(($me->get('visible') ?? json::arr())->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->app->api()->bearer($token)->get('/v1/services')->status(200)->document()->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
+    // the catalog keeps the log store only
+    Catalog $c = $w->app->kernel->services->get<Catalog>();
+    array<sqlite::Value> $none = [];
+    expect($c->scalar('SELECT COUNT(*) FROM sqlite_master WHERE name IN (\'users\', \'user_services\', \'tokens\', \'oauth_clients\', \'oauth_grants\')', $none)->or(null) ?? -1)->is(0 as int64);
+    nexus::oauth::carbon::ClientRowRepository $clients = guard $w->app->kernel->services->get<carbon::DB>()->session()->repo<nexus::oauth::carbon::ClientRowRepository>() else ($e) {
+        die("{$e}");
+    };
+    expect($clients->count()->or(0))->is(1 as uint64);
+    $w->stop();
+    // a second boot finds nothing more to move and changes nothing
+    $again = World(reboot: $w);
+    $again->app->api()->bearer($token)->get('/v1/me')->status(200)->json('data.id', 7);
+    $again->stop();
+}

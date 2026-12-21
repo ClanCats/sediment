@@ -1,13 +1,19 @@
 namespace Sediment::Auth;
 
 /**
- * What a token's subject names. People are `u:<id>`, producers `s:<service id>`, so one look at a
- * credential says which kind of caller it is.
+ * What a token's subject names. People are `u:<id>`, producers `s:<service id>`, and Guard's list
+ * readers `b:<id of the admin who made it>`, so one look at a credential says which kind of caller
+ * it is.
  */
 public enum Subject
 {
     case user(int64 $id);
     case service(int64 $id);
+
+    /**
+     * A token that reads Guard's blocklist and nothing else, made by user `$by`.
+     */
+    case blocklist(int64 $by);
     case unknown;
 
     public static function parse(const string& $text) : Subject
@@ -23,6 +29,9 @@ public enum Subject
         }
         if ($text->starts('s:')) {
             return .service($id);
+        }
+        if ($text->starts('b:')) {
+            return .blocklist($id);
         }
         return .unknown;
     }
@@ -46,5 +55,31 @@ public enum Subject
     public static function ofService(int64 $id) : string
     {
         return "s:{$id}";
+    }
+
+    public static function ofBlocklist(int64 $by) : string
+    {
+        return "b:{$by}";
+    }
+
+    /**
+     * Whether this is a list reader's subject.
+     */
+    public const function blocklist() : bool
+    {
+        return $this->kind() == SubjectKind::blocklist;
+    }
+
+    /**
+     * Which kind of caller this names.
+     */
+    public const function kind() : SubjectKind
+    {
+        return match ($this) {
+            .user($id) => SubjectKind::user,
+            .service($id) => SubjectKind::service,
+            .blocklist($by) => SubjectKind::blocklist,
+            .unknown => SubjectKind::unknown,
+        };
     }
 }

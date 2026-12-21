@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A batch failed in the engine; the producer got a 503 without the cause.
+ */
+#[nexus::log: { level: "error", message: "a batch could not be stored" }]
+public struct BatchNotStored
+{
+    public string $error;
+}

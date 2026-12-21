@@ -4,27 +4,6 @@ use Sediment::Codec::{Clock, Severity};
 use Sediment::Services::{Directory, Service};
 
 /**
- * Why request parameters are not a query; the client's to fix.
- */
-public enum ParamError
-{
-    case unknownService(string $name);
-
-    /**
-     * Parameter `$param` (`from` or `to`) is not a time.
-     */
-    case badTime(string $param);
-
-    case badSeverity(string $given);
-    case badLimit(string $given);
-
-    /**
-     * The cursor is not one this server gave out.
-     */
-    case badCursor;
-}
-
-/**
  * A query from a request's parameters (or an MCP tool's arguments):
  *
  *   service=billing,web   from=2026-12-16T09:00:00Z | from=15m (ago) | from=<unix>
@@ -170,29 +149,5 @@ public struct Params
             return null;
         }
         return Clock::scaled($c, $per * 1000000000);
-    }
-}
-
-namespace str;
-
-public function from(const Sediment::Query::ParamError& $e) : string
-{
-    return match ($e) {
-        .unknownService($n) => "there is no service '{$n}'",
-        .badTime($param) => "'{$param}' is not a time: give RFC 3339, a unix number, or an age like 15m, 2h, 7d",
-        .badSeverity($given) => "'{$given}' is not a severity: trace, debug, info, warn, error or fatal",
-        .badLimit($given) => "'limit' is a number, not '{$given}'",
-        .badCursor => "'cursor' is not one this server gave out",
-    };
-}
-
-namespace nexus;
-
-extension Problem
-{
-    #[implicit]
-    public static function from(Sediment::Query::ParamError $e) : Problem
-    {
-        return .badRequest("{$e}");
     }
 }

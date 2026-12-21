@@ -1,0 +1,18 @@
+namespace Sediment::Types;
+
+use Sediment::Query::Hit;
+
+/**
+ * What trying a metric's expression on the stored events found: how many it matched of how many it
+ * read, the newest few it matched, from when (unix nanoseconds), why it stopped early (empty when it
+ * read everything), and what kept parts of the store from being read.
+ */
+public struct MetricTrialResult
+{
+    public int64 $matched = 0;
+    public int64 $scanned = 0;
+    public array<Hit> $samples = [];
+    public int64 $from = 0;
+    public string $stopped = '';
+    public array<string> $problems = [];
+}

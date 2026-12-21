@@ -1,0 +1,18 @@
+namespace Sediment::Ingest;
+
+use Sediment::Codec::{Event, Value};
+
+/**
+ * A batch as a producer sent it, read into events.
+ */
+public struct Parsed
+{
+    public string $producer = '';
+    public int64 $batch = 0;
+    public array<Event> $events = [];
+
+    /**
+     * What the batch says of every event in it (`resource`): null when it says nothing.
+     */
+    public json::Value? $resource = null;
+}

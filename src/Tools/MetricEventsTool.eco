@@ -1,0 +1,45 @@
+namespace Sediment::Tools;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::MetricEventsArgs;
+use Sediment::Query::Page;
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Shape::Shaped;
+use Sediment::Transformers::EventTransformer;
+use Sediment::Types::Caller;
+
+/**
+ * The events a metric matched, newest first, of the services you may read: the same table as search_logs, then `next: cursor=…` for the following page (pass it as `query.cursor`). Narrow `query.from`/`query.to` to the buckets metric_series shows unusual to see what happened then.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class MetricEventsTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private EventTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, SeriesService $series, EventTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, MetricEventsArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->named($in->metric, $c);
+        Page $page = try $this->series->events($m, $in->query, $c);
+        json::Value $doc = $this->transformer->document($page, $this->network);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json($doc));
+        }
+        string $notes = EventTable::notes($doc);
+        if ($page->hits->empty() && $doc->get('next')?->asStr() == null) {
+            $notes->append("nothing matched in that window: widen query.from/query.to\n");
+        }
+        return .ok(EventTable::answer($doc->get('events') ?? json::arr(), $in->fields, $in->full, $notes));
+    }
+}

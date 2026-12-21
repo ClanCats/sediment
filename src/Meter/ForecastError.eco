@@ -1,0 +1,23 @@
+namespace Sediment::Meter;
+
+/**
+ * Why a metric has no expected rate: too few hours counted yet, or a stored network that does not
+ * read back.
+ */
+public enum ForecastError
+{
+    case tooFew(int64 $hours);
+    case model(string $why);
+    case scaler;
+}
+
+namespace str;
+
+public function from(const Sediment::Meter::ForecastError& $e) : string
+{
+    return match ($e) {
+        .tooFew($hours) => "it has counted {$hours} hours, and learns its rate from a week",
+        .model($why) => "its learned rate does not read back: {$why}",
+        .scaler => 'its learned rate does not read back: the scaling is damaged',
+    };
+}

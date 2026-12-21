@@ -1,0 +1,18 @@
+namespace Sediment::Codec;
+
+/**
+ * A typed attribute value, kept with its type so an event comes back exactly as it was sent.
+ */
+public enum Value
+{
+    case text(string $v);
+    case int(int64 $v);
+    case float(float64 $v);
+    case bool(bool $v);
+    case none;
+
+    /**
+     * An object or array, kept as the JSON text it came as.
+     */
+    case json(string $raw);
+}

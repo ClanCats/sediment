@@ -1,0 +1,62 @@
+/**
+ * Sediment's own log entries as events: `req` the trace, fields typed attributes, the level a
+ * severity, and the access lines of answered requests left out.
+ */
+
+use std::time;
+use ecotest::expect;
+use Sediment::Codec::{Event, Severity, Value};
+use Sediment::Intake::SelfLog;
+
+internal function entry(nexus::log::Level $level, const string& $message, nexus::log::Fields $fields) : nexus::log::Entry
+{
+    return nexus::log::Entry(time::timestamp::now(), $level, $message, null, mv $fields);
+}
+
+internal function truth(bool $b) : string
+{
+    if ($b) {
+        return 'bool true';
+    }
+    return 'bool false';
+}
+
+internal function shown(const Value& $v) : string
+{
+    return match ($v) {
+        .text($s) => "text {$s}",
+        .int($n) => "int {$n}",
+        .float($n) => "float {$n}",
+        .bool($b) => truth($b),
+        .none => 'none',
+        .json($raw) => "json {$raw}",
+    };
+}
+
+#[group: "unit"]
+test an_entry_becomes_an_event_with_typed_attributes
+{
+    nexus::log::Fields $f = ['req' => 'r1', 'user' => 42, 'ms' => 1.5, 'cached' => false, 'name' => 'billing'];
+    Event $e = SelfLog::event(entry(.warn, 'slow query', mv $f));
+    expect($e->severity == Severity::warn)->yes();
+    expect($e->message)->is('slow query');
+    expect($e->trace)->is('r1');
+    expect($e->attrs->count())->is(4 as usize);
+    expect($e->attrs[0]->key)->is('user');
+    expect(shown($e->attrs[0]->value))->is('int 42');
+    expect(shown($e->attrs[1]->value))->is('float 1.5');
+    expect(shown($e->attrs[2]->value))->is('bool false');
+    expect(shown($e->attrs[3]->value))->is('text billing');
+    expect($e->t > 0)->yes();
+}
+
+#[group: "unit"]
+test entries_below_the_least_level_and_answered_access_lines_stay_out
+{
+    nexus::log::Fields $none = [];
+    expect(SelfLog::wanted(entry(.debug, 'detail', $none), .info))->no();
+    expect(SelfLog::wanted(entry(.info, 'compacted', $none), .info))->yes();
+    nexus::log::Fields $access = ['ms' => 0.4, 'action' => 'ingest'];
+    expect(SelfLog::wanted(entry(.info, 'POST /v1/ingest 200', $access), .info))->no();
+    expect(SelfLog::wanted(entry(.warn, 'POST /v1/ingest 503', $access), .info))->yes();
+}

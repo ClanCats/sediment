@@ -1,0 +1,86 @@
+namespace Sediment::Intake;
+
+use Sediment::Codec::Event;
+
+/**
+ * What the intake did since it started, for the log and the admin statistics.
+ */
+public struct IntakeStats
+{
+    public int64 $connections;
+    public int64 $open;
+    public int64 $lines;
+    public int64 $stored;
+    public int64 $badToken;
+    public int64 $tooLong;
+    public int64 $failed;
+    public int64 $refused;
+}
+
+/**
+ * One producer's connection, on the reader thread only.
+ */
+internal class Conn
+{
+    public tcp::Stream $stream;
+
+    /**
+     * What arrived after the last whole line.
+     */
+    public string $buf = '';
+
+    /**
+     * The tokens this connection used, with what checking them last said.
+     */
+    public map<string, Checked> $tokens = map<string, Checked>();
+
+    public int32 $bad = 0;
+
+    /**
+     * Dropping the rest of a line that grew past the limit, up to its end.
+     */
+    public bool $skipping = false;
+
+    /**
+     * The sender's address without its port: the instance of events that name none.
+     */
+    public string $origin;
+
+    public constructor(tcp::Stream $stream)
+    {
+        $this->stream = $stream;
+        $this->origin = $stream->peer->host();
+    }
+}
+
+/**
+ * What checking a token said, and when.
+ */
+internal struct Checked
+{
+    /**
+     * The service it sends for; 0 for a token that is not valid.
+     */
+    public int64 $service;
+
+    /**
+     * When it was checked, unix nanoseconds.
+     */
+    public int64 $at;
+}
+
+/**
+ * Events of one service waiting to be committed together, from any connection.
+ */
+internal struct Pending
+{
+    public array<Event> $events = [];
+    public usize $bytes = 0;
+    public int64 $since = 0;
+}
+
+internal struct Job
+{
+    public int64 $service;
+    public array<Event> $events;
+}

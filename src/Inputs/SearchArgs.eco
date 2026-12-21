@@ -1,0 +1,85 @@
+namespace Sediment::Inputs;
+
+/**
+ * A log search.
+ */
+#[nexus::input]
+public struct SearchArgs
+{
+    /**
+     * Service names, comma separated (list_services); every service you may read when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $service = '';
+
+    /**
+     * Oldest event time: RFC 3339 (`2026-12-16T09:00:00Z`), a unix number, or an age before now (`15m`, `2h`, `7d`). Default: no bound, but a narrow window answers much faster.
+     */
+    public string $from = '';
+
+    /**
+     * Newest event time (excluded), written like `from`.
+     */
+    public string $to = '';
+
+    /**
+     * The least severity: trace, debug, info, warn, error or fatal.
+     */
+    public string $sev = '';
+
+    /**
+     * Only events of this trace (a request id, job id or build id).
+     */
+    public string $trace = '';
+
+    /**
+     * Instances (hosts) to keep, comma separated: an event's `instance`. Every instance when empty.
+     */
+    #[nexus::rule: { max: 1000 }]
+    public string $instance = '';
+
+    /**
+     * A substring of the message or of a text attribute; case ignored unless `exact`.
+     */
+    #[nexus::rule: { max: 500 }]
+    public string $q = '';
+
+    public bool $exact = false;
+
+    /**
+     * Attribute filters as an object, `{"user": "42", "path": "/login"}`: each attribute's value written as text must equal the given text.
+     */
+    public json::Value? $attrs = null;
+
+    /**
+     * Events per page, 1 to 500.
+     */
+    public int64 $limit = 50;
+
+    /**
+     * `next` from the previous answer, for the following page.
+     */
+    public string $cursor = '';
+
+    /**
+     * `desc` (newest first, the default) or `asc`.
+     */
+    public string $order = 'desc';
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
+
+    /**
+     * Fields to show: `message,attrs.user` (only these), `+seq,-attrs` (more or fewer than the default time, sev, service, instance, trace, message and attrs), `all`, or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: header lines and one table row an event) or `json` (the whole answer as the HTTP API gives it, much longer; `fields` does not apply).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

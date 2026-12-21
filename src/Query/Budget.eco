@@ -1,0 +1,40 @@
+namespace Sediment::Query;
+
+use std::time;
+
+/**
+ * How much of the stored logs one trial may read: at most a number of events, for at most a number
+ * of seconds. The trial steps it once per event and stops when it says so; `stopped` says why
+ * (the trial may write its own reason there too). Shared with the closure that reads the events.
+ */
+public class Budget
+{
+    public int64 $scanned = 0;
+    public string $stopped = '';
+    private int64 $most;
+    private int64 $deadline;
+
+    public constructor(int64 $events, int64 $seconds)
+    {
+        $this->most = $events;
+        $this->deadline = time::timestamp::now()->unix_secs() + $seconds;
+    }
+
+    /**
+     * Counts one more event read; false when the trial has to stop there.
+     */
+    public function step() : bool
+    {
+        $this->scanned = $this->scanned + 1;
+        if ($this->scanned >= $this->most) {
+            $this->stopped = 'it read the most events a trial reads';
+            return false;
+        }
+        // the clock only now and then: reading it is dearer than an event
+        if ($this->scanned % 4096 == 0 && time::timestamp::now()->unix_secs() > $this->deadline) {
+            $this->stopped = 'it ran out of time';
+            return false;
+        }
+        return true;
+    }
+}

@@ -1,0 +1,31 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Services::Service;
+use Sediment::Inputs::ServiceChange;
+use Sediment::Services::Directory;
+use Sediment::Transformers::ServiceTransformer;
+
+/**
+ * `PATCH /v1/admin/services/{name}`: retention, quota, filter level, redaction rules and the actor
+ * attribute Guard tells actors apart by. Rules are compiled
+ * before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply
+ * to batches accepted from now on.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateService : nexus::Action
+{
+    private Directory $directory;
+    private ServiceTransformer $transformer;
+
+    public constructor(Directory $directory, ServiceTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Service $s = try $this->directory->change($name, $in->value->settings());
+        return $this->transformer->createResponse($payload, $s);
+    }
+}

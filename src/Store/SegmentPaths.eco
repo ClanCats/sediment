@@ -1,0 +1,83 @@
+namespace Sediment::Store;
+
+use std::fs;
+
+/**
+ * Where a segment file lives: `segments/<service id>/<segment id>.seg` under the data folder.
+ */
+public struct SegmentPaths
+{
+    public static function dir(const fs::path& $data, int64 $service) : fs::path
+    {
+        return $data / 'segments' / "{$service}";
+    }
+
+    public static function file(const fs::path& $data, int64 $service, int64 $id) : fs::path
+    {
+        return SegmentPaths::dir($data, $service) / "{$id}.seg";
+    }
+
+    /**
+     * Points every segment row of `$catalog` at its file under `$data`, where a data folder that
+     * was moved, copied or restored left it naming the old place. Answers how many it changed.
+     */
+    public static function relocate(Sediment::Catalog::Catalog $catalog, const fs::path& $data) : result<int64, Sediment::Catalog::CatalogError>
+    {
+        array<sqlite::Value> $none = [];
+        array<Moved> $all = try $catalog->rows<Moved>('SELECT id, service_id, path FROM segments', $none, (const sqlite::Statement& $st) => Moved($st->int(0) ?? 0, $st->int(1) ?? 0, $st->text(2) ?? ''));
+        array<Moved> $moved = [];
+        foreach ($all as const &$m) {
+            fs::path $file = SegmentPaths::file($data, $m->service, $m->id);
+            string $here = "{$file}";
+            if ($m->path != $here) {
+                $moved[] = Moved($m->id, $m->service, $here);
+            }
+        }
+        if ($moved->empty()) {
+            return .ok(0);
+        }
+        Sediment::Catalog::Catalog $c = $catalog;
+        try $catalog->transaction(function[$c, $moved]() : status<Sediment::Catalog::CatalogError> {
+            foreach ($moved as const &$m) {
+                array<sqlite::Value> $args = [.text($m->path), .int($m->id)];
+                try $c->run('UPDATE segments SET path = ? WHERE id = ?', $args);
+            }
+            return .ok;
+        });
+        return .ok($moved->count() as int64);
+    }
+
+    /**
+     * Every segment file under the data folder, in no particular order; an error when there is no
+     * segments folder. A service folder that cannot be read is left out.
+     */
+    public static function all(const fs::path& $data) : result<array<fs::path>, std::io::ioerror>
+    {
+        fs::dir $root = try fs::opendir($data / 'segments');
+        array<fs::path> $found = [];
+        foreach ($root as const &$sdir) {
+            if (!$sdir->is_directory()) {
+                continue;
+            }
+            fs::dir $inner = guard fs::opendir($sdir->path()) else {
+                continue;
+            };
+            foreach ($inner as const &$f) {
+                if ($f->path()->string()->ends('.seg')) {
+                    $found[] = $f->path();
+                }
+            }
+        }
+        return .ok($found);
+    }
+}
+
+/**
+ * A segment row and the path it has (or is to have).
+ */
+internal struct Moved
+{
+    public int64 $id;
+    public int64 $service;
+    public string $path;
+}

@@ -1,0 +1,105 @@
+namespace Sediment::Guard;
+
+use Sediment::Cache::Versioned;
+use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
+use Sediment::Logs::{RuleLeftOut, RulesUnread};
+use Sediment::Expr::{Expr, Program};
+
+/**
+ * The enabled rules, compiled once for Guard's thread, which asks for them with every group of
+ * events: read with a session of its own, compiled again when they changed. A rule is checked
+ * when it is saved, so one that is kept always compiles; one that somehow does not is logged and
+ * left out.
+ */
+#[atomic]
+public class RuleBook
+{
+    private nexus::Logger $log;
+    private carbon::DB $db;
+    private Changes $changes;
+    private Versioned<RuleSet> $kept = Versioned<RuleSet>();
+
+    public constructor(carbon::DB $db, Changes $changes, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->db = $db;
+        $this->changes = $changes;
+    }
+
+    /**
+     * `$r`'s texts compiled; the reason, naming the field, when one does not compile or the rule
+     * does not hang together.
+     */
+    public static function compile(Rule $r) : result<Compiled, RuleError>
+    {
+        if ($r->mode != 'ban' && $r->mode != 'watch') {
+            return .error(.mode($r->mode));
+        }
+        if (!Actors::kind($r->kind)) {
+            return .error(.kind);
+        }
+        Program $when = guard Expr::compile($r->expr) else ($e) {
+            return .error(.when($e));
+        };
+        if ($when->aggregate && $r->withinSecs <= 0) {
+            return .error(.window);
+        }
+        Program? $unless = null;
+        if (!string::from(str::trim($r->unlessExpr))->empty()) {
+            Program $u = guard Expr::compile($r->unlessExpr) else ($e) {
+                return .error(.unless($e));
+            };
+            if ($u->aggregate) {
+                return .error(.unlessCounts);
+            }
+            $unless = $u;
+        }
+        return .ok(Compiled($r, $when, $unless));
+    }
+
+    /**
+     * The enabled rules, compiled and shared: from memory unless they changed. Rules that cannot
+     * be read are none, until the next ask reads them again.
+     */
+    public function compiled() : RuleSet
+    {
+        int64 $v = $this->changes->rules();
+        RuleSet? $kept = $this->kept->get('', $v);
+        if ($kept != null) {
+            RuleSet $fresh = guard $kept;
+            return $fresh;
+        }
+        array<Compiled> $out = [];
+        RuleRepository $repo = guard $this->db->scoped()->repo<RuleRepository>() else ($e) {
+            $this->log->emit<RulesUnread>("{$e}");
+            return RuleSet(0, mv $out);
+        };
+        array<Rule> $all = guard $repo->find()->where(RuleTable::$enabled == true)->order(asc: RuleTable::$name)->get() else ($e) {
+            $this->log->emit<RulesUnread>("{$e}");
+            return RuleSet(0, mv $out);
+        };
+        foreach ($all as $r) {
+            Compiled $c = guard RuleBook::compile($r) else ($e) {
+                $this->log->emit<RuleLeftOut>($r->name, "{$e}");
+                continue;
+            };
+            $out[] = mv $c;
+        }
+        $set = RuleSet($v, mv $out);
+        $this->kept->put('', $v, $set);
+        return $set;
+    }
+
+    public static function problem(const RuleError& $e) : nexus::Problem
+    {
+        string $field = match ($e) {
+            .when($x) => 'when',
+            .unless($x) => 'unless',
+            .unlessCounts => 'unless',
+            .window => 'within',
+            .mode($m) => 'mode',
+            .kind => 'kind',
+        };
+        return .invalid([nexus::FieldError($field, 'rule', "{$e}")]);
+    }
+}

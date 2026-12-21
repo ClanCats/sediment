@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * A metric whose expression no longer compiles counts nothing until it is fixed.
+ */
+#[nexus::log: { level: "warn", message: "a metric does not compile and counts nothing" }]
+public struct MetricLeftOut
+{
+    public string $metric;
+    public string $error;
+}

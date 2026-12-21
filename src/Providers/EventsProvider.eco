@@ -1,0 +1,42 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Query::{Events, Export};
+use Sediment::Actions::Tail::Tail;
+use Sediment::Catalog::Catalog;
+use Sediment::Config::{QueryConfig, SedimentConfig};
+use Sediment::Metrics::Metrics;
+use Sediment::Query::{Hit, Search};
+use Sediment::Services::Directory;
+use Sediment::Store::Readers;
+use Sediment::Tail::TailFeed;
+use Sediment::Tools::{GetTraceTool, SearchLogsTool, TailRecentTool};
+use Sediment::Transformers::EventTransformer;
+use container::Container;
+
+/**
+ * Reading logs: a page of events, an export, the live tail, and the MCP tools that search, follow
+ * a trace and show the newest events.
+ */
+public class EventsProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bindTransformer<Hit, EventTransformer>(EventTransformer($app->get<Directory>()));
+        $app->bind<Search>(shared: function(Container $c) : Search {
+            QueryConfig $query = $c->get<QueryConfig>();
+            return Search($c->get<Catalog>(), $query->queryMaxBytes, $query->queryTimeout, $c->get<SedimentConfig>()->threads(), $c->get<Readers>(), $c->get<Metrics>(), $c->get<nexus::Logger>());
+        });
+        $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>()))
+            ->route([.get], '/v1/events');
+        $app->bindAction<Export>((Container $c) => Export($c->get<Search>(), $c->get<Directory>()))
+            ->route([.get], '/v1/export');
+        $app->bindAction<Tail>((Container $c) => Tail($c->get<TailFeed>(), $c->get<Directory>()))
+            ->route([.get], '/v1/tail');
+        $app->bindTool<SearchLogsTool>((Container $c) => SearchLogsTool($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('search_logs', title: 'Search logs', readOnly: true);
+        $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('get_trace', title: 'Show a trace', readOnly: true);
+        $app->bindTool<TailRecentTool>((Container $c) => TailRecentTool($c->get<TailFeed>(), $c->get<Directory>()))
+            ->offer('tail_recent', title: 'Show the newest events', readOnly: true);
+    }
+}

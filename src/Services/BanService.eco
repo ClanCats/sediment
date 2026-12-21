@@ -1,0 +1,179 @@
+namespace Sediment::Services;
+
+use std::time;
+use Sediment::DB::Model::{Ban, BanTable};
+use Sediment::DB::Repository::BanRepository;
+use Sediment::Guard::Actors;
+use Sediment::Inputs::BanListing;
+use Sediment::DB::Model::User;
+use Sediment::Guard::{Changes, Spans};
+
+/**
+ * Bans, made by hand, and the bans rules made, released by hand. The admin API and the MCP tools
+ * come here; Guard's own thread writes strikes and releases quiet actors with `BanWriter`. Every change says so on `Changes`, which tells the blocklist to
+ * build itself again.
+ */
+public class BanService
+{
+    private BanRepository $bans;
+    private Changes $changes;
+
+    public constructor(BanRepository $bans, Changes $changes)
+    {
+        $this->bans = $bans;
+        $this->changes = $changes;
+    }
+
+    /**
+     * Bans `$value` (one actor, or for `ip` a range) of kind `$kind` by hand for `$by`, released
+     * once `$after` (`14d`, `12h`) passed, or never when it is not given. An entry banned already
+     * is a conflict.
+     */
+    public function ban(const User& $by, const string& $kind, const string& $value, const string& $note, string? $after) : result<Ban, nexus::Problem>
+    {
+        int64? $releaseAfter = try Spans::secs('release_after', $after);
+        int64? $byUser = $by->id;
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        string $entry = guard Actors::entry($kind, $value) else {
+            return .error(.invalid([nexus::FieldError('value', 'value', "'{$value}' is no {$kind} actor (or range) Guard can ban")]));
+        };
+        if ($releaseAfter != null && ($releaseAfter ?? 0) <= 0) {
+            return .error(.invalid([nexus::FieldError('release_after', 'range', 'release after a positive span like 14d, or never')]));
+        }
+        Ban? $have = try $this->current($kind, $entry);
+        if ($have != null) {
+            return .error(.conflict("{$kind} {$entry} is banned already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        int64? $until = null;
+        if ($releaseAfter != null) {
+            $until = $now + ($releaseAfter ?? 0);
+        }
+        $made = try $this->bans->create(Ban($kind: $kind, $value: $entry, $source: 'manual', $bannedAt: $now, $lastStrikeAt: $now, $releaseAfter: $releaseAfter, $releasesAt: $until, $byUser: $byUser, $note: $note));
+        $this->changes->banned();
+        return .ok($made);
+    }
+
+    /**
+     * Releases ban `$id` by hand for `$by`. Its row stays, with who released it and why.
+     */
+    public function release(const User& $by, int64 $id, const string& $note) : result<Ban, nexus::Problem>
+    {
+        int64? $byUser = $by->id;
+        Ban? $found = try $this->bans->find()->get($id);
+        Ban $b = guard $found else {
+            return .error(.notFound("ban {$id}"));
+        };
+        if (!$b->active()) {
+            return .error(.conflict("ban {$id} is released already"));
+        }
+        $b->state = Ban::RELEASED;
+        $b->releasedAt = time::timestamp::now()->unix_secs();
+        $b->releaseReason = 'manual';
+        $b->releasedBy = $byUser;
+        $b->releaseNote = $note;
+        try $this->bans->save($b);
+        $this->changes->banned();
+        return .ok($b);
+    }
+
+    /**
+     * Ban `$id`; null when there is none.
+     */
+    public function get(int64 $id) : result<Ban?, nexus::Problem>
+    {
+        Ban? $b = try $this->bans->find()->readonly()->get($id);
+        return .ok($b);
+    }
+
+    /**
+     * The active ban of `$value` (as `Actors::entry` writes it), if there is one.
+     */
+    public function current(const string& $kind, const string& $value) : result<Ban?, nexus::Problem>
+    {
+        Ban? $b = try $this->bans->find()->active()->of($kind, $value)->first();
+        return .ok($b);
+    }
+
+    /**
+     * Which of `$values` (of kind `$kind`) have an active ban, in one query.
+     */
+    public function banned(const string& $kind, const array<string>& $values) : result<map<string, bool>, nexus::Problem>
+    {
+        map<string, bool> $out = map<string, bool>();
+        if ($values->empty()) {
+            return .ok($out);
+        }
+        array<Ban> $found = try $this->bans->find()->readonly()->active()->where(BanTable::$kind == $kind)->where(BanTable::$value in $values)->get();
+        foreach ($found as const &$b) {
+            $out[$b->value] = true;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Every ban of `$value`, active or not, newest first: an actor's history.
+     */
+    public function of(const string& $kind, const string& $value) : result<array<Ban>, nexus::Problem>
+    {
+        array<Ban> $all = try $this->bans->find()->readonly()->of($kind, $value)->order(desc: BanTable::$id)->get();
+        return .ok($all);
+    }
+
+    /**
+     * The `before` of the page after `$found`, which `$f` asked for: null when it was the last.
+     */
+    public static function next(const array<Ban>& $found, const BanListing& $f) : int64?
+    {
+        if (($found->count() as int64) == $f->limit && !$found->empty()) {
+            return $found[$found->count() - 1]->id;
+        }
+        return null;
+    }
+
+    /**
+     * The bans `$f` asks for, newest first.
+     */
+    public function list(const BanListing& $f) : result<array<Ban>, nexus::Problem>
+    {
+        $q = $this->bans->find()->readonly();
+        if ($f->state == Ban::ACTIVE || $f->state == Ban::RELEASED) {
+            $q = $q->where(BanTable::$state == $f->state);
+        }
+        if (!$f->kind->empty()) {
+            $q = $q->where(BanTable::$kind == $f->kind);
+        }
+        if (!$f->q->empty()) {
+            $q = $q->matching($f->q);
+        }
+        if ($f->before > 0) {
+            $q = $q->where(BanTable::$id < $f->before);
+        }
+        array<Ban> $out = try $q->order(desc: BanTable::$id)->limit($f->limit as uint64)->get();
+        return .ok($out);
+    }
+
+    /**
+     * The values of every active ban of kind `$kind`, sorted: the blocklist.
+     */
+    public function values(const string& $kind) : result<array<string>, nexus::Problem>
+    {
+        array<Ban> $all = try $this->bans->find()->readonly()->active()->where(BanTable::$kind == $kind)->order(asc: BanTable::$value)->get();
+        array<string> $out = arr::room<string>($all->count());
+        foreach ($all as const &$b) {
+            $out[] = $b->value;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * How many bans are active, of every kind.
+     */
+    public function count() : result<int64, nexus::Problem>
+    {
+        uint64 $n = try $this->bans->find()->active()->count();
+        return .ok($n as int64);
+    }
+}

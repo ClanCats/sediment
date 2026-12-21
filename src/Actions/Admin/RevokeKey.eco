@@ -1,0 +1,23 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Services::Keys;
+
+/**
+ * `DELETE /v1/admin/keys/{id}`: the producer using it gets 401 from its next batch.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class RevokeKey : nexus::Action
+{
+    private Keys $keys;
+
+    public constructor(Keys $keys)
+    {
+        $this->keys = $keys;
+    }
+
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
+    {
+        try $this->keys->revoke($id);
+        return .ok;
+    }
+}

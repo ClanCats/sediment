@@ -1,0 +1,22 @@
+namespace Sediment::Inputs;
+
+/**
+ * The bans to list.
+ */
+#[nexus::input]
+public struct BansArgs
+{
+    /**
+     * Which bans: `state`, `kind`, `q`, `before` (the `next: filter.before=` of the page before) and `limit`; the active ones, newest first, when left out.
+     */
+    public BanListing $filter = BanListing();
+
+    /**
+     * Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

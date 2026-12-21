@@ -1,0 +1,39 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which actors to list: the query string of `GET /v1/admin/guard/actors`, and the `filter` of
+ * list_actors.
+ */
+#[nexus::input]
+public struct ActorListing
+{
+    /**
+     * Only this kind of actor, like `ip`; every kind when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * `last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first).
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['last_seen', 'events', 'strikes', 'recent'] }]
+    public string $sort = 'last_seen';
+
+    /**
+     * The days `recent` counts, 1 to 90.
+     */
+    #[nexus::rule: { min: 1, max: 90 }]
+    public int64 $days = 1;
+
+    /**
+     * The most actors to list, 1 to 1000.
+     */
+    #[nexus::rule: { min: 1, max: 1000 }]
+    public int64 $limit = 100;
+}

@@ -1,0 +1,17 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::Strike;
+
+/**
+ * The strikes that made or extended each ban, by ban id, as an action hands them to
+ * `BanTransformer`.
+ */
+public class BanStrikes
+{
+    public map<int64, array<Strike>> $of;
+
+    public constructor(map<int64, array<Strike>> $of)
+    {
+        $this->of = $of;
+    }
+}

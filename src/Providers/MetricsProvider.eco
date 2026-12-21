@@ -1,0 +1,110 @@
+namespace Sediment::Providers;
+
+use std::fs;
+use Sediment::Actions::Metrics::{CreateMetric, CreateTraining, DeleteMetric, GetMetric, GetSeries, ListEpisodes, ListMetricEvents, ListMetrics, ListSeries, TestMetric, UpdateMetric};
+use Sediment::Catalog::Catalog;
+use Sediment::Config::{MeterConfig, SedimentConfig};
+use Sediment::DB::Model::{Metric, MetricEpisode, MetricEpisodeRepository, MetricModelRepository, MetricRepository};
+use Sediment::Meter::{Changes, Classifier, Forecasts, Matched, Meter, Scores, Trainer};
+use Sediment::Metrics::Metrics;
+use Sediment::Pipeline::Engine;
+use Sediment::Query::Search;
+use Sediment::Rules::MetricName;
+use Sediment::Services::{Directory, MetricService, SeriesService};
+use Sediment::Store::Readers;
+use Sediment::Tools::{DefineMetricTool, ListMetricsTool, MetricEventsTool, MetricSeriesTool, TestMetricTool, UpdateMetricTool};
+use Sediment::Transformers::{EpisodeTransformer, EventTransformer, MetricTransformer, MetricTrialTransformer, SeriesTransformer, TrainingTransformer};
+use Sediment::Types::{MetricTrialResult, Series, Training};
+use container::Container;
+
+/**
+ * Metrics: the engine half that sorts every published block's events into the metrics counting
+ * them and keeps their counts, and the metrics themselves in the API, with their series, matched
+ * events and episodes.
+ */
+public class MetricsProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        // the encoders classify, the meter counts what the coordinator published, on its own
+        // thread, writing to the app's database while the engine runs
+        carbon::DB $db = $app->get<carbon::DB>();
+        Engine $engine = $app->get<Engine>();
+        Directory $directory = $app->get<Directory>();
+        $changes = Changes();
+        $scores = Scores();
+        $forecasts = Forecasts();
+        $classifier = Classifier($directory);
+        fs::path $catalog = fs::path($app->get<SedimentConfig>()->data) / Catalog::FILE;
+        $meter = Meter($db, $classifier, $directory, $changes, $scores, $forecasts, $app->get<Readers>(), $app->get<Metrics>(), $app->get<MeterConfig>(), $catalog, $app->get<nexus::Logger>());
+        $engine->classify($classifier);
+        $engine->published(function[$meter](array<Matched> $blocks) : void {
+            $meter->take(mv $blocks);
+        });
+        $trainer = Trainer($db, $changes, $scores, $app->get<Metrics>(), $app->get<MeterConfig>(), $app->get<nexus::Logger>());
+        $engine->alongside(function[$meter, $trainer]() : void {
+            $meter->start();
+            $trainer->start();
+        }, function[$meter, $trainer]() : void {
+            $trainer->stop();
+            $meter->stop();
+        });
+        $app->instance<Changes>($changes);
+        $app->instance<Scores>($scores);
+        $app->instance<Classifier>($classifier);
+        $app->instance<Meter>($meter);
+        $app->instance<Forecasts>($forecasts);
+        $app->instance<Trainer>($trainer);
+        $app->bind<MetricName>(shared: (Container $c) => MetricName());
+
+        $app->bindTool<ListMetricsTool>((Container $c) => ListMetricsTool($c->get<MetricService>(), $c->get<MetricTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('list_metrics', title: 'List metrics and how their rate stands', readOnly: true);
+        $app->bindTool<MetricSeriesTool>((Container $c) => MetricSeriesTool($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<MetricTransformer>(), $c->get<SeriesTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('metric_series', title: 'Show a metric over time against its expected rate', readOnly: true);
+        $app->bindTool<MetricEventsTool>((Container $c) => MetricEventsTool($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<EventTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('metric_events', title: 'List the events a metric matched', readOnly: true);
+        // admins only, like the API
+        $app->bindTool<TestMetricTool>((Container $c) => TestMetricTool($c->get<MetricService>(), $c->get<MetricTrialTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('test_metric', title: 'Try a metric condition on stored logs', readOnly: true);
+        $app->bindTool<DefineMetricTool>((Container $c) => DefineMetricTool($c->get<MetricService>(), $c->get<MetricTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('define_metric', title: 'Define a metric', destructive: false);
+        $app->bindTool<UpdateMetricTool>((Container $c) => UpdateMetricTool($c->get<MetricService>(), $c->get<MetricTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+            ->offer('update_metric', title: 'Change a metric', destructive: false, idempotent: true);
+
+        // how metrics look in answers
+        $app->bindTransformer<Metric, MetricTransformer>(MetricTransformer($scores));
+        $app->bindTransformer<MetricEpisode, EpisodeTransformer>();
+        $app->bindTransformer<Series, SeriesTransformer>();
+        $app->bindTransformer<MetricTrialResult, MetricTrialTransformer>();
+        $app->bindTransformer<Training, TrainingTransformer>();
+        // the repositories come from the request's session, the services each request builds on them
+        $app->bindRepository<MetricRepository>();
+        $app->bindRepository<MetricEpisodeRepository>();
+        $app->bindRepository<MetricModelRepository>();
+        $app->bind<MetricService>(scoped: (Container $c) => MetricService($c->get<MetricRepository>(), $c->get<Changes>(), $c->get<Search>(), $c->get<Directory>(), $c->get<Trainer>()));
+        $app->bind<SeriesService>(scoped: (Container $c) => SeriesService($c->get<MetricRepository>(), $c->get<MetricEpisodeRepository>(), $c->get<MetricModelRepository>(), $c->get<Forecasts>(), $c->get<Catalog>(), $c->get<Readers>(), $c->get<Directory>()));
+
+        $app->bindAction<ListMetrics>((Container $c) => ListMetrics($c->get<MetricService>(), $c->get<MetricTransformer>()))
+            ->route([.get], '/v1/metrics');
+        $app->bindAction<ListSeries>((Container $c) => ListSeries($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<SeriesTransformer>()))
+            ->route([.get], '/v1/metrics/series');
+        $app->bindAction<GetMetric>((Container $c) => GetMetric($c->get<MetricService>(), $c->get<MetricTransformer>()))
+            ->route([.get], '/v1/metrics/{id}');
+        $app->bindAction<GetSeries>((Container $c) => GetSeries($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<SeriesTransformer>()))
+            ->route([.get], '/v1/metrics/{id}/series');
+        $app->bindAction<ListMetricEvents>((Container $c) => ListMetricEvents($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<EventTransformer>()))
+            ->route([.get], '/v1/metrics/{id}/events');
+        $app->bindAction<ListEpisodes>((Container $c) => ListEpisodes($c->get<MetricService>(), $c->get<SeriesService>(), $c->get<EpisodeTransformer>()))
+            ->route([.get], '/v1/metrics/{id}/episodes');
+        $app->bindAction<CreateMetric>((Container $c) => CreateMetric($c->get<MetricService>(), $c->get<MetricTransformer>()))
+            ->route([.post], '/v1/admin/metrics');
+        $app->bindAction<TestMetric>((Container $c) => TestMetric($c->get<MetricService>(), $c->get<MetricTrialTransformer>()))
+            ->route([.post], '/v1/admin/metrics/trials');
+        $app->bindAction<UpdateMetric>((Container $c) => UpdateMetric($c->get<MetricService>(), $c->get<MetricTransformer>()))
+            ->route([.patch], '/v1/admin/metrics/{id}');
+        $app->bindAction<CreateTraining>((Container $c) => CreateTraining($c->get<MetricService>(), $c->get<TrainingTransformer>()))
+            ->route([.post], '/v1/admin/metrics/{id}/trainings');
+        $app->bindAction<DeleteMetric>((Container $c) => DeleteMetric($c->get<MetricService>()))
+            ->route([.delete], '/v1/admin/metrics/{id}');
+    }
+}

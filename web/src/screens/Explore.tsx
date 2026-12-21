@@ -44,7 +44,7 @@ export function Explore() {
   const query = apiParams(filters).toString()
   const liveQuery = apiParams(filters, true).toString()
   const pages = useEvents(query, !live)
-  const stored = useMemo(() => pages.data?.pages.flatMap((p) => p.events) ?? [], [pages.data])
+  const stored = useMemo(() => pages.data?.pages.flatMap((p) => p.data) ?? [], [pages.data])
   const lastPage = pages.data?.pages[pages.data.pages.length - 1]
 
   // a gap in the tail: what was missed is in blocks by now, or will be in seconds

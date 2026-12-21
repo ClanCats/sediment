@@ -1,0 +1,317 @@
+/**
+ * Guard's rules: the expression language over one event (fields, globs, regexes, ranges, lists,
+ * numbers), what it refuses and why, and the windows that count an actor's events.
+ */
+
+use std::time;
+use ecotest::expect;
+use Sediment::Codec::{Attr, Event, Severity, Value};
+use Sediment::Expr::{Docs, Expr, ExprError, Fields, Glob, Program};
+use Sediment::Guard::{Compiled, Judge, RuleBook, Verdict};
+
+use Sediment::DB::Model::Rule;
+
+internal function hit(const string& $expr, const Event& $e) : bool
+{
+    Program $p = guard Expr::compile($expr) else ($err) {
+        die("{$expr} does not compile: {$err}");
+    };
+    return $p->test($p->root, $e, 'nginx');
+}
+
+internal function refusal(const string& $expr) : string
+{
+    return match (Expr::compile($expr)) {
+        .ok($p) => '',
+        .error($e) => "{$e}",
+    };
+}
+
+internal function request(const string& $path, const string& $host, int64 $t) : Event
+{
+    Event $e = Event($t, $t, 1 as uint64, Severity::info, '', 'web-1', '', '', "GET {$path}", []);
+    $e->attrs[] = Attr('http.ip', .text('203.0.113.7'));
+    $e->attrs[] = Attr('http.path', .text($path));
+    $e->attrs[] = Attr('http.host', .text($host));
+    $e->attrs[] = Attr('http.status', .int(404));
+    $e->attrs[] = Attr('client', .json('{"ua":"Mozilla/5.0 (compatible; Googlebot/2.1)","geo":{"country":"CH"}}'));
+    return $e;
+}
+
+internal function rule(const string& $when, int64 $within, const string& $unless = '') : Compiled
+{
+    Rule $r = Rule($id: 1, $name: 'test', $expr: $when, $withinSecs: $within, $unlessExpr: $unless);
+    Compiled $c = guard RuleBook::compile($r) else ($e) {
+        die("the rule does not compile: {$e}");
+    };
+    return $c;
+}
+
+#[group: "unit"]
+test globs_match_the_whole_value_and_ignore_case
+{
+    expect(Glob::matches('*.env*', '/.env'))->yes();
+    expect(Glob::matches('*.env*', '/app/.ENV.bak'))->yes();
+    expect(Glob::matches('*.env*', '/environment'))->no();
+    expect(Glob::matches('/wp-*', '/wp-login.php'))->yes();
+    expect(Glob::matches('/wp-*', '/blog/wp-login.php'))->no();
+    expect(Glob::matches('a?c', 'abc'))->yes();
+    expect(Glob::matches('a?c', 'ac'))->no();
+    expect(Glob::matches('*', ''))->yes();
+    expect(Glob::matches('a\\*', 'a*'))->yes();
+    expect(Glob::matches('a\\*', 'ab'))->no();
+    expect(Glob::matches('**a**b**', 'xxaxxbxx'))->yes();
+    expect(Glob::wild('*.env'))->yes();
+    expect(Glob::wild('a\\*'))->no();
+}
+
+#[group: "unit"]
+test a_rule_reads_attributes_own_fields_and_paths_into_json
+{
+    Event $e = request('/.git/config', '203.0.113.1', 1000000000);
+    expect(hit('http.path ~ \'*.git*\'', $e))->yes();
+    expect(hit('http.path ~ \'*.env*\'', $e))->no();
+    expect(hit('http.path !~ \'*.env*\'', $e))->yes();
+    // == is exact: a star is a star
+    expect(hit('http.path == \'*.git*\'', $e))->no();
+    expect(hit('http.path == \'/.GIT/config\'', $e))->yes();
+    expect(hit('http.host == regex(\'^[0-9]+(\\.[0-9]+){3}(:[0-9]+)?$\')', $e))->yes();
+    expect(hit('http.host == regex(\'^[a-z]+$\')', $e))->no();
+    expect(hit('http.ip == cidr(\'203.0.113.0/24\')', $e))->yes();
+    expect(hit('http.ip == cidr(\'10.0.0.0/8\')', $e))->no();
+    expect(hit('http.status >= 400 and http.status < 500', $e))->yes();
+    expect(hit('http.status == 404', $e))->yes();
+    expect(hit('http.status in [403, 404]', $e))->yes();
+    expect(hit('http.path in [\'/a\', \'*.git*\']', $e))->no();
+    expect(hit('http.path ~ [\'/a\', \'*.git*\']', $e))->yes();
+    expect(hit('client.ua ~ \'*googlebot*\'', $e))->yes();
+    expect(hit('client.geo.country == \'ch\'', $e))->yes();
+    expect(hit('message ~ \'GET *\'', $e))->yes();
+    expect(hit('instance == \'web-1\' and service == \'nginx\' and severity == \'info\'', $e))->yes();
+    expect(hit('exists(http.ua)', $e))->no();
+    expect(hit('exists(client.ua)', $e))->yes();
+    // a field that is not there equals nothing, and differs from everything
+    expect(hit('http.ua ~ \'*\'', $e))->no();
+    expect(hit('http.ua !~ \'curl*\'', $e))->yes();
+    expect(hit('http.ua > 3', $e))->no();
+    expect(hit('not (http.path ~ \'*.git*\') or false', $e))->no();
+    expect(hit('(http.path == \'/x\' || http.path ~ \'*config\') && !exists(http.ua)', $e))->yes();
+}
+
+#[group: "unit"]
+test a_path_into_json_reads_the_same_with_the_event_parsed_once
+{
+    Event $e = request('/.git/config', '203.0.113.1', 1000000000);
+    $e->attrs[] = Attr('client.geo.country', .text('DE'));
+    $e->attrs[] = Attr('req', .json('{"geo.city":"Bern","geo":{"city":"Zurich"},"gone":null,"n":3,"tags":["a"]}'));
+    $e->attrs[] = Attr('plain', .text('x'));
+    $e->attrs[] = Attr('bad', .json('{nope'));
+    $e->attrs[] = Attr('empty', .json(''));
+    $e->attrs[] = Attr('unset', .none);
+    array<string> $paths = ['client.ua', 'client.geo.country', 'client.geo', 'req.geo.city', 'req.geo', 'req.gone', 'req.n', 'req.tags', 'req.nope', 'plain', 'plain.a', 'bad.a', 'empty.a', 'unset', 'unset.a', 'http.path', 'message', 'service'];
+    // one parse for the whole event, whichever path reads into it first
+    Docs $docs = Docs();
+    foreach ($paths as const &$path) {
+        string? $alone = Fields::get($e, 'nginx', $path);
+        string? $shared = Fields::get($e, $docs, 'nginx', $path);
+        expect(($alone == null) == ($shared == null))->yes();
+        expect($alone ?? '<none>')->is($shared ?? '<none>');
+    }
+    // an attribute by its whole key comes before a path into JSON, and a member named by the whole rest before one segment at a time
+    expect(Fields::get($e, $docs, 'nginx', 'client.geo.country') ?? '')->is('DE');
+    expect(Fields::get($e, $docs, 'nginx', 'req.geo.city') ?? '')->is('Bern');
+    expect(Fields::get($e, $docs, 'nginx', 'client.ua') ?? '')->is('Mozilla/5.0 (compatible; Googlebot/2.1)');
+    expect(Fields::get($e, $docs, 'nginx', 'client.geo') ?? '')->is('{"country":"CH"}');
+    expect(Fields::get($e, $docs, 'nginx', 'req.n') ?? '')->is('3');
+    expect(Fields::get($e, $docs, 'nginx', 'req.gone') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'plain.a') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'bad.a') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'unset') == null)->yes();
+    // one parse shared by every node of a rule, and by the rules of the event
+    Program $p = guard Expr::compile('client.ua ~ \'*googlebot*\' and client.geo.country == \'de\' and req.geo.city in [\'zurich\', \'BERN\'] and exists(req.tags) and not exists(req.gone)') else ($err) {
+        die("does not compile: {$err}");
+    };
+    expect($p->matches($e, 'nginx'))->yes();
+    expect($p->matches($e, 'nginx', $docs))->yes();
+    expect(hit('req.geo.city in [3, \'*ern\', \'bern\']', $e))->yes();
+    expect(hit('req.geo.city ~ [\'*ern\']', $e))->yes();
+    expect(hit('req.geo.city in [\'*ern\']', $e))->no();
+    expect(hit('req.geo.city != [\'zurich\', \'BERN\']', $e))->no();
+    expect(hit('req.n in [\'x\', 3]', $e))->yes();
+}
+
+#[group: "unit"]
+test a_rule_that_does_not_hang_together_says_why
+{
+    expect(refusal(''))->is('the rule says nothing: write a condition like http.path ~ \'*.env*\'');
+    expect(refusal('http.path == \'x'))->has('not closed');
+    expect(refusal('http.path =='))->has('not closed');
+    expect(refusal('http.path == regex(\'(\')'))->has('does not compile');
+    expect(refusal('http.ip == cidr(\'nope\')'))->has('no address range');
+    expect(refusal('http.path == regex(\'x\', \'g\')'))->has('no flag');
+    expect(refusal('http.path > \'a\''))->has('not expected');
+    expect(refusal('count(count() > 1) > 1'))->has('cannot go inside');
+    expect(refusal('seen(http.path == \'a\') and http.host == \'b\''))->has('compares counts');
+    expect(refusal('count()'))->has('compared with a number');
+    expect(refusal('http.path'))->has('not expected');
+    expect(refusal('http.path == \'a\' )'))->has('not expected');
+    expect(refusal('count() > 10k'))->is('');
+}
+
+#[group: "unit"]
+test bare_words_and_severities_compare_as_written
+{
+    Event $e = request('/v1/auth/sessions', 'shop.example.com', 1000000000);
+    $e->attrs[] = Attr('http.method', .text('POST'));
+    expect(hit('http.method == POST and http.path ~ \'*/v1/auth/sessions\'', $e))->yes();
+    expect(hit('http.method == get', $e))->no();
+    expect(hit('http.method in [GET, POST]', $e))->yes();
+    expect(hit('severity >= info', $e))->yes();
+    expect(hit('severity >= err', $e))->no();
+    expect(hit('severity == information', $e))->yes();
+    Event $bad = Event(1000, 1000, 2 as uint64, Severity::error, 'ERR', 'web-1', '', '', 'boom', []);
+    expect(hit('severity >= err', $bad))->yes();
+    expect(hit('level >= warning', $bad))->yes();
+    expect(hit('level < crit', $bad))->yes();
+    expect(hit('level == err', $bad))->yes();
+    expect(hit('level == error', $bad))->no();
+    expect(hit('severity != error', $bad))->no();
+    Event $odd = Event(1000, 1000, 3 as uint64, Severity::warn, 'notice-ish', 'web-1', '', '', 'hm', []);
+    // a level that names no severity is still text for == and !=
+    expect(hit('level == \'notice-ish\'', $odd))->yes();
+    expect(hit('level >= warn', $odd))->yes();
+}
+
+#[group: "unit"]
+test a_glob_or_a_severity_in_the_wrong_place_is_refused
+{
+    expect(refusal('severity >= loud'))->has('no severity');
+    expect(refusal('level > \'x\''))->has('no severity');
+    expect(refusal('http.path ~ 3'))->has('not expected');
+    expect(refusal('http.path ~ regex(\'a\')'))->has('not expected');
+    expect(refusal('http.path ~'))->has('not closed');
+    expect(refusal('http.path !~ \'*.php\''))->is('');
+}
+
+#[group: "unit"]
+test an_event_rule_strikes_at_most_once_a_minute
+{
+    Judge $j = Judge(1000);
+    Compiled $c = rule('http.host == regex(\'^[0-9.]+$\')', 0);
+    Event $e = request('/', '203.0.113.1', 1000000000000);
+    Verdict $s = guard $j->see($c, 'nginx', 'http.ip', 'ip', '203.0.113.7', $e) else {
+        die('no strike');
+    };
+    expect($s->at)->is(1000);
+    expect($s->ruleName)->is('test');
+    string $evidence = json::dump($s->evidence);
+    expect($evidence)->has('"http.host":"203.0.113.1"');
+    expect($evidence)->has('"http.ip":"203.0.113.7"');
+    Event $soon = request('/', '203.0.113.1', 1030000000000);
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', '203.0.113.7', $soon) == null)->yes();
+    // another actor is its own
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', '203.0.113.8', $soon) != null)->yes();
+    Event $later = request('/', '203.0.113.1', 1061000000000);
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', '203.0.113.7', $later) != null)->yes();
+    // a named host never matches
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', '203.0.113.9', request('/', 'shop.example.com', 1000000000000)) == null)->yes();
+}
+
+#[group: "unit"]
+test seen_needs_every_part_within_the_window
+{
+    Judge $j = Judge(1000);
+    Compiled $c = rule('seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')', 86400);
+    int64 $day = 86400000000000;
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/.env', 'x', 10 * $day)) == null)->yes();
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/index', 'x', 10 * $day + 1000)) == null)->yes();
+    Verdict $s = guard $j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/.git/HEAD', 'x', 10 * $day + 2000)) else {
+        die('no strike');
+    };
+    string $evidence = json::dump($s->evidence);
+    expect($evidence)->has('/.env');
+    expect($evidence)->has('/.git/HEAD');
+    expect($evidence)->has('"within":86400');
+    // counting starts again
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/.git/HEAD', 'x', 10 * $day + 3000)) == null)->yes();
+    // two days apart is not within one day
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', 'b', request('/.env', 'x', 20 * $day)) == null)->yes();
+    expect($j->see($c, 'nginx', 'http.ip', 'ip', 'b', request('/.git', 'x', 22 * $day + 10)) == null)->yes();
+}
+
+#[group: "unit"]
+test count_strikes_once_the_window_holds_enough_and_unless_is_not_counted
+{
+    Judge $j = Judge(1000);
+    Compiled $c = rule('count() > 5', 3600, 'client.ua ~ \'*googlebot*\'');
+    Compiled $plain = rule('count() > 5', 3600);
+    int64 $hour = 3600000000000;
+    int32 $i = 0;
+    Verdict? $got = null;
+    while ($i < 6) {
+        expect($j->see($c, 'nginx', 'http.ip', 'ip', 'a', request('/', 'x', 100 * $hour + ($i as int64) * 1000)) == null)->yes();
+        $got = $j->see($plain, 'nginx', 'http.ip', 'ip', 'a', request('/', 'x', 100 * $hour + ($i as int64) * 1000));
+        $i++;
+    }
+    expect($got != null)->yes();
+    // the previous window counts for the part of it still inside an hour ending now
+    Judge $k = Judge(1000);
+    int32 $n = 0;
+    while ($n < 5) {
+        $k->see($plain, 'nginx', 'http.ip', 'ip', 'b', request('/', 'x', 200 * $hour + $hour - 10 + ($n as int64)));
+        $n++;
+    }
+    // a little into the next window, almost all of the five are still inside the last hour
+    expect($k->see($plain, 'nginx', 'http.ip', 'ip', 'b', request('/', 'x', 201 * $hour + 1000)) != null)->yes();
+    Judge $m = Judge(1000);
+    $n = 0;
+    while ($n < 5) {
+        $m->see($plain, 'nginx', 'http.ip', 'ip', 'c', request('/', 'x', 300 * $hour + ($n as int64)));
+        $n++;
+    }
+    // most of an hour later, the five have mostly left the window
+    expect($m->see($plain, 'nginx', 'http.ip', 'ip', 'c', request('/', 'x', 301 * $hour + $hour - 1000)) == null)->yes();
+}
+
+#[group: "unit"]
+test a_rule_needs_a_window_for_counts_and_a_known_mode
+{
+    expect(RuleBook::compile(Rule($name: 'r', $expr: 'count() > 5'))->failed())->yes();
+    expect(RuleBook::compile(Rule($name: 'r', $expr: 'count() > 5', $withinSecs: 60))->failed())->no();
+    expect(RuleBook::compile(Rule($name: 'r', $expr: 'http.path == \'x\'', $mode: 'shout'))->failed())->yes();
+    expect(RuleBook::compile(Rule($name: 'r', $expr: 'http.path == \'x\'', $unlessExpr: 'seen(http.path == \'y\')'))->failed())->yes();
+}
+
+#[if: bench]
+#[group: "unit"]
+test bench_rules_on_json_paths
+{
+    Event $e = Event(1000000000, 1000000000, 1 as uint64, Severity::info, '', 'web-1', '', '', 'GET /index.html', []);
+    $e->attrs[] = Attr('host', .text('shop.example.com'));
+    $e->attrs[] = Attr('req', .json('{"ip":"203.0.113.7","path":"/index.html","ua":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15","status":404,"method":"GET","geo":{"country":"CH","city":"Zurich"},"ref":"https://example.com/"}'));
+    array<Compiled> $rules = [];
+    $rules[] = rule('req.path ~ \'*.env*\' or req.path ~ \'*.git*\' or req.ua ~ \'*sqlmap*\'', 0);
+    $rules[] = rule('req.status >= 400 and req.geo.country in [\'ru\', \'cn\'] and exists(req.ref)', 0);
+    $rules[] = rule('req.method == \'post\' and req.path == \'/login\'', 0);
+    Judge $j = Judge(1000);
+    int64 $struck = 0;
+    time::instant $start = time::instant::now();
+    int32 $i = 0;
+    while ($i < 50000) {
+        // as Guard reads an event: its actor, then each rule, on one parse of the event's JSON
+        Docs $docs = Docs();
+        string $raw = guard Fields::get($e, $docs, 'nginx', 'req.ip') else {
+            die('no actor');
+        };
+        foreach ($rules as const &$r) {
+            if ($j->see($r, 'nginx', 'req.ip', 'ip', $raw, $e, $docs) != null) {
+                $struck++;
+            }
+        }
+        $i++;
+    }
+    time::duration $took = $start->elapsed();
+    echo "50000 events, 3 rules on json paths: {$took} ({$struck} strikes)";
+    expect($struck)->is(0);
+}
+#[end]

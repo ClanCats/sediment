@@ -1,0 +1,37 @@
+namespace Sediment::Providers;
+
+use Sediment::Actions::Admin::{CreateUser, DeleteUser, ListUsers, UpdateUser};
+use Sediment::DB::Model::{User, UserRepository, UserServiceRepository};
+use Sediment::Services::{Directory, TokenService, Users};
+use Sediment::Transformers::UserTransformer;
+use container::Container;
+use Sediment::Commands::UserCreate;
+use Sediment::Catalog::Catalog;
+
+/**
+ * The people who read logs: admins manage them.
+ */
+public class UsersProvider : nexus::Provider
+{
+    public function register(nexus::App $app) : void
+    {
+        $app->bindRepository<UserRepository>();
+        $app->bindRepository<UserServiceRepository>();
+        $app->bind<Users>(scoped: (Container $c) => Users($c->get<UserRepository>(), $c->get<UserServiceRepository>(), $c->get<TokenService>(), $c->get<Directory>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>(), $c->get<nexus::oauth::OAuthStore>()));
+        $app->bindTransformer<User, UserTransformer>(UserTransformer($app->get<Directory>()));
+        $app->bindAction<ListUsers>((Container $c) => ListUsers($c->get<Users>(), $c->get<UserTransformer>()))
+            ->route([.get], '/v1/admin/users');
+        $app->bindAction<CreateUser>((Container $c) => CreateUser($c->get<Users>(), $c->get<UserTransformer>()))
+            ->route([.post], '/v1/admin/users');
+        $app->bindAction<UpdateUser>((Container $c) => UpdateUser($c->get<Users>(), $c->get<UserTransformer>()))
+            ->route([.patch], '/v1/admin/users/{id}');
+        $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>()))
+            ->route([.delete], '/v1/admin/users/{id}');
+    }
+
+    public function commands(nexus::Commands& $cmds) : void
+    {
+        $cmds->bindCommand<UserCreate>((Container $c) => UserCreate($c->get<Users>(), $c->get<Catalog>()))
+            ->name('user:create');
+    }
+}

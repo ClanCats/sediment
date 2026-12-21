@@ -1,0 +1,16 @@
+namespace Sediment::Expr;
+
+/**
+ * What a value is compared with. `severity` is a severity's number (`err` is 4), which
+ * `severity` and `level` compare in order.
+ */
+public enum PatternKind : uint8
+{
+    case text = 0;
+    case glob = 1;
+    case regex = 2;
+    case range = 3;
+    case number = 4;
+    case list = 5;
+    case severity = 6;
+}

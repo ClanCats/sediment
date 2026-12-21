@@ -1,0 +1,26 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::{IssuedToken, IssuedTokenMapping};
+
+/**
+ * A token just made: its text, shown this once, its name and, for an ingest token, its service.
+ */
+#[atomic]
+public class IssuedTokenTransformer : nexus::rest::Transformer<IssuedToken>, IssuedTokenMapping
+{
+    public function name() : string
+    {
+        return 'token';
+    }
+
+    public function transform(const IssuedToken& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        // a sign-in has no name, a personal or list token no service
+        if ($t->name->empty()) {
+            $item->remove('name');
+        }
+        if ($t->service->empty()) {
+            $item->remove('service');
+        }
+    }
+}

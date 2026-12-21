@@ -1,0 +1,15 @@
+namespace Sediment::Pipeline;
+
+use Sediment::Codec::Event;
+
+/**
+ * Events of one service waiting to become a block, numbered per service so the coordinator can
+ * put blocks back in order after the encoders ran them in parallel.
+ */
+public struct Job
+{
+    public int64 $service;
+    public uint64 $ordinal;
+    public array<Event> $events;
+    public int64 $rawBytes;
+}

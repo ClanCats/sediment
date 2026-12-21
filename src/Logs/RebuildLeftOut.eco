@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A rebuild of the catalog could not take something in.
+ */
+#[nexus::log: { level: "warn", message: "the rebuild left something out" }]
+public struct RebuildLeftOut
+{
+    public string $problem;
+}

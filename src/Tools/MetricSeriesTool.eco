@@ -1,0 +1,71 @@
+namespace Sediment::Tools;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::MetricSeriesArgs;
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Transformers::{Documents, MetricTransformer, SeriesTransformer};
+use Sediment::Types::{Caller, Series};
+
+/**
+ * A metric's counts over time, one table row a bucket (`query.res`: `minute`, `hour` or `day`): `t` (UTC), `n` events counted and, once it learned its rate, `expected` with the band `low` to `high` a usual count stays in. Above the table: how its rate stands now (`state`, `ratio`, `change` like `+300%`, `z`). Minutes reach back two weeks, hours about a year, days for good.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class MetricSeriesTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private MetricTransformer $metric;
+    private SeriesTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, SeriesService $series, MetricTransformer $metric, SeriesTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->metric = $metric;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, MetricSeriesArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->named($in->metric, $c);
+        Series $s = try $this->series->series($m, $in->query);
+        json::Value $doc = Documents::one<Series>($this->transformer, $s, $this->network);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json($doc));
+        }
+        array<Metric> $one = [$m];
+        json::Value $about = Metered::flat(Documents::many<Metric>($this->metric, $one, $this->network));
+        json::Value $head = json::object();
+        $head['metric'] = $m->name;
+        $head['when'] = $m->expr;
+        json::Value $me = $about[0];
+        foreach (['state', 'actual', 'expected', 'ratio', 'change', 'z'] as const &$k) {
+            json::Value? $v = $me->get($k);
+            if ($v != null) {
+                json::Value $got = guard $v;
+                $head["now.{$k}"] = $got->clone();
+            }
+        }
+        $head['res'] = $s->res->name();
+        if (!$s->service->empty()) {
+            $head['service'] = $s->service;
+        }
+        json::Value $rows = json::arr();
+        array<json::Value> $none = [];
+        foreach ($doc->get('buckets')?->asArray() ?? $none as const &$b) {
+            json::Value $r = $b->clone();
+            $r['t'] = json::str(Metered::time($b->get('t')?->asInt() ?? 0));
+            $rows[] = $r;
+        }
+        string $notes = '';
+        if ($s->trainedAt == 0) {
+            $notes = "no expected column yet: a metric learns its rate once it counted a week of hours\n";
+        }
+        array<string> $nothing = [];
+        return .ok(Shaped::list($head, 'buckets', $rows, Views::BUCKET, $in->fields, Shaper(Shaped::CLIP), $nothing, $nothing, $notes, ''));
+    }
+}

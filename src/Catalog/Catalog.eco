@@ -2,6 +2,7 @@ namespace Sediment::Catalog;
 
 use std::fs;
 use std::thread;
+use Sediment::Logs::RollbackFailed;
 
 /**
  * The SQLite catalog in the data folder: users, services, producers and their batch numbers, the
@@ -89,7 +90,7 @@ public class Catalog
         $c = Catalog($db);
         string? $v = $c->meta('schema');
         if ($v == null) {
-            try $c->setMeta('schema', '5');
+            try $c->setMeta('schema', '6');
             return .ok($c);
         }
         string $version = $v ?? '';
@@ -125,6 +126,13 @@ public class Catalog
         if ($version == '4') {
             try $db->exec('ALTER TABLE segments ADD COLUMN retired_at INTEGER');
             try $c->setMeta('schema', '5');
+            $version = '5';
+        }
+        // 6: a service may name the attribute its actors are told apart by (Guard)
+        if ($version == '5') {
+            try $db->exec('ALTER TABLE services ADD COLUMN actor_attr TEXT NOT NULL DEFAULT \'\'');
+            try $db->exec('ALTER TABLE services ADD COLUMN actor_kind TEXT NOT NULL DEFAULT \'ip\'');
+            try $c->setMeta('schema', '6');
         }
         return .ok($c);
     }
@@ -138,22 +146,12 @@ public class Catalog
         PRAGMA synchronous = FULL;
         PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER);
-        CREATE INDEX IF NOT EXISTS tokens_subject ON tokens (subject);
-        CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, doc TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER);
-        CREATE TABLE IF NOT EXISTS oauth_grants (id TEXT PRIMARY KEY, subject TEXT NOT NULL, refresh_hash TEXT NOT NULL, refresh_expires INTEGER NOT NULL, doc TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL,
-            role TEXT NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS services (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
             retention_days INTEGER NOT NULL DEFAULT 0, quota_bytes_day INTEGER NOT NULL DEFAULT 0,
             redact TEXT NOT NULL DEFAULT \'[]\', created_at INTEGER NOT NULL,
-            filter TEXT NOT NULL DEFAULT \'quick\');
-        CREATE TABLE IF NOT EXISTS user_services (
-            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-            service_id INTEGER NOT NULL REFERENCES services (id) ON DELETE CASCADE,
-            PRIMARY KEY (user_id, service_id));
+            filter TEXT NOT NULL DEFAULT \'quick\', actor_attr TEXT NOT NULL DEFAULT \'\',
+            actor_kind TEXT NOT NULL DEFAULT \'ip\');
         CREATE TABLE IF NOT EXISTS producers (
             id INTEGER PRIMARY KEY AUTOINCREMENT, service_id INTEGER NOT NULL REFERENCES services (id),
             key TEXT NOT NULL, last_seen INTEGER NOT NULL, UNIQUE (service_id, key));
@@ -365,6 +363,45 @@ public class Catalog
     }
 
     /**
+     * Every published block with its segment, in file order: id, path, offset, length, events,
+     * first and last seq, and the segment's state. What `check` reads back.
+     */
+    public function publishedBlocks() : result<sqlite::Statement, CatalogError>
+    {
+        array<sqlite::Value> $none = [];
+        return $this->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none);
+    }
+
+    /**
+     * Service `$service`'s blocks in order of arrival: path, offset, length. What `bench` reads.
+     */
+    public function serviceBlocks(int64 $service) : result<sqlite::Statement, CatalogError>
+    {
+        array<sqlite::Value> $by = [.int($service)];
+        return $this->select('SELECT s.path, b.offset, b.length FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE b.service_id = ? ORDER BY b.first_seq', $by);
+    }
+
+    /**
+     * How many segments are marked damaged.
+     */
+    public function damagedSegments() : result<int64, CatalogError>
+    {
+        array<sqlite::Value> $none = [];
+        int64? $n = try $this->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none);
+        return .ok($n ?? 0);
+    }
+
+    /**
+     * Whether segment `$path` still holds published blocks (open or sealed).
+     */
+    public function holdsSegment(const string& $path) : result<bool, CatalogError>
+    {
+        array<sqlite::Value> $args = [.text($path)];
+        int64? $n = try $this->scalar('SELECT COUNT(*) FROM segments WHERE path = ? AND state IN (\'open\', \'sealed\')', $args);
+        return .ok(($n ?? 0) > 0);
+    }
+
+    /**
      * `$sql` prepared with `$args` bound, ready to step on this thread.
      */
     public function select(const string& $sql, const array<sqlite::Value>& $args) : result<sqlite::Statement, CatalogError>
@@ -456,7 +493,7 @@ public class Catalog
     private function rollback() : void
     {
         guard $this->db->exec('ROLLBACK') else ($e) {
-            nexus::Logger::process()->error('a catalog transaction could not be rolled back', ['error' => "{$e}"]);
+            nexus::Logger::process()->emit<RollbackFailed>("{$e}");
             return;
         };
     }

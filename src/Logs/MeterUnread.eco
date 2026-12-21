@@ -1,0 +1,12 @@
+namespace Sediment::Logs;
+
+/**
+ * Metrics could not read what they need: their definitions, their progress, or a stored block
+ * while catching up. They try again on the next turn.
+ */
+#[nexus::log: { level: "warn", message: "metrics could not read what they need, trying again" }]
+public struct MeterUnread
+{
+    public string $what;
+    public string $error;
+}

@@ -1,0 +1,46 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new rule. `when` is the condition; with `count()` or `seen()` it looks at each actor's events
+ * in a sliding window of `within`. `release_after` is how long an actor must stay quiet before
+ * its ban is released: `7d` when it is not given, `never` to keep it until released by hand.
+ */
+#[nexus::input]
+public struct NewRule
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
+    public string $name;
+
+    #[nexus::rule: { trim: true, notBlank: true, max: 4000 }]
+    public string $when;
+
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $within = null;
+
+    #[nexus::rule: { trim: true, max: 4000 }]
+    public string $unless = '';
+
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
+    public string $kind = 'ip';
+
+    /**
+     * The services it looks at; every service whose actors are of its kind when empty.
+     */
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string> $services = [];
+
+    /**
+     * `ban`, or `watch` to record strikes without banning, for trying a rule out.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['ban', 'watch'] }]
+    public string $mode = 'ban';
+
+    #[nexus::name: 'release_after']
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $releaseAfter = null;
+
+    public bool $enabled = true;
+
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string $note = '';
+}

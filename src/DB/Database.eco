@@ -1,0 +1,91 @@
+namespace Sediment::DB;
+
+use std::fs;
+use std::time;
+use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, MetricEpisodeRepository, MetricModelRepository, MetricRepository, RuleRepository, StrikeRepository, UserRepository, UserServiceRepository};
+use Sediment::DB::Repository::BanRepository;
+
+/**
+ * The app's database: everything sediment keeps that is not the log store itself. Users and the
+ * services they may read, every token (nexus-auth's), OAuth clients and grants (nexus-oauth's),
+ * Guard's rules, actors, bans, strikes and allow list, and the metrics with their counts, learned
+ * rates and episodes. An SQLite file, `app.sqlite` in the data folder unless
+ * `NEXUS_DATABASE_URL` (`sqlite:/path/to/file.sqlite`) says otherwise. It lives beside the
+ * catalog rather than in it, so a catalog rebuilt from the segments leaves it alone.
+ */
+public const string FILE = 'app.sqlite';
+
+/**
+ * The scheme `NEXUS_DATABASE_URL` names an SQLite file with.
+ */
+public const string SCHEME = 'sqlite:';
+
+/**
+ * The file `$config` names: `sqlite:<path>`, or a bare path.
+ */
+public function file(const nexus::carbon::DatabaseConfig& $config) : result<fs::path, string>
+{
+    string $url = $config->url;
+    if ($url->starts(SCHEME)) {
+        $url = string($url->sub(SCHEME->size(), $url->size() - SCHEME->size()));
+        // sqlite:///abs/path reads as /abs/path
+        while ($url->starts('//')) {
+            $url = string($url->sub(1, $url->size() - 1));
+        }
+    } else if ($url->contains('://')) {
+        return .error("NEXUS_DATABASE_URL is {$url}: sediment's database is an SQLite file, sqlite:/path/to/app.sqlite");
+    }
+    if ($url->empty()) {
+        return .error('NEXUS_DATABASE_URL names no file');
+    }
+    return .ok(fs::path($url));
+}
+
+/**
+ * The database `$config` names, its repositories registered and checked. It is migrated by
+ * `Migrate`, at boot.
+ */
+public function open(nexus::carbon::DatabaseConfig $config) : result<carbon::DB, carbon::Error>
+{
+    fs::path $path = guard file($config) else ($why) {
+        return .error(.invalid($why));
+    };
+    fs::mkdir($path->dirname(), recursive: true);
+    $db = carbon::DB(carbon::sqlite::Source($path, wait: time::duration::secs(30)));
+    try wire($db);
+    return .ok($db);
+}
+
+/**
+ * Registers the modules' tables and the app's repositories on `$db`, and checks every one the
+ * models need.
+ */
+public function wire(carbon::DB $db) : status<carbon::Error>
+{
+    try nexus::auth::carbon::Tables::wire($db);
+    try nexus::oauth::carbon::Tables::wire($db);
+    try $db->register<UserRepository>();
+    try $db->register<UserServiceRepository>();
+    try $db->register<RuleRepository>();
+    try $db->register<ActorRepository>();
+    try $db->register<ActorDayRepository>();
+    try $db->register<BanRepository>();
+    try $db->register<StrikeRepository>();
+    try $db->register<AllowedRepository>();
+    try $db->register<MetricRepository>();
+    try $db->register<MetricModelRepository>();
+    try $db->register<MetricEpisodeRepository>();
+    try Sediment::DB::Model::Carbon::check($db);
+    return .ok;
+}
+
+/**
+ * Every migration, in the order they run: the modules' first, the app's own last.
+ */
+public function migrations() : array<carbon::migrate::Step>
+{
+    array<carbon::migrate::Step> $all = nexus::auth::carbon::Tables::migrations();
+    $all->extend(nexus::oauth::carbon::Tables::migrations());
+    $all->extend(Sediment::DB::Migration::Carbon::migrations());
+    return $all;
+}

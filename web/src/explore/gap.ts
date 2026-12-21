@@ -53,8 +53,8 @@ export async function fillGap(
     p.set('limit', String(PAGE))
     if (cursor) p.set('cursor', cursor)
     const r = await page(p)
-    for (const e of r.events) if (e.seq > gap.after && out.length < max) out.push(e)
-    if (!r.next || !r.events.length) break
+    for (const e of r.data) if (e.seq > gap.after && out.length < max) out.push(e)
+    if (!r.next || !r.data.length) break
     cursor = r.next
   }
   return out

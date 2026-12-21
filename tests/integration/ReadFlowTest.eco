@@ -6,18 +6,25 @@
 
 use ecotest::expect;
 use Sediment::Catalog::Catalog;
-use Sediment::Services::{Keys, Role, User, Users};
+use Sediment::Services::{Keys, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 /**
- * A reader limited to service `web`, with a personal token; `web` gets an ingest token too.
+ * A reader limited to service `web`, with a personal token; `web` gets an ingest token too, and
+ * one event (`web event`), published before this answers.
  */
 internal function reader(World $w) : string
 {
-    string $web = guard $w->app->kernel->services->get<Keys>()->issue('web', 'test') else {
+    string $web = guard $w->scope()->get<Keys>()->issue('web', 'test') else {
         die('no web token');
     };
-    $w->app->api()->bearer($web)->post('/v1/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200);
-    Users $users = $w->app->kernel->services->get<Users>();
+    int64 $sent = $w->app->api()->bearer($web)->post('/v1/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200)->document()->get('data')?->get('last_seq')?->asInt() ?? 0;
+    // searchable before a test reads it, not only accepted
+    if (!$w->settle('web', $sent)) {
+        die('the web event was not published');
+    }
+    Users $users = $w->scope()->get<Users>();
     array<int64> $scope = [$w->service('web')];
     $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
         die('no reader');
@@ -63,7 +70,7 @@ test the_filter_level_masks_keys_at_quick_and_text_at_heavy
     expect($qa->get('password')?->asStr() ?? '')->is('[redacted]');
     expect(json::dump($qa->get('ctx') ?? json::object()))->is('{"apiKey":"[redacted]","user":42}');
     $w->api->patch('/v1/admin/services/billing', json: '{"filter":"loud"}')->status(422);
-    $w->api->patch('/v1/admin/services/billing', json: '{"filter":"heavy"}')->status(200)->json('$.filter', 'heavy');
+    $w->api->patch('/v1/admin/services/billing', json: '{"filter":"heavy"}')->status(200)->json('$.data.filter', 'heavy');
     int64 $second = $w->send('{"events":[{"msg":"GET /x?access_token=abcdef123456"}]}')->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $second))->yes();
     expect(($w->events()->at(1) ?? json::object())->get('message')?->asStr() ?? '')->is('GET /x?access_token=[redacted]');
@@ -84,13 +91,13 @@ test attribute_and_trace_filters_skip_blocks_that_cannot_match
     expect($w->settle('billing', $b))->yes();
     ordered_map<string, string> $q = ['service' => 'billing', 'attr.campaign' => '58397'];
     json::Value $page = $w->api->get('/v1/events', query: $q)->status(200)->document();
-    expect($page->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($page->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     json::Value $stats = $page->get('stats') ?? json::object();
     expect($stats->get('candidates')?->asInt() ?? 0)->is(2 as int64);
     expect($stats->get('skipped')?->asInt() ?? 0)->is(1 as int64);
     ordered_map<string, string> $t = ['service' => 'billing', 'trace' => 'req-b'];
     json::Value $traced = $w->api->get('/v1/events', query: $t)->status(200)->document();
-    expect((($traced->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '')->is('other');
+    expect((($traced->get('data') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '')->is('other');
     expect(($traced->get('stats') ?? json::object())->get('skipped')?->asInt() ?? 0)->is(1 as int64);
     $w->stop();
 }
@@ -105,20 +112,20 @@ test events_are_filtered_by_instance_and_the_instances_seen_are_listed
     expect($w->settle('billing', $c))->yes();
     ordered_map<string, string> $one = ['service' => 'billing', 'instance' => 'web-1'];
     json::Value $page = $w->api->get('/v1/events', query: $one)->status(200)->document();
-    json::Value $events = $page->get('events') ?? json::arr();
+    json::Value $events = $page->get('data') ?? json::arr();
     expect($events->asArray()?->count() ?? 0)->is(1 as usize);
     expect(($events->at(0) ?? json::object())->get('instance')?->asStr() ?? '')->is('web-1');
     ordered_map<string, string> $two = ['instance' => 'web-1, worker-7'];
     json::Value $both = $w->api->get('/v1/events', query: $two)->status(200)->document();
-    expect(($both->get('events') ?? json::arr())->asArray()?->count() ?? 0)->is(2 as usize);
+    expect(($both->get('data') ?? json::arr())->asArray()?->count() ?? 0)->is(2 as usize);
     json::Value $found = tool($w->api, 'search_logs', '{"instance":"web-2"}');
     string $text = json::dump($found);
     expect($text->contains('from web-2'))->yes();
     expect($text->contains('from web-1'))->no();
     ordered_map<string, string> $billing = ['service' => 'billing'];
-    json::Value $listed = $w->api->get('/v1/instances', query: $billing)->status(200)->document();
+    json::Value $listed = $w->api->get('/v1/instances', query: $billing)->status(200)->document()->get('data') ?? json::arr();
     string $names = '';
-    foreach (($listed->get('instances') ?? json::arr())->elements() as const &$i) {
+    foreach ($listed->elements() as const &$i) {
         $names->append($i->get('name')?->asStr() ?? '');
         $names->append(' ');
     }
@@ -127,7 +134,7 @@ test events_are_filtered_by_instance_and_the_instances_seen_are_listed
     expect($names->contains('web-2 '))->yes();
     // a reader limited to web sees none of billing's instances
     string $token = reader($w);
-    json::Value $theirs = $w->app->api()->bearer($token)->get('/v1/instances')->status(200)->document();
+    json::Value $theirs = $w->app->api()->bearer($token)->get('/v1/instances')->status(200)->document()->get('data') ?? json::arr();
     expect(json::dump($theirs)->contains('web-1'))->no();
     $w->stop();
 }
@@ -142,15 +149,15 @@ test a_reader_sees_only_the_services_they_are_limited_to
     expect($w->settle('web', $last + 1))->yes();
     ecotest::http::Api $r = $w->app->api()->bearer($token);
     json::Value $all = $r->get('/v1/events')->status(200)->document();
-    json::Value $events = $all->get('events') ?? json::arr();
+    json::Value $events = $all->get('data') ?? json::arr();
     expect($events->asArray()?->count() ?? 0)->is(1 as usize);
     expect(($events->at(0) ?? json::object())->get('service')?->asStr() ?? '')->is('web');
     ordered_map<string, string> $billing = ['service' => 'billing'];
     $r->get('/v1/tail', query: $billing)->status(403);
     json::Value $refused = tool($r, 'search_logs', '{"service":"billing"}');
     expect(($refused->get('result') ?? json::object())->get('isError')?->asBool() ?? false)->yes();
-    json::Value $services = $r->get('/v1/services')->status(200)->document();
-    expect(($services->get('services') ?? json::arr())->asArray()?->count() ?? 0)->is(1 as usize);
+    json::Value $services = $r->get('/v1/services')->status(200)->document()->get('data') ?? json::arr();
+    expect($services->asArray()?->count() ?? 0)->is(1 as usize);
     $w->stop();
 }
 
@@ -160,8 +167,7 @@ test a_reader_whose_limits_cannot_be_read_is_refused_not_let_through
     $w = World();
     string $token = reader($w);
     // the limits are gone from under the reader; empty limits mean every service
-    array<sqlite::Value> $none = [];
-    guard $w->app->kernel->services->get<Catalog>()->write('DROP TABLE user_services', $none);
+    guard $w->app->kernel->services->get<carbon::DB>()->run('DROP TABLE user_services');
     ecotest::http::Api $r = $w->app->api()->bearer($token);
     $r->get('/v1/services')->status(500);
     $r->get('/v1/events')->status(500);
@@ -186,18 +192,18 @@ test admin_routes_refuse_readers_and_ingest_tokens
 test admins_manage_users_and_ingest_tokens
 {
     $w = World();
-    $w->api->post('/v1/admin/users', json: '{"email":"new@example.com","password":"a long enough password","role":"reader","services":["billing"]}')->status(201)->json('role', 'reader');
-    json::Value $users = $w->api->get('/v1/admin/users')->status(200)->document();
+    $w->api->post('/v1/admin/users', json: '{"email":"new@example.com","password":"a long enough password","role":"reader","services":["billing"]}')->status(201)->json('data.role', 'reader');
+    json::Value $users = $w->api->get('/v1/admin/users')->status(200)->document()->get('data') ?? json::arr();
     string $listed = json::dump($users);
     expect($listed->contains('service_names":["billing"]'))->yes();
     $w->api->post('/v1/admin/users', json: '{"email":"x@example.com","password":"a long enough password","services":["nope"]}')->status(422);
-    json::Value $made = $w->api->post('/v1/admin/keys', json: '{"service":"search","name":"search-1"}')->status(201)->document();
+    json::Value $made = $w->api->post('/v1/admin/keys', json: '{"service":"search","name":"search-1"}')->status(201)->document()->get('data') ?? json::object();
     string $key = $made->get('token')?->asStr() ?? '';
     ecotest::http::Api $producer = $w->app->api()->bearer($key);
     $producer->post('/v1/ingest', json: '{"events":[{"msg":"hi"}]}')->status(200);
-    json::Value $keys = $w->api->get('/v1/admin/keys')->status(200)->document();
+    json::Value $keys = $w->api->get('/v1/admin/keys')->status(200)->document()->get('data') ?? json::arr();
     string $id = '';
-    foreach (($keys->get('keys') ?? json::arr())->asArray() ?? array<json::Value>() as const &$k) {
+    foreach ($keys->asArray() ?? array<json::Value>() as const &$k) {
         if (($k->get('name')?->asStr() ?? '') == 'search-1') {
             $id = $k->get('id')?->asStr() ?? '';
         }
@@ -282,14 +288,14 @@ test a_text_search_skips_blocks_without_the_inner_words_of_its_needle
     expect($w->settle('billing', $b))->yes();
     ordered_map<string, string> $q = ['service' => 'billing', 'q' => 'TWILIO VERIFICATION SEND'];
     json::Value $page = $w->api->get('/v1/events', query: $q)->status(200)->document();
-    expect($page->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($page->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     json::Value $stats = $page->get('stats') ?? json::object();
     expect($stats->get('candidates')?->asInt() ?? 0)->is(2 as int64);
     expect($stats->get('skipped')?->asInt() ?? 0)->is(1 as int64);
     // one word: no inner word, both blocks are read
     ordered_map<string, string> $one_word = ['service' => 'billing', 'q' => 'twilio'];
     json::Value $both = $w->api->get('/v1/events', query: $one_word)->status(200)->document();
-    expect($both->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($both->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     expect(($both->get('stats') ?? json::object())->get('skipped')?->asInt() ?? 0)->is(0 as int64);
     $w->stop();
 }
@@ -386,9 +392,9 @@ test mcp_admins_set_up_services_and_ingest_tokens
     expect(failure($w->api, 'create_service', '{"name":"later","retention_days":-1}')->contains('36500 days'))->yes();
     expect(text($w->api, 'list_services', '{}')->contains('later'))->no();
     // changes: only what is given, something must be, and a typo names the close service
-    expect(line(text($w->api, 'update_service', '{"name":"shop-api","quota_bytes_day":1000}'), 'quota_bytes_day'))->is('1000');
+    expect(line(text($w->api, 'update_service', '{"name":"shop-api","changes":{"quota_bytes_day":1000}}'), 'quota_bytes_day'))->is('1000');
     expect(failure($w->api, 'update_service', '{"name":"shop-api"}')->contains('give what to change'))->yes();
-    expect(failure($w->api, 'update_service', '{"name":"shop-apu","retention_days":5}')->contains('close: shop-api'))->yes();
+    expect(failure($w->api, 'update_service', '{"name":"shop-apu","changes":{"retention_days":5}}')->contains('close: shop-api'))->yes();
     // a token, shown once with commands that send with it, which work
     string $issued = text($w->api, 'create_ingest_token', '{"service":"shop-api","name":"prod"}');
     string $token = line($issued, 'token');
@@ -434,7 +440,9 @@ test mcp_offers_the_admin_tools_to_admins_only
     $admin->post('/mcp', json: $list)->status(200)->has('create_ingest_token')->has('search_logs');
     $admin->post('/mcp', json: $hello)->status(200)->lacks('You may read logs only');
     // a reader's assistant never sees them, and calling one anyway is a tool error
-    $r->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_ingest_token')->lacks('list_ingest_tokens');
+    $r->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_ingest_token')->lacks('list_ingest_tokens')->lacks('list_bans')->lacks('get_actor')->lacks('ban_actor')->lacks('test_guard_rule');
+    $admin->post('/mcp', json: $list)->status(200)->has('list_bans')->has('get_actor')->has('ban_actor')->has('test_guard_rule');
+    expect(failure($w->app->api()->bearer($token), 'ban_actor', '{"value":"203.0.113.7"}')->contains('needs an admin'))->yes();
     $r->post('/mcp', json: $hello)->status(200)->has('You may read logs only');
     expect(failure($w->app->api()->bearer($token), 'create_ingest_token', '{"service":"web"}')->contains('needs an admin'))->yes();
     expect(failure($w->app->api()->bearer($token), 'list_ingest_tokens', '{}')->contains('needs an admin'))->yes();

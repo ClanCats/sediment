@@ -1,0 +1,29 @@
+namespace Sediment::Types;
+
+/**
+ * What one service stored: the running totals the publishing keeps (stored bytes are whole blocks
+ * on disk: header, payload and Bloom filter), and what retention and the disk guard took.
+ */
+public struct Volume
+{
+    public int64 $service;
+    public int64 $events = 0;
+    public int64 $raw = 0;
+    public int64 $stored = 0;
+    public int64 $blocks = 0;
+
+    /**
+     * The newest event's time; null with no blocks.
+     */
+    public int64? $last = null;
+
+    /**
+     * The last seq published.
+     */
+    public int64 $lastSeq = 0;
+
+    /**
+     * Stored bytes retention and the disk guard let go of, ever.
+     */
+    public int64 $expired = 0;
+}

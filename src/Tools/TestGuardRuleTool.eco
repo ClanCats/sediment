@@ -1,0 +1,40 @@
+namespace Sediment::Tools;
+
+use Sediment::Inputs::RuleTrial;
+use Sediment::Services::RuleService;
+use Sediment::Shape::Shaped;
+use Sediment::Transformers::TrialTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::Types::TrialResult;
+
+/**
+ * Tries a Guard rule on the logs already stored, without keeping it or banning anyone: which
+ * actors it would strike, when, and on which events. `when` is the condition, like
+ * `http.path ~ '*.env*'` (a glob: `*` and `?`, case ignored), `http.method == POST` (exact,
+ * case ignored), `http.host == regex('^[0-9.]+$')`, `http.ip == cidr('10.0.0.0/8')`,
+ * `http.status >= 500`, `severity >= err`, `x in ['a', 'b']`, `exists(path)`, with and, or, not;
+ * or counts in a window: `seen(http.path ~ '*.env*') and seen(http.path ~ '*.git*')`,
+ * `count() > 10000` with `within` like 1d. `unless` is an event condition never counted. Admins
+ * only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class TestGuardRuleTool : nexus::mcp::Tool
+{
+    private RuleService $rules;
+    private TrialTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(RuleService $rules, TrialTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->rules = $rules;
+    }
+
+    public function handle(nexus::Payload& $payload, RuleTrial $in) : result<nexus::Response, nexus::Problem>
+    {
+        TrialResult $found = try $this->rules->trial($in);
+        json::Value $out = Documents::one<TrialResult>($this->transformer, $found, $this->network);
+        return .ok(Shaped::whole(Guarded::dated($out), ''));
+    }
+}

@@ -1,10 +1,14 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Services::ListServices;
-use Sediment::Catalog::Catalog;
-use Sediment::Middleware::Caller;
+use Sediment::Services::StatsService;
+use Sediment::Types::Caller;
 use Sediment::Services::Directory;
 use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::ServicesArgs;
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::Services::Service;
+use Sediment::Types::ServiceList;
 
 /**
  * The services you may read, one table row each: name, retention_days (0: the server's default), quota_bytes_day (0: none), filter level, events stored, raw and stored bytes, the compression ratio, bytes expired by retention and the newest event's time. Service names are what the other tools take.
@@ -13,18 +17,24 @@ use Sediment::Shape::{Shaped, Shaper, Views};
 public class ListServicesTool : nexus::mcp::Tool
 {
     private Directory $directory;
-    private Catalog $catalog;
+    private StatsService $stats;
+    private ServiceTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Directory $directory, Catalog $catalog)
+    public constructor(Directory $directory, StatsService $stats, ServiceTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->directory = $directory;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
     }
 
     public function handle(nexus::Payload& $payload, ServicesArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ListServices::list($this->directory, $this->catalog, $c);
+        array<Service> $seen = try $this->directory->seenBy($c);
+        ServiceList $found = try $this->stats->listed(mv $seen);
+        json::Value $out = Documents::many<Service>($this->transformer, $found->services, $this->network, ServiceTransformer::listed($found));
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['services' => $out])));
         }

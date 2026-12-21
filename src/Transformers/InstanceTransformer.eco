@@ -1,0 +1,21 @@
+namespace Sediment::Transformers;
+
+use Sediment::Query::Render;
+use Sediment::Types::{InstanceSeen, InstanceSeenMapping};
+
+/**
+ * A host a service sent from, and when it last did.
+ */
+#[atomic]
+public class InstanceTransformer : nexus::rest::Transformer<InstanceSeen>, InstanceSeenMapping
+{
+    public function name() : string
+    {
+        return 'instance';
+    }
+
+    public function transform(const InstanceSeen& $i, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->value('last_seen', Render::moment($i->last * 1000000000));
+    }
+}

@@ -1,11 +1,12 @@
 namespace Sediment::Tools;
 
-use Sediment::Catalog::Catalog;
-use Sediment::Codec::Clock;
+use Sediment::Services::StatsService;
+use Sediment::Types::DayStat;
 use Sediment::Query::{Params, Render};
-use Sediment::Middleware::Caller;
-use Sediment::Services::{Directory, Service};
+use Sediment::Types::Caller;
+use Sediment::Services::Directory;
 use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::StatsArgs;
 
 /**
  * One service's numbers per day (UTC), newest first, one table row a day: events stored, raw and stored bytes, events refused, redactions applied and bytes expired by retention; the totals above the table. Days without traffic are left out.
@@ -14,18 +15,18 @@ use Sediment::Shape::{Shaped, Shaper, Views};
 public class ServiceStatsTool : nexus::mcp::Tool
 {
     private Directory $directory;
-    private Catalog $catalog;
+    private StatsService $stats;
 
-    public constructor(Directory $directory, Catalog $catalog)
+    public constructor(Directory $directory, StatsService $stats)
     {
         $this->directory = $directory;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
     }
 
     public function handle(nexus::Payload& $payload, StatsArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ServiceStatsTool::daily($this->directory, $this->catalog, $c, $in->service, $in->days);
+        $out = try ServiceStatsTool::daily($this->directory, $this->stats, $c, $in->service, $in->days);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json($out));
         }
@@ -42,38 +43,23 @@ public class ServiceStatsTool : nexus::mcp::Tool
     /**
      * `stats_daily` of service `$name` for the last `$days` days, with totals.
      */
-    public static function daily(Directory $directory, Catalog $catalog, const Caller& $c, const string& $name, int64 $days) : result<json::Value, nexus::Problem>
+    public static function daily(Directory $directory, StatsService $stats, const Caller& $c, const string& $name, int64 $days) : result<json::Value, nexus::Problem>
     {
         $s = try ServiceNames::find($directory, $c, $name);
-        int64 $n = Params::clamp($days, 1, 90);
-        string $since = Clock::day(Clock::now() - ($n - 1) * Clock::DAY);
-        array<sqlite::Value> $args = [.int($s->id), .text($since)];
-        $st = try $catalog->select('SELECT day, events, raw_bytes, stored_bytes, rejected, redactions, expired_bytes FROM stats_daily WHERE service_id = ? AND day >= ? ORDER BY day DESC', $args);
+        array<DayStat> $all = try $stats->days($s->id, Params::clamp($days, 1, 90));
         json::Value $rows = json::arr();
         int64 $events = 0;
         int64 $raw = 0;
         int64 $stored = 0;
         int64 $rejected = 0;
         int64 $expired = 0;
-        while (true) {
-            bool $row = try Catalog::next($st);
-            if (!$row) {
-                break;
-            }
-            json::Value $o = json::object();
-            $o['day'] = $st->text(0) ?? '';
-            $o['events'] = $st->int(1) ?? 0;
-            $o['raw_bytes'] = $st->int(2) ?? 0;
-            $o['stored_bytes'] = $st->int(3) ?? 0;
-            $o['rejected'] = $st->int(4) ?? 0;
-            $o['redactions'] = $st->int(5) ?? 0;
-            $o['expired_bytes'] = $st->int(6) ?? 0;
-            $events = $events + ($st->int(1) ?? 0);
-            $raw = $raw + ($st->int(2) ?? 0);
-            $stored = $stored + ($st->int(3) ?? 0);
-            $rejected = $rejected + ($st->int(4) ?? 0);
-            $expired = $expired + ($st->int(6) ?? 0);
-            $rows[] = $o;
+        foreach ($all as const &$d) {
+            $rows[] = json::object(['day' => $d->day, 'events' => $d->events, 'raw_bytes' => $d->raw, 'stored_bytes' => $d->stored, 'rejected' => $d->rejected, 'redactions' => $d->redactions, 'expired_bytes' => $d->expired]);
+            $events = $events + $d->events;
+            $raw = $raw + $d->raw;
+            $stored = $stored + $d->stored;
+            $rejected = $rejected + $d->rejected;
+            $expired = $expired + $d->expired;
         }
         json::Value $out = json::object();
         $out['service'] = $s->name;

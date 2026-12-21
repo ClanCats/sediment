@@ -1,0 +1,1 @@
+nexus::Kernel::main(Sediment::extensions(console: Sediment::Dev::console()));

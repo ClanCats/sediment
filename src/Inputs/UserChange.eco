@@ -1,0 +1,17 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a user; only what is given changes.
+ */
+#[nexus::input]
+public struct UserChange
+{
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['admin', 'reader'] }]
+    public string? $role = null;
+
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string>? $services = null;
+
+    #[nexus::rule: { max: 200 }]
+    public string? $password = null;
+}

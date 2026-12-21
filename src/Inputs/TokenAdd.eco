@@ -1,0 +1,52 @@
+namespace Sediment::Inputs;
+
+/**
+ * What `token:create` makes: an ingest token for a producer (`--service`), a personal token for a
+ * user (`--user`), or a list token that reads Guard's blocklist and nothing else (`--blocklist`):
+ * exactly one of them.
+ */
+#[nexus::input]
+public struct TokenAdd
+{
+    /**
+     * The service the producer sends as, made when it is new.
+     */
+    public string $service = '';
+
+    /**
+     * The email of the user a personal token signs in as.
+     */
+    public string $user = '';
+
+    /**
+     * A list token: reads GET /v1/guard/blocklist and nothing else.
+     */
+    public bool $blocklist = false;
+
+    /**
+     * What the token is for, like billing-prod or claude-code.
+     */
+    #[nexus::rule: { notBlank: true }]
+    public string $name = 'cli';
+
+    /**
+     * Refused unless exactly one kind of token is asked for.
+     */
+    public const function check() : status<nexus::Problem>
+    {
+        int32 $given = 0;
+        if (!$this->service->empty()) {
+            $given++;
+        }
+        if (!$this->user->empty()) {
+            $given++;
+        }
+        if ($this->blocklist) {
+            $given++;
+        }
+        if ($given != 1) {
+            return .error(.badRequest('give one of --service, --user or --blocklist'));
+        }
+        return .ok;
+    }
+}

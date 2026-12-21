@@ -42,7 +42,7 @@ Blocks are written after 200 ms instead of five seconds here, so what you send i
 
 | Path | What it is |
 |---|---|
-| `src/` | The server: `Journal`, `Pipeline`, `Store`, `Catalog` and `Lifecycle` are the write path and housekeeping, `Query` and `Tail` the read side, `Actions` and `Tools` the HTTP endpoints and MCP tools. |
+| `src/` | The server: `Journal`, `Pipeline`, `Store`, `Catalog` and `Lifecycle` are the write path and housekeeping, `Query` and `Tail` the read side, and `Actions`, `Tools` and `Commands` the doors onto the services. [How the code is laid out](./architecture.md) has every folder. |
 | `client/` | The Echo client, with `filter/` (the secret filter), `ingest/` (`sediment-ingest`), `nexus/` (the nexus extension) and `php/` (the Monolog package, a submodule). |
 | `web/` | The web UI, in React. |
 | `c/` | Small C shims for zstd, zlib and file I/O. |

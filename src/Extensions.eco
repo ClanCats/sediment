@@ -2,29 +2,43 @@ namespace Sediment;
 
 /**
  * Everything sediment is made of, in boot order. `main.eco` runs it; the integration tests boot
- * the same list.
+ * the same list. `$console` is the debug console (`dev/Console.eco`), which only the
+ * `sediment-dev` target and the tests pass, so the release binary never compiles it.
  */
-public function extensions() : array<nexus::Extension>
+public function extensions(console: array<nexus::Extension> $console = []) : array<nexus::Extension>
 {
     array<nexus::Extension> $all = [
         // the HTTP/1.1 server behind `serve`
         nexus::http::Extension(),
 
-        // NEXUS_AUTH_KEY from the data folder when it is not set
+        // NEXUS_AUTH_KEY and NEXUS_DATABASE_URL from the data folder when they are not set
         Sediment::Auth::SecretKey(),
+        Sediment::DB::DatabaseUrl(),
 
-        // bearer tokens (`sed_...`) for browsers, users' scripts and producers, kept in the catalog
+        // the app's database (app.sqlite), a session per request and the migrate commands
+        nexus::carbon::Extension((nexus::carbon::DatabaseConfig $c) => Sediment::DB::open($c), Sediment::DB::migrations(), grammar: carbon::ddl::Sqlite()),
+
+        // and what it has not run yet of them, before anything uses it
+        Sediment::DB::Migrate(),
+
+        // bearer tokens (`sed_...`) for browsers, users' scripts and producers, kept in the app's database
         nexus::auth::Extension(Sediment::Services::Users::PREFIX, stores: .provided, guards: [nexus::auth::BuiltinGuard::bearer]),
+        nexus::auth::carbon::Extension(),
 
         // OAuth 2.1 for /mcp: claude.ai and other MCP clients connect with a click; the consent page
-        // is the web UI's, its store the catalog (bound by `App`)
+        // is the web UI's; clients and grants kept in the app's database
         nexus::oauth::Extension(consent: '/oauth/consent', stores: .provided),
+        nexus::oauth::carbon::Extension(),
 
         // `POST /mcp`: the logs as tools for assistants (and producer setup for admins), behind the same users
-        nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Providers::McpProvider::INSTRUCTIONS),
-
+        nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Assistant::INSTRUCTIONS),
+    ];
+    // empty in the release binary
+    $all->extend($console);
+    array<nexus::Extension> $rest = [
         // the app: catalog, journal, pipeline, routes
         Sediment::App(),
     ];
+    $all->extend($rest);
     return $all;
 }

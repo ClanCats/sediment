@@ -1,0 +1,59 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * How events are stored: blocks, their encoding and zstd level, segments, and the catalog's
+ * snapshots. Sizes are bytes.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct StorageConfig
+{
+    /**
+     * How many raw bytes a block collects before it is compressed. Bigger blocks compress better
+     * and cost more to open for a query; 4 MiB stored about 1.5 times less than 1 MiB on real logs
+     * (`sediment bench`).
+     */
+    #[nexus::env: 'BLOCK_BYTES']
+    public int64 $blockBytes = 4194304;
+
+    /**
+     * The longest a block waits for more events before it is written anyway: how long until an
+     * accepted event is searchable (the live tail shows it at once).
+     */
+    #[nexus::env: 'FLUSH_AGE']
+    public time::duration $flushAge = time::duration::secs(5);
+
+    /**
+     * The zstd level blocks are written at. Column blocks hand zstd a tenth of the bytes, so 9
+     * costs little over 3 there. Compaction rewrites sealed segments at `COMPACT_LEVEL`.
+     */
+    #[nexus::env: 'LEVEL']
+    public int64 $level = 9;
+
+    /**
+     * How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and
+     * keeps whichever is smaller, `1` or `2` only that one, for hosts short of CPU.
+     */
+    #[nexus::env: 'CODEC']
+    public string $codec = 'auto';
+
+    /**
+     * When a service's open segment is sealed and a new one started: at this size.
+     */
+    #[nexus::env: 'SEGMENT_BYTES']
+    public int64 $segmentBytes = 268435456;
+
+    /**
+     * When a service's open segment is sealed and a new one started: at this age.
+     */
+    #[nexus::env: 'SEGMENT_AGE']
+    public time::duration $segmentAge = time::duration::hours(24);
+
+    /**
+     * How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for
+     * a rebuild to take services and statistics from; zero takes none.
+     */
+    #[nexus::env: 'SNAPSHOT_EVERY']
+    public time::duration $snapshotEvery = time::duration::hours(24);
+}

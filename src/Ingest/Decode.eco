@@ -1,0 +1,56 @@
+namespace Sediment::Ingest;
+
+use Sediment::Native::Gzip;
+
+/**
+ * A batch as a producer sends it, read into `Parsed`: the body, inflated when its encoding is
+ * gzip (to at most `$maxBatch` bytes), JSON or NDJSON by its content type, and the producer, batch
+ * number and resource that may also come beside it (`X-Sediment-Producer`, `X-Sediment-Batch`,
+ * `X-Sediment-Resource`). Knows nothing of requests: the door hands it the strings.
+ */
+public struct Decode
+{
+    public static function batch(const string& $type, const string& $encoding, const string& $body, string? $producer, string? $number, string? $resource, usize $maxBatch) : result<Parsed, IngestError>
+    {
+        string $kind = str::lower($type);
+        string $coding = str::lower(string(str::trim($encoding)));
+        // copy on write: shares the request's bytes unless inflated
+        string $bytes = $body;
+        if ($coding == 'gzip' || $coding == 'x-gzip') {
+            string $inflated = guard Gzip::inflate($body, $maxBatch) else ($e) {
+                return match ($e) {
+                    .tooBig($limit) => .error(.inflatedTooLarge($limit as int64)),
+                    else => .error(.bad("{$e}")),
+                };
+            };
+            $bytes = mv $inflated;
+        } else if (!$coding->empty() && $coding != 'identity') {
+            return .error(.encoding($coding));
+        }
+        result<Parsed, ParseError> $parsed;
+        if ($kind->contains('ndjson') || $kind->contains('text/plain') || $kind->contains('jsonlines')) {
+            $parsed = Parse::lines($bytes);
+        } else {
+            $parsed = Parse::batch($bytes);
+        }
+        Parsed $batch = guard $parsed else ($e) {
+            return .error(.bad("{$e}"));
+        };
+        $batch->producer = $producer ?? $batch->producer;
+        if ($number != null) {
+            string $n = guard $number;
+            int64 $parsedBatch = guard str::int($n) else {
+                return .error(.bad("X-Sediment-Batch '{$n}' is not a number"));
+            };
+            $batch->batch = $parsedBatch;
+        }
+        if ($resource != null) {
+            string $text = guard $resource;
+            json::Value $r = guard Parse::resource($text) else ($e) {
+                return .error(.bad("X-Sediment-Resource: {$e}"));
+            };
+            $batch->resource = $r;
+        }
+        return .ok($batch);
+    }
+}

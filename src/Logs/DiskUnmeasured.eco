@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The keeper could not measure the disk.
+ */
+#[nexus::log: { level: "warn", message: "the disk could not be measured" }]
+public struct DiskUnmeasured
+{
+    public string $error;
+}

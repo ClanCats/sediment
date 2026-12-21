@@ -1,0 +1,53 @@
+namespace Sediment::Inputs;
+
+use Sediment::Types::ServiceSettings;
+
+/**
+ * Changes to a service, the body of `PATCH /v1/admin/services/{name}` and the `changes` of
+ * update_service; only what is given changes.
+ */
+#[nexus::input]
+public struct ServiceChange
+{
+    /**
+     * Days its events are kept, 0 to 36500; 0 for the server's default.
+     */
+    #[nexus::name: 'retention_days']
+    public int64? $retentionDays = null;
+
+    /**
+     * Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota.
+     */
+    #[nexus::name: 'quota_bytes_day']
+    public int64? $quotaBytesDay = null;
+
+    /**
+     * Its redaction rules, replacing the ones it has: `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on.
+     */
+    public json::Value? $redact = null;
+
+    /**
+     * `off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply.
+     */
+    public string? $filter = null;
+
+    /**
+     * The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
+
+    /**
+     * The settings these changes give, for `Directory::change`.
+     */
+    public const function settings() : ServiceSettings
+    {
+        return ServiceSettings($this->retentionDays, $this->quotaBytesDay, $this->redact, $this->filter, $this->actorAttr, $this->actorKind);
+    }
+}

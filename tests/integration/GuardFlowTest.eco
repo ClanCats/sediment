@@ -1,0 +1,475 @@
+/**
+ * Guard end to end: a service that names its actor attribute gets its actors counted, bans made
+ * by hand show up in the blocklist (with an ETag, a 304 and gzip) that list tokens and admins read
+ * and nothing else does, a quiet actor is released and keeps its history, and it all survives a
+ * restart.
+ */
+
+use std::time;
+use ecotest::expect;
+use Sediment::Guard::Guard;
+use Sediment::Lifecycle::Worker;
+use Sediment::Metrics::Metrics;
+
+internal struct Watch
+{
+    /**
+     * Has Guard judge and write what the answered requests handed it, which is `$events` events in
+     * all.
+     */
+    public static function counted(World $w, int64 $events) : void
+    {
+        $w->app->kernel->services->get<Guard>()->sync();
+        expect($w->app->kernel->services->get<Metrics>()->guardEvents->load())->is($events);
+    }
+
+    public static function body(const ecotest::http::Reply& $r) : string
+    {
+        return match ($r->response) {
+            .ok($x) => $x->body,
+            .error($e) => '',
+        };
+    }
+
+    /**
+     * The actors `GET /v1/admin/guard/actors` lists, by value.
+     */
+    public static function actors(World $w) : map<string, json::Value>
+    {
+        json::Value $doc = $w->api->get('/v1/admin/guard/actors')->status(200)->document()->get('data') ?? json::arr();
+        map<string, json::Value> $out = map<string, json::Value>();
+        array<json::Value> $none = [];
+        foreach ($doc->asArray() ?? $none as const &$a) {
+            $out[$a->get('value')?->asStr() ?? ''] = $a;
+        }
+        return $out;
+    }
+}
+
+#[group: "integration"]
+test a_service_with_an_actor_attribute_has_its_actors_counted
+{
+    $w = World();
+    // before it names one, its events count for nobody
+    $w->send('{"events":[{"msg":"GET /","attrs":{"http.ip":"203.0.113.9"}}]}');
+    $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200)->json('data.actor_attr', 'http.ip')->json('data.actor_kind', 'ip');
+    $w->api->patch('/v1/admin/services/billing', json: '{"actor_kind":"Not A Kind"}')->status(422);
+    $w->send('{"events":[{"msg":"GET /","attrs":{"http.ip":"203.0.113.7"}},{"msg":"GET /a","level":"error","attrs":{"http.ip":"203.0.113.7"}},{"msg":"GET /b","attrs":{"http.ip":"2001:DB8::0:1"}},{"msg":"GET /c","attrs":{"http.ip":"not an address"}},{"msg":"no address at all"}]}');
+    Watch::counted($w, 5);
+    Metrics $m = $w->app->kernel->services->get<Metrics>();
+    expect($m->guardUnnamed->load())->is(1);
+    map<string, json::Value> $actors = Watch::actors($w);
+    expect($actors->count())->is(2);
+    expect($actors->has('203.0.113.9'))->no();
+    expect($actors->get('203.0.113.7')->get('events')?->asInt() ?? 0)->is(2);
+    expect($actors->get('203.0.113.7')->get('recent')?->asInt() ?? 0)->is(2);
+    expect($actors->get('203.0.113.7')->get('banned')?->asBool() ?? true)->no();
+    expect($actors->has('2001:db8::1'))->yes();
+    // more events add up
+    $w->send('{"events":[{"msg":"GET /d","attrs":{"http.ip":"203.0.113.7"}}]}');
+    Watch::counted($w, 6);
+    int64 $id = Watch::actors($w)->get('203.0.113.7')->get('id')?->asInt() ?? 0;
+    json::Value $one = $w->api->get("/v1/admin/guard/actors/{$id}")->status(200)->document()->get('data') ?? json::object();
+    expect($one->get('events')?->asInt() ?? 0)->is(3);
+    json::Value $day = ($one->get('daily') ?? json::arr())[0];
+    expect($day->get('service')?->asStr() ?? '')->is('billing');
+    expect($day->get('events')?->asInt() ?? 0)->is(3);
+    expect($day->get('warnings')?->asInt() ?? 0)->is(1);
+    json::Value $service = ($one->get('services') ?? json::arr())[0];
+    expect($service->get('actor_attr')?->asStr() ?? '')->is('http.ip');
+    $w->api->get('/v1/admin/guard/actors/999999')->status(404);
+    $w->api->get('/v1/admin/guard/actors?sort=nope')->status(422);
+    $w->api->get('/v1/admin/guard/actors?q=2001')->status(200)->json('data[0].value', '2001:db8::1');
+    $w->stop();
+}
+
+#[group: "integration"]
+test bans_made_by_hand_are_in_the_blocklist_with_an_etag
+{
+    $w = World();
+    $w->app->api()->get('/v1/guard/blocklist')->status(401);
+    ecotest::http::Reply $empty = $w->api->get('/v1/guard/blocklist')->status(200)->header('Content-Type', starts: 'text/plain');
+    expect(Watch::body($empty))->is('');
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"probing","release_after":"14d"}')->status(201)->json('data.value', '203.0.113.7')->json('data.state', 'active')->json('data.source', 'manual');
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7"}')->status(409);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"not an address"}')->status(422);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.8","release_after":"soon"}')->status(422);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"198.51.100.77/24"}')->status(201)->json('data.value', '198.51.100.0/24');
+    $w->api->post('/v1/admin/guard/bans', json: '{"kind":"user","value":"4211"}')->status(201);
+    ecotest::http::Reply $list = $w->api->get('/v1/guard/blocklist')->status(200)->header('X-Sediment-Count', '2');
+    expect(Watch::body($list))->is("198.51.100.0/24\n203.0.113.7\n");
+    string $etag = $list->capture(header: 'ETag');
+    $w->api->with('If-None-Match', $etag)->get('/v1/guard/blocklist')->status(304);
+    $w->api->with('Accept-Encoding', 'gzip')->get('/v1/guard/blocklist')->status(200)->header('Content-Encoding', 'gzip');
+    expect(Watch::body($w->api->get('/v1/guard/blocklist?kind=user')->status(200)))->is("4211\n");
+    $w->api->get('/v1/guard/blocklist?kind=Bad Kind')->status(422);
+    // the newest first, and paged
+    $w->api->get('/v1/admin/guard/bans')->status(200)->json('data[0].kind', 'user')->isNull('next');
+    $w->api->get('/v1/admin/guard/bans?limit=1')->status(200)->json('data[0].kind', 'user');
+    $w->api->get('/v1/admin/guard/bans?kind=ip&q=203')->status(200)->json('data[0].value', '203.0.113.7');
+    $w->api->get('/v1/admin/guard/bans?state=maybe')->status(422);
+    // a release changes the list, and its ETag
+    json::Value $bans = $w->api->get('/v1/admin/guard/bans?kind=ip&q=198.51')->status(200)->document();
+    int64 $range = ($bans->get('data') ?? json::arr())[0]->get('id')?->asInt() ?? 0;
+    $w->api->post("/v1/admin/guard/bans/{$range}/releases", json: '{"note":"a partner"}')->status(200)->json('data.state', 'released')->json('data.release_reason', 'manual')->json('data.release_note', 'a partner');
+    $w->api->post("/v1/admin/guard/bans/{$range}/releases", json: '{}')->status(409);
+    $w->api->post('/v1/admin/guard/bans/999999/releases', json: '{}')->status(404);
+    ecotest::http::Reply $after = $w->api->with('If-None-Match', $etag)->get('/v1/guard/blocklist')->status(200);
+    expect(Watch::body($after))->is("203.0.113.7\n");
+    expect($after->capture(header: 'ETag') == $etag)->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_list_token_reads_the_blocklist_and_nothing_else
+{
+    $w = World();
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7"}')->status(201);
+    string $token = $w->api->post('/v1/admin/guard/tokens', json: '{"name":"firewall"}')->status(201)->document()->get('data')?->get('token')?->asStr() ?? '';
+    expect($token->empty())->no();
+    ecotest::http::Api $list = $w->app->api()->bearer($token);
+    expect(Watch::body($list->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    $list->get('/v1/events?service=billing')->status(403);
+    $list->get('/v1/me')->status(403);
+    $list->get('/v1/admin/guard/bans')->status(403);
+    $list->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.8"}')->status(403);
+    $list->post('/v1/ingest', json: '{"events":[{"msg":"hi"}]}')->status(403);
+    // nor does a producer's token, or a reader's
+    $w->ingest->get('/v1/guard/blocklist')->status(403);
+    $w->api->post('/v1/admin/users', json: '{"email":"reader@example.com","password":"reader password 1","role":"reader"}')->status(201);
+    string $reader = $w->app->api()->post('/v1/auth/login', json: '{"email":"reader@example.com","password":"reader password 1"}')->status(200)->document()->get('data')?->get('token')?->asStr() ?? '';
+    $w->app->api()->bearer($reader)->get('/v1/guard/blocklist')->status(403);
+    // listed among the list tokens only, and revoked there
+    json::Value $tokens = $w->api->get('/v1/admin/guard/tokens')->status(200)->document()->get('data') ?? json::arr();
+    json::Value $first = $tokens[0];
+    expect($first->get('name')?->asStr() ?? '')->is('firewall');
+    string $id = $first->get('id')?->asStr() ?? '';
+    $w->api->get('/v1/admin/keys')->status(200)->lacks('firewall');
+    $w->api->get('/v1/tokens')->status(200)->lacks('firewall');
+    $w->api->delete("/v1/admin/guard/tokens/{$id}")->status(204);
+    $list->get('/v1/guard/blocklist')->status(401);
+    $w->api->delete("/v1/admin/guard/tokens/{$id}")->status(404);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_quiet_actor_is_released_and_keeps_its_history
+{
+    $w = World();
+    $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
+    $w->send('{"events":[{"msg":"GET /.env","attrs":{"http.ip":"203.0.113.7"}}]}');
+    Watch::counted($w, 1);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"probing","release_after":"14d"}')->status(201);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.8","note":"for good"}')->status(201)->isNull('data.releases_at');
+    Worker $clock = $w->app->kernel->services->get<Guard>()->clock();
+    // not yet
+    $clock->advance(13 * 86400000);
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n203.0.113.8\n");
+    $clock->advance(2 * 86400000);
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.8\n");
+    int64 $id = Watch::actors($w)->get('203.0.113.7')->get('id')?->asInt() ?? 0;
+    json::Value $one = $w->api->get("/v1/admin/guard/actors/{$id}")->status(200)->document()->get('data') ?? json::object();
+    expect($one->get('banned')?->asBool() ?? true)->no();
+    json::Value $ban = ($one->get('bans') ?? json::arr())[0];
+    expect($ban->get('state')?->asStr() ?? '')->is('released');
+    expect($ban->get('release_reason')?->asStr() ?? '')->is('quiet');
+    expect($ban->get('note')?->asStr() ?? '')->is('probing');
+    // banned again later: both bans are its history, the newest first
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"again"}')->status(201);
+    json::Value $again = $w->api->get("/v1/admin/guard/actors/{$id}")->status(200)->document()->get('data') ?? json::object();
+    expect(($again->get('bans') ?? json::arr())->count())->is(2);
+    expect(($again->get('bans') ?? json::arr())[0]->get('note')?->asStr() ?? '')->is('again');
+    expect($again->get('banned')?->asBool() ?? false)->yes();
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_allow_list_takes_actors_and_ranges_once
+{
+    $w = World();
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.1.2.3/8","note":"office"}')->status(201)->json('data.value', '10.0.0.0/8');
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.0/8"}')->status(409);
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"nope"}')->status(422);
+    json::Value $doc = $w->api->get('/v1/admin/guard/allowed')->status(200)->document()->get('data') ?? json::arr();
+    json::Value $first = $doc[0];
+    expect($first->get('note')?->asStr() ?? '')->is('office');
+    int64 $id = $first->get('id')?->asInt() ?? 0;
+    $w->api->delete("/v1/admin/guard/allowed/{$id}")->status(204);
+    $w->api->delete("/v1/admin/guard/allowed/{$id}")->status(404);
+    $w->stop();
+}
+
+#[group: "integration"]
+test bans_and_counts_survive_a_restart
+{
+    $w = World();
+    $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
+    $w->send('{"events":[{"msg":"GET /","attrs":{"http.ip":"203.0.113.7"}}]}');
+    Watch::counted($w, 1);
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7"}')->status(201);
+    $w->shut();
+    $again = World(reboot: $w);
+    expect(Watch::body($again->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    expect(Watch::actors($again)->get('203.0.113.7')->get('events')?->asInt() ?? 0)->is(1);
+    $again->stop();
+}
+
+#[group: "integration"]
+test only_admins_reach_the_guard_admin_api
+{
+    $w = World();
+    $w->app->api()->get('/v1/admin/guard/bans')->status(401);
+    $w->ingest->get('/v1/admin/guard/actors')->status(403);
+    $w->api->post('/v1/admin/users', json: '{"email":"reader@example.com","password":"reader password 1","role":"reader"}')->status(201);
+    string $reader = $w->app->api()->post('/v1/auth/login', json: '{"email":"reader@example.com","password":"reader password 1"}')->status(200)->document()->get('data')?->get('token')?->asStr() ?? '';
+    ecotest::http::Api $r = $w->app->api()->bearer($reader);
+    $r->get('/v1/admin/guard/bans')->status(403);
+    $r->get('/v1/admin/guard/actors')->status(403);
+    $r->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7"}')->status(403);
+    $r->get('/v1/admin/guard/tokens')->status(403);
+    $w->stop();
+}
+
+internal struct Ruled
+{
+    /**
+     * Gives `billing` the actor attribute `http.ip` and keeps rule `$json`; its id.
+     */
+    public static function make(World $w, const string& $json) : int64
+    {
+        $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
+        return $w->api->post('/v1/admin/guard/rules', json: $json)->status(201)->document()->get('data')?->get('id')?->asInt() ?? 0;
+    }
+
+    /**
+     * A request of `$ip` for `$path` on `$host`, `$secs` after `$t` (unix seconds).
+     */
+    public static function request(const string& $ip, const string& $path, const string& $host, int64 $t) : string
+    {
+        return "\{\"t\":{$t},\"msg\":\"GET {$path}\",\"attrs\":\{\"http.ip\":\"{$ip}\",\"http.path\":\"{$path}\",\"http.host\":\"{$host}\"}}";
+    }
+
+    public static function one(World $w, const string& $value) : json::Value
+    {
+        int64 $id = Watch::actors($w)->get($value)->get('id')?->asInt() ?? 0;
+        return $w->api->get("/v1/admin/guard/actors/{$id}")->status(200)->document()->get('data') ?? json::object();
+    }
+}
+
+#[group: "integration"]
+test a_rule_over_a_window_bans_an_actor_and_says_why
+{
+    $w = World();
+    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')","within":"1d","release_after":"14d"}');
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $a = Ruled::request('203.0.113.7', '/.env', 'shop.example.com', $now - 30);
+    string $b = Ruled::request('203.0.113.7', '/index.html', 'shop.example.com', $now - 20);
+    string $c = Ruled::request('203.0.113.7', '/.git/config', 'shop.example.com', $now - 10);
+    // only one of the two: no strike
+    string $d = Ruled::request('198.51.100.4', '/.env.bak', 'shop.example.com', $now - 10);
+    $w->send("\{\"events\":[{$a},{$b},{$c},{$d}]}");
+    Watch::counted($w, 4);
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    json::Value $one = Ruled::one($w, '203.0.113.7');
+    expect($one->get('strikes')?->asInt() ?? 0)->is(1);
+    json::Value $ban = ($one->get('bans') ?? json::arr())[0];
+    expect($ban->get('source')?->asStr() ?? '')->is('rule');
+    expect($ban->get('releases_at')?->asInt() ?? 0)->is($now - 10 + 14 * 86400);
+    json::Value $strike = ($ban->get('strikes') ?? json::arr())[0];
+    expect($strike->get('rule')?->asStr() ?? '')->is('secret-probing');
+    string $evidence = json::dump($strike->get('evidence') ?? json::object());
+    expect($evidence)->has('/.env');
+    expect($evidence)->has('/.git/config');
+    expect($evidence)->lacks('/index.html');
+    expect(Watch::actors($w)->get('198.51.100.4')->get('banned')?->asBool() ?? true)->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_rule_on_one_event_strikes_again_later_and_extends_the_ban
+{
+    $w = World();
+    Ruled::make($w, '{"name":"direct-ip","when":"http.host == regex(\'^[0-9]+(\\\\.[0-9]+){3}(:[0-9]+)?$\')","release_after":"30d"}');
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $a = Ruled::request('203.0.113.7', '/', '192.0.2.10', $now - 600);
+    string $b = Ruled::request('203.0.113.7', '/', '192.0.2.10:443', $now - 590);
+    string $c = Ruled::request('203.0.113.8', '/', 'shop.example.com', $now - 590);
+    $w->send("\{\"events\":[{$a},{$b},{$c}]}");
+    Watch::counted($w, 3);
+    json::Value $first = Ruled::one($w, '203.0.113.7');
+    // ten seconds apart is one strike
+    expect($first->get('strikes')?->asInt() ?? 0)->is(1);
+    expect(($first->get('bans') ?? json::arr())[0]->get('releases_at')?->asInt() ?? 0)->is($now - 600 + 30 * 86400);
+    // ten minutes later it strikes again, and the ban ends thirty days after that
+    string $e = Ruled::request('203.0.113.7', '/', '192.0.2.10', $now);
+    $w->send("\{\"events\":[{$e}]}");
+    Watch::counted($w, 4);
+    json::Value $again = Ruled::one($w, '203.0.113.7');
+    expect($again->get('strikes')?->asInt() ?? 0)->is(2);
+    expect(($again->get('bans') ?? json::arr())->count())->is(1);
+    json::Value $ban = ($again->get('bans') ?? json::arr())[0];
+    expect($ban->get('releases_at')?->asInt() ?? 0)->is($now + 30 * 86400);
+    expect($ban->get('last_strike_at')?->asInt() ?? 0)->is($now);
+    expect(($ban->get('strikes') ?? json::arr())->count())->is(2);
+    expect(Watch::actors($w)->has('203.0.113.8'))->yes();
+    expect(Watch::actors($w)->get('203.0.113.8')->get('banned')?->asBool() ?? true)->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_count_spares_allowed_actors_and_what_unless_excludes
+{
+    $w = World();
+    Ruled::make($w, '{"name":"flood","when":"count() > 4","within":"1h","unless":"http.path == \'/health\'","release_after":"1d"}');
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.0/8","note":"office"}')->status(201);
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $body = '';
+    int32 $i = 0;
+    while ($i < 5) {
+        if (!$body->empty()) {
+            $body->append(',');
+        }
+        $body->append(Ruled::request('203.0.113.7', '/', 'x', $now - 100 + ($i as int64)));
+        $body->append(',');
+        $body->append(Ruled::request('10.1.2.3', '/', 'x', $now - 100 + ($i as int64)));
+        $body->append(',');
+        $body->append(Ruled::request('203.0.113.9', '/health', 'x', $now - 100 + ($i as int64)));
+        $i++;
+    }
+    $w->send("\{\"events\":[{$body}]}");
+    Watch::counted($w, 15);
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_rule_that_watches_strikes_without_banning
+{
+    $w = World();
+    Ruled::make($w, '{"name":"probe","when":"http.path ~ \'*.php\'","mode":"watch"}');
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $e = Ruled::request('203.0.113.7', '/wp-login.php', 'x', $now);
+    $w->send("\{\"events\":[{$e}]}");
+    Watch::counted($w, 1);
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is('');
+    json::Value $one = Ruled::one($w, '203.0.113.7');
+    expect(($one->get('bans') ?? json::arr())->count())->is(0);
+    json::Value $strike = ($one->get('watched') ?? json::arr())[0];
+    expect($strike->get('mode')?->asStr() ?? '')->is('watch');
+    expect($strike->get('rule')?->asStr() ?? '')->is('probe');
+    $w->stop();
+}
+
+#[group: "integration"]
+test rules_are_checked_when_saved_and_kept_by_name
+{
+    $w = World();
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == "}')->status(422)->invalid('when');
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"count() > 5"}')->status(422)->invalid('within');
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","unless":"seen(http.path == \'y\')"}')->status(422)->invalid('unless');
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","mode":"shout"}')->status(422);
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","services":["nope"]}')->status(422)->invalid('services');
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"bad","when":"http.path == \'x\'","release_after":"soon"}')->status(422)->invalid('release_after');
+    json::Value $made = $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path ~ \'*.php\'"}')->status(201)->json('data.release_after', 604800)->json('data.mode', 'ban')->json('data.enabled', true)->document()->get('data') ?? json::object();
+    int64 $id = $made->get('id')?->asInt() ?? 0;
+    $w->api->post('/v1/admin/guard/rules', json: '{"name":"php","when":"http.path ~ \'*.asp\'"}')->status(409);
+    $w->api->patch("/v1/admin/guard/rules/{$id}", json: '{"release_after":"never","enabled":false,"services":["billing"]}')->status(200)->isNull('data.release_after')->json('data.enabled', false)->json('data.services[0]', 'billing')->json('data.when', 'http.path ~ \'*.php\'');
+    $w->api->patch("/v1/admin/guard/rules/{$id}", json: '{"when":"count() > 1"}')->status(422);
+    $w->api->get('/v1/admin/guard/rules')->status(200)->json('data[0].name', 'php');
+    $w->api->patch('/v1/admin/guard/rules/99999', json: '{"enabled":true}')->status(404);
+    $w->api->delete("/v1/admin/guard/rules/{$id}")->status(204);
+    $w->api->delete("/v1/admin/guard/rules/{$id}")->status(404);
+    $w->api->get('/v1/admin/guard/rules')->status(200)->count('data', 0);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_trial_replays_a_rule_over_stored_events_and_bans_nobody
+{
+    $w = World();
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'"}')->status(422)->invalid('services');
+    $w->api->patch('/v1/admin/services/billing', json: '{"actor_attr":"http.ip"}')->status(200);
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $a = Ruled::request('203.0.113.7', '/.env', 'x', $now - 3600);
+    string $b = Ruled::request('203.0.113.8', '/', 'x', $now - 3500);
+    string $c = Ruled::request('10.0.0.1', '/.env', 'x', $now - 3400);
+    int64 $last = $w->send("\{\"events\":[{$a},{$b},{$c}]}")->get('last_seq')?->asInt() ?? 0;
+    expect($w->settle('billing', $last))->yes();
+    $w->api->post('/v1/admin/guard/allowed', json: '{"value":"10.0.0.1"}')->status(201);
+    json::Value $doc = $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'","from":"2h"}')->status(200)->json('data.scanned', 3)->json('data.actors', 3)->json('data.allowed', 1)->json('data.partial', false)->document()->get('data') ?? json::object();
+    json::Value $strikes = $doc->get('strikes') ?? json::arr();
+    expect($strikes->count())->is(1);
+    expect($strikes[0]->get('value')?->asStr() ?? '')->is('203.0.113.7');
+    expect(json::dump($strikes[0]->get('evidence') ?? json::object()))->has('/.env');
+    // older than the replay reaches
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ~ \'*.env\'","from":"10m"}')->status(200)->count('data.strikes', 0);
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path ==","from":"2h"}')->status(422)->invalid('when');
+    $w->api->post('/v1/admin/guard/rules/trials', json: '{"when":"http.path == \'x\'","from":"90d"}')->status(422)->invalid('from');
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is('');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_backup_keeps_guards_bans_and_rules
+{
+    $w = World();
+    Ruled::make($w, '{"name":"php","when":"http.path ~ \'*.php\'"}');
+    $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"by hand"}')->status(201);
+    std::fs::path $tmp = guard std::fs::tempdir() else {
+        die('no temp folder');
+    };
+    guard Sediment::Lifecycle::Backup::take($w->app->kernel->services->get<Sediment::Catalog::Catalog>(), $w->data, $tmp / 'backup') else ($why) {
+        die("no backup: {$why}");
+    };
+    expect(std::fs::exists($tmp / 'backup' / 'app.sqlite')->or(false))->yes();
+    guard Sediment::Lifecycle::Backup::restore($tmp / 'backup', $tmp / 'restored') else ($why) {
+        die("not restored: {$why}");
+    };
+    $w->shut();
+    $w->data = $tmp / 'restored';
+    $back = World(reboot: $w);
+    expect(Watch::body($back->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    $back->api->get('/v1/admin/guard/rules')->status(200)->json('data[0].name', 'php');
+    $back->stop();
+}
+
+internal function guardTool(ecotest::http::Api $api, const string& $name, const string& $args) : string
+{
+    string $body = "\{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":\{\"name\":\"{$name}\",\"arguments\":{$args}}}";
+    json::Value $doc = $api->with('Accept', 'application/json, text/event-stream')->post('/mcp', json: $body)->status(200)->document();
+    json::Value $result = $doc->get('result') ?? json::object();
+    json::Value $first = ($result->get('content') ?? json::arr())->at(0) ?? json::object();
+    return $first->get('text')?->asStr() ?? '';
+}
+
+#[group: "integration"]
+test mcp_says_why_an_actor_is_banned_and_bans_and_releases
+{
+    $w = World();
+    Ruled::make($w, '{"name":"secret-probing","when":"seen(http.path ~ \'*.env*\') and seen(http.path ~ \'*.git*\')","within":"1d"}');
+    int64 $now = time::timestamp::now()->unix_secs();
+    string $a = Ruled::request('203.0.113.7', '/.env', 'x', $now - 20);
+    string $b = Ruled::request('203.0.113.7', '/.git/HEAD', 'x', $now - 10);
+    $w->send("\{\"events\":[{$a},{$b}]}");
+    Watch::counted($w, 2);
+    string $bans = guardTool($w->api, 'list_bans', '{}');
+    expect($bans)->has('203.0.113.7');
+    expect($bans)->has('|rule|active|');
+    string $why = guardTool($w->api, 'get_actor', '{"value":"203.0.113.7"}');
+    expect($why)->has('secret-probing');
+    expect($why)->has('/.git/HEAD');
+    expect($why)->has('search_logs service=billing');
+    expect(guardTool($w->api, 'get_actor', '{"value":"198.51.100.1"}'))->has('has not seen');
+    expect(guardTool($w->api, 'list_actors', '{"filter":{"sort":"recent"}}'))->has('203.0.113.7');
+    expect(guardTool($w->api, 'list_guard_rules', '{}'))->has('secret-probing');
+    string $trial = guardTool($w->api, 'test_guard_rule', '{"when":"http.path ~ \'*.env\'","from":"1h"}');
+    expect($trial)->has('scanned');
+    string $made = guardTool($w->api, 'ban_actor', '{"value":"198.51.100.0/24","note":"a scanner farm","release_after":"7d"}');
+    expect($made)->has('198.51.100.0/24');
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("198.51.100.0/24\n203.0.113.7\n");
+    json::Value $list = $w->api->get('/v1/admin/guard/bans?q=198.51')->status(200)->document();
+    int64 $id = ($list->get('data') ?? json::arr())[0]->get('id')?->asInt() ?? 0;
+    expect(guardTool($w->api, 'release_ban', "\{\"id\":{$id},\"release\":\{\"note\":\"a partner after all\"}}"))->has('released');
+    expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
+    $w->stop();
+}

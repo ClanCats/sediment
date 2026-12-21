@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard could not release the bans that are due.
+ */
+#[nexus::log: { level: "warn", message: "guard could not release bans" }]
+public struct ReleasesFailed
+{
+    public string $error;
+}

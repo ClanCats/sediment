@@ -1,0 +1,36 @@
+namespace Sediment::Inputs;
+
+/**
+ * The events a metric matched.
+ */
+#[nexus::input]
+public struct MetricEventsArgs
+{
+    /**
+     * The metric's name (list_metrics).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $metric;
+
+    /**
+     * Which events: `from`, `to`, `limit` and `cursor` (the `next: cursor=` of the page before); the newest 100 of the last 24 hours when left out.
+     */
+    public MetricEventsQuery $query = MetricEventsQuery();
+
+    /**
+     * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.
+     */
+    public bool $full = false;
+
+    /**
+     * Fields to show per event: `message,attrs.user` (only these), `+seq,-attrs`, `all`, or `?`.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

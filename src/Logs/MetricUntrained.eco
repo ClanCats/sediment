@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * A metric could not learn its rate; it keeps the one it had, if any.
+ */
+#[nexus::log: { level: "warn", message: "a metric could not learn its rate" }]
+public struct MetricUntrained
+{
+    public string $metric;
+    public string $error;
+}

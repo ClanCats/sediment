@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard released the bans of actors that stayed quiet long enough.
+ */
+#[nexus::log: { level: "info", message: "guard released quiet actors" }]
+public struct QuietReleased
+{
+    public int64 $bans;
+}

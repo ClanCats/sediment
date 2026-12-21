@@ -1,0 +1,27 @@
+namespace Sediment::Journal;
+
+use Sediment::Native::FileError;
+
+public enum Refusal
+{
+    /**
+     * Too many batches wait for the journal already; retry later.
+     */
+    case busy;
+
+    /**
+     * The journal is not running (not started, stopping, or stopped by a failure).
+     */
+    case down;
+
+    /**
+     * The journal stopped, on purpose or after a failure, before the batch was durable; nothing
+     * was stored.
+     */
+    case stopped;
+
+    /**
+     * Writing or syncing the journal failed; nothing was stored.
+     */
+    case unwritten(FileError $e);
+}

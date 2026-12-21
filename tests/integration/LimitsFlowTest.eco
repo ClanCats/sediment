@@ -95,7 +95,7 @@ test the_disk_guard_cannot_expire_a_segment_still_being_written
 test the_line_intake_closes_connections_past_its_limit_and_shows_its_counters
 {
     $w = World();
-    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<Keys>(), $w->app->kernel->log, 1000, 1);
+    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<carbon::DB>(), $w->app->kernel->log, 1000, 1);
     guard $i->start('127.0.0.1:0') else ($e) {
         die("the intake did not start: {$e}");
     };
@@ -111,7 +111,7 @@ test the_line_intake_closes_connections_past_its_limit_and_shows_its_counters
     }
     expect($i->stats()->refused)->is(1 as int64);
     expect(stored($w, 'billing', 1)->count())->is(1);
-    $w->api->get('/v1/admin/stats')->status(200)->json('$.intake.refused', 1)->json('$.intake.stored', 1);
+    $w->api->get('/v1/admin/stats')->status(200)->json('$.data.intake.refused', 1)->json('$.data.intake.stored', 1);
     $w->api->get('/metrics')->status(200)
         ->has('sediment_intake_refused_total 1')
         ->has('sediment_intake_lines_total{result="stored"} 1')

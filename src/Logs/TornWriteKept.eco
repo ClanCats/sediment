@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A journal write that failed half way could not be cut off its file.
+ */
+#[nexus::log: { level: "warn", message: "a torn journal write could not be cut off" }]
+public struct TornWriteKept
+{
+    public string $error;
+}

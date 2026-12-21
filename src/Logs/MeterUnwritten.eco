@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The metrics' counts could not be written; they are read again from the stored blocks.
+ */
+#[nexus::log: { level: "warn", message: "metric counts could not be written, they are counted again from the stored blocks" }]
+public struct MeterUnwritten
+{
+    public string $error;
+}

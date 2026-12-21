@@ -1,0 +1,121 @@
+namespace Sediment::Transformers;
+
+use Sediment::Codec::{Clock, Event};
+use Sediment::Query::{Hit, Page, Render};
+use Sediment::Services::Directory;
+
+/**
+ * A stored event as the API shows it: its sequence number, its time (and in nanoseconds), when it
+ * arrived, its service by name, severity, the producer's own level, instance, stream and trace
+ * when it has them, its message and its attributes. Export and tail write the same fields, one
+ * event a line, through `Render::event`.
+ */
+#[atomic]
+public class EventTransformer : nexus::rest::Transformer<Hit>
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function name() : string
+    {
+        return 'event';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const Hit& $h, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        const Event& $e = &$h->event;
+        $item->int('seq', $e->seq as int64);
+        $item->text('t', Clock::format($e->t));
+        $item->int('t_ns', $e->t);
+        $item->text('ingest', Clock::format($e->ingest));
+        $item->text('service', $this->directory->nameOf($h->service));
+        $item->text('severity', $e->severity->name());
+        if (!$e->level->empty()) {
+            $item->text('level', $e->level);
+        }
+        if (!$e->instance->empty()) {
+            $item->text('instance', $e->instance);
+        }
+        if (!$e->stream->empty()) {
+            $item->text('stream', $e->stream);
+        }
+        if (!$e->trace->empty()) {
+            $item->text('trace', $e->trace);
+        }
+        $item->text('message', $e->message);
+        json::Value $attrs = json::object();
+        foreach ($e->attrs as const &$a) {
+            $attrs[$a->key] = Render::json($a->value);
+        }
+        $item->value('attrs', $attrs);
+    }
+
+    /**
+     * One page of events as the answer, what it says about the search before `data`: the cursor of
+     * the next page (`next`, null on the last), whether a budget cut it short (`partial`, and why),
+     * blocks it could not read (`errors`) and what it read (`stats`).
+     */
+    public function page(nexus::Payload& $payload, const Page& $page) : result<nexus::Response, nexus::Problem>
+    {
+        $meta = nexus::rest::Meta();
+        foreach (EventTransformer::about($page) as $key => const &$value) {
+            $meta->with($key, $value);
+        }
+        return $this->createCollectionResponse($payload, $page->hits, $meta);
+    }
+
+    /**
+     * One page of events as one document, its events under `events` next to what `page` puts
+     * before `data`: what the MCP tools shape.
+     */
+    public function document(const Page& $page, nexus::rest::TransformerNetwork $network) : json::Value
+    {
+        json::Value $o = json::object();
+        $o['events'] = Documents::many<Hit>($this, $page->hits, $network);
+        foreach (EventTransformer::about($page) as $key => const &$value) {
+            $o[$key] = $value->clone();
+        }
+        return $o;
+    }
+
+    // what a page says about the search
+    private static function about(const Page& $page) : ordered_map<string, json::Value>
+    {
+        ordered_map<string, json::Value> $out = ordered_map<string, json::Value>();
+        if ($page->next != null) {
+            Sediment::Query::Cursor $n = guard $page->next;
+            $out['next'] = json::str($n->text());
+        } else {
+            $out['next'] = json::Value::nil();
+        }
+        $out['partial'] = json::Value::bool($page->partial);
+        if ($page->partial) {
+            $out['reason'] = json::str($page->reason);
+        }
+        if (!$page->errors->empty()) {
+            json::Value $errors = json::arr();
+            foreach ($page->errors as const &$e) {
+                $errors[] = $e;
+            }
+            $out['errors'] = $errors;
+        }
+        $out['stats'] = $page->stats();
+        return $out;
+    }
+}

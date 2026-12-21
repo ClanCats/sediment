@@ -1,8 +1,8 @@
 namespace Sediment::Actions::Ingest;
 
-use Sediment::Ingest::{Accepted, IngestError, IngestService, Parse, Parsed};
+use Sediment::Ingest::{Decode, IngestError, IngestService, Parsed};
 use Sediment::Middleware::Producer;
-use Sediment::Native::Gzip;
+use Sediment::Transformers::AcceptedTransformer;
 
 /**
  * `POST /v1/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
@@ -10,96 +10,42 @@ use Sediment::Native::Gzip;
  * event per line, producer, batch and resource in `X-Sediment-Producer`, `X-Sediment-Batch` and
  * `X-Sediment-Resource`). The answer comes once the batch is in the synced journal: `{"accepted",
  * "first_seq", "last_seq", "duplicate"}`. A body sent with `Content-Encoding: gzip` is inflated
- * first, to at most `SEDIMENT_MAX_BATCH` bytes.
+ * first, to at most `SEDIMENT_MAX_BATCH` bytes. A refused batch is a problem (400, 413, 415, 429,
+ * 503) and stored nothing; a 429 or 503 says when to try again in `Retry-After`.
  */
 #[nexus::through: ["Sediment::Middleware::RequireProducer"]]
 public class Ingest : nexus::Action
 {
     private IngestService $ingest;
+    private AcceptedTransformer $transformer;
 
-    public constructor(IngestService $ingest)
+    public constructor(IngestService $ingest, AcceptedTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->ingest = $ingest;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $who = try $payload->state<Producer>();
-        string $type = str::lower($payload->request->contentType());
-        string $encoding = str::lower(str::trim($payload->request->header('Content-Encoding') ?? ''));
-        // copy on write: shares the request's bytes unless inflated
-        string $body = $payload->request->body;
-        if ($encoding == 'gzip' || $encoding == 'x-gzip') {
-            string $inflated = guard Gzip::inflate($payload->request->body, $this->ingest->maxBatch) else ($e) {
-                return .ok(match ($e) {
-                    .tooBig($limit) => nexus::Response(json: json::object(['error' => "{$e}; nothing was stored", 'limit' => $limit as int64]), status: 413),
-                    else => Ingest::refuse(400, "{$e}"),
-                });
-            };
-            $body = mv $inflated;
-        } else if (!$encoding->empty() && $encoding != 'identity') {
-            return .ok(Ingest::refuse(415, "Content-Encoding '{$encoding}' is not taken; send gzip or nothing"));
-        }
-        result<Parsed, Sediment::Ingest::ParseError> $parsed;
-        if ($type->contains('ndjson') || $type->contains('text/plain') || $type->contains('jsonlines')) {
-            $parsed = Parse::lines($body);
-        } else {
-            $parsed = Parse::batch($body);
-        }
-        Parsed $batch = guard $parsed else ($e) {
-            return .ok(Ingest::refuse(400, "{$e}"));
+        nexus::Request $req = $payload->request;
+        Parsed $batch = guard Decode::batch($req->contentType(), $req->header('Content-Encoding') ?? '', $req->body, $req->header('X-Sediment-Producer'), $req->header('X-Sediment-Batch'), $req->header('X-Sediment-Resource'), $this->ingest->maxBatch) else ($e) {
+            return .ok(Ingest::refused($payload, $e));
         };
-        $batch->producer = $payload->request->header('X-Sediment-Producer') ?? $batch->producer;
-        string? $number = $payload->request->header('X-Sediment-Batch');
-        if ($number != null) {
-            string $n = guard $number;
-            int64 $parsedBatch = guard str::int($n) else {
-                return .ok(Ingest::refuse(400, "X-Sediment-Batch '{$n}' is not a number"));
-            };
-            $batch->batch = $parsedBatch;
-        }
-        string? $resource = $payload->request->header('X-Sediment-Resource');
-        if ($resource != null) {
-            string $text = guard $resource;
-            json::Value $r = guard Parse::resource($text) else ($e) {
-                return .ok(Ingest::refuse(400, "X-Sediment-Resource: {$e}"));
-            };
-            $batch->resource = $r;
-        }
-        $a = guard $this->ingest->accept($who->service, mv $batch, $payload->request->peer) else ($e) {
-            return .ok(match ($e) {
-                .tooLarge($index, $size, $limit) => nexus::Response(json: json::object(['error' => "event {$index} is {$size} bytes, more than the {$limit} taken; nothing was stored", 'index' => $index, 'limit' => $limit]), status: 413),
-                .resourceTooLarge($events, $size, $limit) => nexus::Response(json: json::object(['error' => "{$e}; nothing was stored", 'limit' => $limit]), status: 413),
-                .bad($why) => Ingest::refuse(400, $why),
-                .busy => Ingest::later(1, 'too many batches are waiting; retry shortly'),
-                .down => Ingest::later(5, 'ingestion is not running'),
-                .full => Ingest::later(30, 'the disk is full; retry later'),
-                .overQuota($secs) => Ingest::later(429, $secs, "the service sent its quota for today; retry in {$secs} s"),
-                .failed($why) => Ingest::refuse(500, $why),
-            });
+        $a = guard $this->ingest->accept($who->service, mv $batch, $req->peer) else ($e) {
+            return .ok(Ingest::refused($payload, $e));
         };
-        return .ok(nexus::Response(json: json::object([
-            'accepted' => $a->count,
-            'first_seq' => $a->first as int64,
-            'last_seq' => $a->last as int64,
-            'duplicate' => $a->duplicate,
-        ])));
+        return $this->transformer->createResponse($payload, $a);
     }
 
-    private static function refuse(int32 $status, const string& $why) : nexus::Response
+    // the problem a refusal is, with `Retry-After` where trying again later may work
+    private static function refused(nexus::Payload& $payload, const IngestError& $e) : nexus::Response
     {
-        return nexus::Response(json: json::object(['error' => $why]), status: $status);
-    }
-
-    private static function later(int64 $secs, const string& $why) : nexus::Response
-    {
-        return Ingest::later(503, $secs, $why);
-    }
-
-    private static function later(int32 $status, int64 $secs, const string& $why) : nexus::Response
-    {
-        $r = nexus::Response(json: json::object(['error' => $why]), status: $status);
-        $r->header('Retry-After', "{$secs}");
+        int64 $wait = IngestService::retryAfter($e);
+        nexus::Response $r = $payload->fail(IngestService::problem($e));
+        if ($wait > 0) {
+            $r->header('Retry-After', "{$wait}");
+        }
         return $r;
     }
 }

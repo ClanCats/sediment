@@ -1,0 +1,24 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Services::Users;
+use Sediment::Types::Caller;
+
+/**
+ * `DELETE /v1/tokens/{id}`: one of your own tokens.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class RevokeToken : nexus::Action
+{
+    private Users $users;
+
+    public constructor(Users $users)
+    {
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        return $this->users->revokeToken($c->user, $id);
+    }
+}

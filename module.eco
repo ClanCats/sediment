@@ -26,20 +26,24 @@
 #[requires: "echopack/nexus/modules/mcp" { version: "^0.1.4" }]
 // OAuth 2.1 for /mcp, so MCP clients connect with a click; clients and grants kept in the catalog
 #[requires: "echopack/nexus/modules/oauth" { version: "^0.1.4" }]
-#[requires: "echopack/nexus/modules/work" { version: "^0.1.4" }]
-// nexus-app builds on these; sediment keeps its own catalog
+// tokens, sessions, OAuth clients and grants kept in the app's database
+#[requires: "echopack/nexus/modules/auth/carbon" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/oauth/carbon" { version: "^0.1.4" }]
+// the app's records (users, services, tokens, OAuth, Guard) in a carbon database beside the catalog
 #[requires: "echopack/nexus/modules/carbon" { version: "^0.1.4" }]
+// every record leaves the app through a transformer
 #[requires: "echopack/nexus/modules/rest" { version: "^0.1.4" }]
-#[requires: "echopack/nexus/modules/realtime" { version: "^0.1.4" }]
-#[requires: "echopack/nexus/modules/files" { version: "^0.1.4" }]
 #[requires: "echopack/carbon" { version: "^0.2.2" }]
+#[requires: "echopack/carbon/drivers/sqlite" { version: "^0.2.2" }]
+#[requires: "echopack/hydrahon" { version: "^0.1.4" }]
 #[requires: "echolang/libsqlite" { version: "^0.1.1" }]
 #[requires: "echopack/container" { version: "^0.1.0" }]
-#[requires: "echopack/calendar" { version: "^0.1.2" }]
 #[requires: "echolang/libjson" { version: "^0.3.0" }]
 #[requires: "echolang/libcrypto" { version: "^0.3.3" }]
 #[requires: "echolang/libhttp" { version: "^0.2.11" }]
 #[requires: "echolang/libtcp" { version: "^0.2.3" }]
+// the expected rate of each metric, learned from its hour counts
+#[requires: "echolang/libann" { version: "^0.2.2" }]
 
 // secret filtering (and its POSIX regex shim), shared with the client and the ingester
 #[depends: "client/filter"]
@@ -60,12 +64,29 @@
 #[if: !NEXUS_NOGEN]
 #[sources: ".nexus/*.eco"]
 #[end]
+#[if: !CARBON_NOGEN]
+#[sources: ".carbon/*.eco"]
+#[end]
 
+// the release binary
 #[target: exe { name: "sediment", entry: "src/main.eco" }]
+
+// the same server with the debug console, for development:
+//   echoc build --define SEDIMENT_DEV --target sediment-dev
+// (declared only then: `nexus gen` reads the program of a manifest with one exe target)
+#[if: SEDIMENT_DEV]
+#[target: exe { name: "sediment-dev", entry: "dev/main.eco" }] {
+    #[sources: ["dev/main.eco", "dev/Console.eco"]]
+    #[requires: "echopack/nexus/modules/debug" { version: "^0.1.4" }]
+}
+#[end]
 
 #[target: test] {
     #[sources: "tests/**/*.eco"]
+    #[sources: "dev/Console.eco"]
+    #[requires: "echopack/nexus/modules/debug" { version: "^0.1.4" }]
     #[requires: "echopack/nexus/modules/testing" { version: "^0.1.4" }]
+    #[requires: "echopack/carbon/fake" { version: "^0.2.2" }]
 }
 
 // `echoc test --target unit` needs nothing but the compiler and libzstd

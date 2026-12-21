@@ -11,12 +11,13 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Empty, Failure, Field, LineTabs, Loading, Page, SettingRow, Toolbar } from '@/components/kit/frame'
 import { KeyValue, type Pair } from '@/components/kit/KeyValue'
 import { Led } from '@/components/kit/status'
 import { Secret } from '@/components/kit/Secret'
+import { Confirm } from '@/components/kit/Confirm'
+import { head, th } from '@/components/kit/table'
 
 type Section = 'users' | 'keys' | 'services' | 'server'
 
@@ -51,9 +52,6 @@ export function Admin() {
     </div>
   )
 }
-
-const th = 'py-2 pr-4 font-normal'
-const head = 'border-b border-border text-left font-mono text-[10.5px] tracking-wider text-faint uppercase'
 
 // ---- users --------------------------------------------------------------------------------------
 
@@ -117,26 +115,6 @@ function UsersTab() {
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
     </>
-  )
-}
-
-// a destructive step asked once more; Keep backs out
-function Confirm({ open, onClose, title, description, action, onConfirm }: { open: boolean; onClose: () => void; title: string; description: string; action: string; onConfirm: () => void }) {
-  return (
-    <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>
-            {action}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 
@@ -383,6 +361,7 @@ function ServicesTab() {
               <th className={th}>Quota a day</th>
               <th className={th}>Filter</th>
               <th className={th}>Redaction</th>
+              <th className={th}>Guard</th>
               <th className="w-[40px]" />
             </tr>
           </thead>
@@ -394,6 +373,7 @@ function ServicesTab() {
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.quota_bytes_day ? bytes(s.quota_bytes_day) : 'none'}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.filter}</td>
                 <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.redact.length ? `${s.redact.length} rule${s.redact.length > 1 ? 's' : ''}` : 'none'}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.actor_attr ? `${s.actor_kind} by ${s.actor_attr}` : 'off'}</td>
                 <td className="py-1 text-right">
                   <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}>
                     <PencilSimple size={13} />
@@ -421,6 +401,8 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
   const [quotaMb, setQuotaMb] = useState(service.quota_bytes_day ? String(Math.round(service.quota_bytes_day / 1048576)) : '')
   const [rules, setRules] = useState<Pair[]>(service.redact.map((r) => ({ name: r.pattern, value: r.replace ?? '[redacted]' })))
   const [filter, setFilter] = useState<FilterLevel>(service.filter)
+  const [actorAttr, setActorAttr] = useState(service.actor_attr ?? '')
+  const [actorKind, setActorKind] = useState(service.actor_kind || 'ip')
   const [error, setError] = useState('')
 
   async function save(e: React.FormEvent) {
@@ -433,6 +415,8 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
         quota_bytes_day: Math.round((Number(quotaMb) || 0) * 1048576),
         redact: rules.filter((r) => r.name.trim()).map((r) => ({ pattern: r.name, replace: r.value })),
         filter,
+        actor_attr: actorAttr.trim(),
+        actor_kind: actorKind.trim() || 'ip',
       })
       onClose()
     } catch (err) {
@@ -468,6 +452,14 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
               </SelectContent>
             </Select>
           </Field>
+          <div className="grid grid-cols-[1fr_120px] gap-3">
+            <Field label="Actor attribute" hint="The attribute that names who sent each event, like http.ip on an access log. Guard counts and bans by it; empty leaves the service out of Guard.">
+              <Input className="font-mono" value={actorAttr} onChange={(e) => setActorAttr(e.target.value)} placeholder="http.ip" />
+            </Field>
+            <Field label="Kind" hint="ip, or user, ...">
+              <Input className="font-mono" value={actorKind} onChange={(e) => setActorKind(e.target.value)} placeholder="ip" />
+            </Field>
+          </div>
           <div>
             <span className="mb-1 block text-[12px] font-medium text-foreground">Redaction rules</span>
             <p className="mb-2 text-[12px] text-muted-foreground">Each match in a message or text attribute is replaced before the batch is written, so only the masked form is ever stored. POSIX extended regular expressions.</p>

@@ -1,0 +1,223 @@
+namespace Sediment::Guard;
+
+use nexus::http::AddressRange;
+
+/**
+ * What Guard tracks and bans: an actor is a kind (`ip`, `user`, ...) and a value, taken from the
+ * attribute a service names. Values of kind `ip` are addresses written one way only, so
+ * `2001:DB8::0:1` and `2001:db8::1` are one actor, and an IPv4 address mapped into IPv6 is the IPv4
+ * address. Any other kind keeps its value as sent, trimmed.
+ */
+public struct Actors
+{
+    /**
+     * The kind every service starts with.
+     */
+    public const string IP = 'ip';
+
+    /**
+     * The longest value of a kind other than `ip`.
+     */
+    public const usize LONGEST = 200;
+
+    /**
+     * What a kind may be, said when one is refused.
+     */
+    public const string KIND_RULE = 'an actor kind is 1 to 32 of a-z, 0-9, - and _, starting with a letter, like ip or user';
+
+    /**
+     * Whether `$kind` may name a kind of actor: 1 to 32 of a-z, 0-9, `-` and `_`, starting with a
+     * letter.
+     */
+    public static function kind(const string& $kind) : bool
+    {
+        if ($kind->empty() || $kind->size() > 32) {
+            return false;
+        }
+        usize $i = 0;
+        while ($i < $kind->size()) {
+            uint8 $c = $kind->byte($i);
+            bool $letter = $c >= 97 && $c <= 122;
+            bool $digit = $c >= 48 && $c <= 57;
+            if (!$letter && ($i == 0 || (!$digit && $c != 45 && $c != 95))) {
+                return false;
+            }
+            $i++;
+        }
+        return true;
+    }
+
+    /**
+     * The actor `$raw` names in kind `$kind`, written the one way Guard keeps it; null for
+     * something that names none (an empty value, a line break, for `ip` no address).
+     */
+    public static function normal(const string& $kind, const string& $raw) : string?
+    {
+        string $v = string::from(str::trim($raw));
+        if ($v->empty()) {
+            return null;
+        }
+        if ($kind != Actors::IP) {
+            if ($v->size() > Actors::LONGEST || $v->contains("\n") || $v->contains("\r")) {
+                return null;
+            }
+            return $v;
+        }
+        // an address some proxies write in brackets
+        if ($v->size() > 2 && $v->byte(0) == 91 && $v->byte($v->size() - 1) == 93) {
+            $v = $v->sub(1, $v->size() - 2)->clone();
+        }
+        array<uint8> $b = guard AddressRange::bytes($v) else {
+            return null;
+        };
+        return Actors::text($b);
+    }
+
+    /**
+     * An entry of a ban or of the allow list: one actor, or for `ip` also a range
+     * (`198.51.100.0/24`), written with its host bits cleared. Null for anything else.
+     */
+    public static function entry(const string& $kind, const string& $raw) : string?
+    {
+        string $v = string::from(str::trim($raw));
+        usize $slash = $v->find('/');
+        if ($kind != Actors::IP || $slash >= $v->size()) {
+            return Actors::normal($kind, $v);
+        }
+        string $ip = $v->sub(0, $slash)->clone();
+        string $prefix = $v->sub($slash + 1, $v->size() - $slash - 1)->clone();
+        array<uint8> $b = guard AddressRange::bytes($ip) else {
+            return null;
+        };
+        if ($prefix->empty() || $prefix->size() > 3) {
+            return null;
+        }
+        int64 $n = guard str::int($prefix) else {
+            return null;
+        };
+        bool $four = Actors::mapped($b);
+        int64 $most = 128;
+        if ($four) {
+            $most = 32;
+        }
+        if ($n < 0 || $n > $most) {
+            return null;
+        }
+        int64 $bits = $n;
+        if ($four) {
+            $bits = $n + 96;
+        }
+        // clear the host bits, so one range is written one way
+        usize $i = 0;
+        while ($i < 16) {
+            int64 $from = ($i as int64) * 8;
+            if ($from >= $bits) {
+                $b[$i] = 0;
+            } else if ($from + 8 > $bits) {
+                int64 $keep = $bits - $from;
+                uint32 $mask = (255 << (8 - ($keep as uint32))) & 255;
+                $b[$i] = (($b[$i] as uint32) & $mask) as uint8;
+            }
+            $i++;
+        }
+        if ($n == $most) {
+            return Actors::text($b);
+        }
+        string $net = Actors::text($b);
+        return "{$net}/{$n}";
+    }
+
+    /**
+     * Whether entry `$entry` (an actor or a range, as `entry` writes it) holds actor `$value` of
+     * kind `$kind`.
+     */
+    public static function holds(const string& $kind, const string& $entry, const string& $value) : bool
+    {
+        if ($entry == $value) {
+            return true;
+        }
+        AddressRange $r = guard Actors::range($kind, $entry) else {
+            return false;
+        };
+        return $r->holds($value);
+    }
+
+    /**
+     * The range entry `$entry` of kind `$kind` stands for; null when it is one actor.
+     */
+    public static function range(const string& $kind, const string& $entry) : AddressRange?
+    {
+        if ($kind != Actors::IP || $entry->find('/') >= $entry->size()) {
+            return null;
+        }
+        return AddressRange::parse($entry);
+    }
+
+    // whether 16 address bytes are an IPv4 address mapped into IPv6
+    private static function mapped(const array<uint8>& $b) : bool
+    {
+        usize $i = 0;
+        while ($i < 10) {
+            if ($b[$i] != 0) {
+                return false;
+            }
+            $i++;
+        }
+        return $b[10] == 255 && $b[11] == 255;
+    }
+
+    /**
+     * 16 address bytes as text: a mapped IPv4 address dotted, any other the way RFC 5952 writes
+     * IPv6 (lower case, no leading zeros, the longest run of two or more zero groups as `::`).
+     */
+    public static function text(const array<uint8>& $b) : string
+    {
+        if (Actors::mapped($b)) {
+            return "{$b[12]}.{$b[13]}.{$b[14]}.{$b[15]}";
+        }
+        array<uint32> $g = [];
+        usize $i = 0;
+        while ($i < 8) {
+            $g[] = (($b[$i * 2] as uint32) << 8) | ($b[$i * 2 + 1] as uint32);
+            $i++;
+        }
+        // the longest run of zero groups, the first of equal ones
+        int64 $best = -1;
+        int64 $bestLen = 0;
+        int64 $at = 0;
+        while ($at < 8) {
+            if ($g[$at as usize] != 0) {
+                $at++;
+                continue;
+            }
+            int64 $end = $at;
+            while ($end < 8 && $g[$end as usize] == 0) {
+                $end++;
+            }
+            if ($end - $at > $bestLen) {
+                $best = $at;
+                $bestLen = $end - $at;
+            }
+            $at = $end;
+        }
+        if ($bestLen < 2) {
+            $best = -1;
+        }
+        string $out = '';
+        int64 $k = 0;
+        while ($k < 8) {
+            if ($k == $best) {
+                $out->append('::');
+                $k = $k + $bestLen;
+                continue;
+            }
+            if (!$out->empty() && !$out->ends(':')) {
+                $out->append(':');
+            }
+            uint32 $v = $g[$k as usize];
+            $out->append("{$v:x}");
+            $k++;
+        }
+        return $out;
+    }
+}

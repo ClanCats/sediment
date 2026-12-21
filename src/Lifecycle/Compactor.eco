@@ -4,29 +4,11 @@ use std::fs;
 use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{ColumnBlock, Clock, Event};
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, StorageConfig};
 use Sediment::Native::{Compressor, Decompressor, File};
 use Sediment::Pipeline::{Coordinator, Encoder, Ids, Job};
 use Sediment::Store::{BlockHeader, Blocks, OpenSegment, SegmentPaths};
-
-/**
- * What one compaction did.
- */
-public struct Compacted
-{
-    public int64 $service;
-    public int64 $segment;
-    public array<int64> $from = [];
-    public int64 $blocksIn = 0;
-    public int64 $bytesIn = 0;
-    public int64 $blocksOut = 0;
-    public int64 $bytesOut = 0;
-
-    /**
-     * When it was swapped in, unix seconds.
-     */
-    public int64 $at = 0;
-}
+use Sediment::Logs::{SegmentsCompacted, CompactionGivenUp, CompactionsUnlisted, CompactorUnstarted, NoRoomToCompact};
 
 /**
  * Rewrites sealed segments into fewer, bigger, harder compressed blocks, on a thread of its own
@@ -46,6 +28,7 @@ public struct Compacted
 #[atomic]
 public class Compactor
 {
+    private nexus::Logger $log;
     private fs::path $data;
     private Catalog $catalog;
     private Ids $ids;
@@ -66,15 +49,16 @@ public class Compactor
     public atomic<int64> $bytesIn = atomic<int64>(0);
     public atomic<int64> $bytesOut = atomic<int64>(0);
 
-    public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const SedimentConfig& $config)
+    public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const CompactionConfig& $config, const StorageConfig& $storage, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->data = $data;
         $this->catalog = $catalog;
         $this->ids = $ids;
         $this->keeper = $keeper;
         $this->level = $config->compactLevel as int32;
         $this->blockBytes = $config->compactBlockBytes;
-        $this->segmentBytes = $config->segmentBytes;
+        $this->segmentBytes = $storage->segmentBytes;
         array<string> $hours = str::split($config->compactAt, '-')->owned();
         if ($hours->count() == 2) {
             $this->from = str::int(string(str::trim($hours[0]))) ?? -1;
@@ -104,7 +88,7 @@ public class Compactor
                 $n++;
             }
         }) else ($e) {
-            nexus::Logger::process()->warn('the compactor did not start', ['error' => $e->message()]);
+            $this->log->emit<CompactorUnstarted>($e->message());
             return;
         };
         $this->worker = $h;
@@ -153,7 +137,7 @@ public class Compactor
     public function run() : Compacted?
     {
         array<Candidate> $run = guard $this->pick() else ($e) {
-            nexus::Logger::process()->warn('segments to compact could not be listed', ['error' => "{$e}"]);
+            $this->log->emit<CompactionsUnlisted>("{$e}");
             return null;
         };
         if ($run->empty()) {
@@ -165,14 +149,14 @@ public class Compactor
         }
         // the new segment is never bigger than the old ones, which go only after the swap
         if (!$this->keeper->room($bytes)) {
-            nexus::Logger::process()->warn('no room on the disk to compact', ['bytes' => $bytes]);
+            $this->log->emit<NoRoomToCompact>($bytes);
             return null;
         }
         $done = guard $this->compact($run) else ($why) {
-            nexus::Logger::process()->warn('a compaction was given up', ['service' => $run[0]->service, 'error' => $why]);
+            $this->log->emit<CompactionGivenUp>($run[0]->service, $why);
             return null;
         };
-        nexus::Logger::process()->info('compacted', ['service' => $done->service, 'segments' => $run->count() as int64, 'into' => $done->segment, 'blocks_in' => $done->blocksIn, 'blocks_out' => $done->blocksOut, 'bytes_in' => $done->bytesIn, 'bytes_out' => $done->bytesOut]);
+        $this->log->emit<SegmentsCompacted>($done->service, $run->count() as int64, $done->segment, $done->blocksIn, $done->blocksOut, $done->bytesIn, $done->bytesOut);
         {
             $g = $this->last->lock();
             $g->value = $done;

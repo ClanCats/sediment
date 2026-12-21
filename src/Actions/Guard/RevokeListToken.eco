@@ -1,0 +1,22 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::BlocklistTokens;
+
+/**
+ * `DELETE /v1/admin/guard/tokens/{id}`: whatever fetches the list with it gets 401 from then on.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class RevokeListToken : nexus::Action
+{
+    private BlocklistTokens $tokens;
+
+    public constructor(BlocklistTokens $tokens)
+    {
+        $this->tokens = $tokens;
+    }
+
+    public function handle(nexus::Payload& $payload, string $id) : status<nexus::Problem>
+    {
+        return $this->tokens->revoke($id);
+    }
+}

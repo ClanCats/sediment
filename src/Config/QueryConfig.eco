@@ -1,0 +1,22 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * What one query may cost.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct QueryConfig
+{
+    /**
+     * The most raw bytes one query may decompress.
+     */
+    #[nexus::env: 'QUERY_MAX_BYTES']
+    public int64 $queryMaxBytes = 2147483648;
+
+    /**
+     * The longest one query may run.
+     */
+    #[nexus::env: 'QUERY_TIMEOUT']
+    public time::duration $queryTimeout = time::duration::secs(30);
+}

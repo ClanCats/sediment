@@ -1,9 +1,15 @@
 namespace Sediment::Providers;
 
-use container::Container;
 use Sediment::Actions::Ingest::Ingest;
-use Sediment::Ingest::IngestService;
+use Sediment::Catalog::Catalog;
+use Sediment::Config::LimitsConfig;
+use Sediment::Ingest::{Accepted, IngestService, Instances, Producers, Quotas, Redactor};
+use Sediment::Metrics::Metrics;
 use Sediment::Middleware::RequireProducer;
+use Sediment::Pipeline::Engine;
+use Sediment::Services::Directory;
+use Sediment::Transformers::AcceptedTransformer;
+use container::Container;
 
 /**
  * Where producers send logs.
@@ -12,8 +18,10 @@ public class IngestProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
+        $app->instance<IngestService>(IngestService($app->get<Engine>(), $app->get<Directory>(), Producers($app->get<Catalog>()), Instances($app->get<Catalog>()), Redactor($app->get<nexus::Logger>()), Quotas($app->get<Catalog>()), $app->get<Metrics>(), $app->get<LimitsConfig>(), $app->get<nexus::Logger>()));
+        $app->bindTransformer<Accepted, AcceptedTransformer>();
         $app->bind<RequireProducer>(shared: (Container $c) => RequireProducer($c->get<nexus::auth::Guards>()));
-        $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>()))
+        $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>(), $c->get<AcceptedTransformer>()))
             ->route([.post], '/v1/ingest');
     }
 }

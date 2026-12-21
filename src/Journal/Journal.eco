@@ -6,115 +6,20 @@ use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{Clock, Out};
 use Sediment::Native::{File, FileError};
-
-/**
- * Why the journal did not start.
- */
-public enum JournalError
-{
-    /**
-     * Its first file could not be opened or synced.
-     */
-    case io(FileError $e);
-
-    /**
-     * Its thread did not start.
-     */
-    case thread(string $why);
-
-    #[implicit]
-    public static function from(FileError $e) : JournalError
-    {
-        return .io($e);
-    }
-}
-
-/**
- * What became of a batch handed to the journal.
- */
-public struct Ack
-{
-    public uint64 $first = 0;
-    public uint64 $last = 0;
-
-    /**
-     * The producer sent this batch before; nothing new was stored and `first`/`last` are the seqs
-     * it got then.
-     */
-    public bool $duplicate = false;
-}
-
-/**
- * Where an ingest request waits for the journal to sync its batch.
- */
-#[atomic]
-public class Pending
-{
-    // null until the journal decides
-    private thread::mutex<result<Ack, Refusal>?> $state = thread::mutex<result<Ack, Refusal>?>(null);
-    private thread::condition $cv = thread::condition();
-
-    public function resolve(result<Ack, Refusal> $outcome) : void
-    {
-        {
-            $g = $this->state->lock();
-            $g->value = $outcome;
-        }
-        $this->cv->notify();
-    }
-
-    public function wait() : result<Ack, Refusal>
-    {
-        $g = $this->state->lock();
-        while ($g->value == null) {
-            $this->cv->wait($g);
-        }
-        result<Ack, Refusal>? $held = $g->value;
-        result<Ack, Refusal> $outcome = guard $held;
-        return $outcome;
-    }
-}
-
-public struct Submission
-{
-    public Record $record;
-    public Pending $pending;
-}
-
-public enum Refusal
-{
-    /**
-     * Too many batches wait for the journal already; retry later.
-     */
-    case busy;
-
-    /**
-     * The journal is not running (not started, stopping, or stopped by a failure).
-     */
-    case down;
-
-    /**
-     * The journal stopped, on purpose or after a failure, before the batch was durable; nothing
-     * was stored.
-     */
-    case stopped;
-
-    /**
-     * Writing or syncing the journal failed; nothing was stored.
-     */
-    case unwritten(FileError $e);
-}
+use Sediment::Logs::{BatchesUnread, BatchesUnremembered, JournalFileUnstarted, JournalWriteFailed, TornWriteKept};
 
 /**
  * The write-ahead journal: where a batch becomes durable before it is acknowledged. One thread
  * takes batches from a bounded queue, gathers whatever is waiting into one group, drops batches
  * the producer already sent (by producer and batch number), gives the rest their seqs, appends
- * them as records, syncs once for the whole group, remembers the batch numbers, and only then
- * wakes the requests. The accepted records go on to the pipeline through `forward`.
+ * them as records, syncs once for the whole group, remembers the batch numbers, hands the accepted
+ * records to the listeners (`hear`), and only then wakes the requests: whatever a listener queued
+ * is there once a request has its answer. The records then go on to the pipeline (`forward`).
  */
 #[atomic]
 public class Journal
 {
+    private nexus::Logger $log;
     private fs::path $dir;
     private Files $files;
     private Catalog $catalog;
@@ -136,12 +41,14 @@ public class Journal
     private uint64 $next = 1;
     private File? $file = null;
     private int64 $size = 0;
+    private function<void(const array<Record>&)> $hear;
     private function<void(array<Record>)> $forward;
     // where a record's body is built before it joins the group's bytes; kept between groups
     private Out $scratch = Out();
 
-    public constructor(const fs::path& $dir, Files $files, Catalog $catalog, Fault $fault, int64 $cap, time::duration $window, int64 $groupBytes, int64 $fileBytes)
+    public constructor(const fs::path& $dir, Files $files, Catalog $catalog, Fault $fault, int64 $cap, time::duration $window, int64 $groupBytes, int64 $fileBytes, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->dir = $dir;
         $this->files = $files;
         $this->catalog = $catalog;
@@ -150,17 +57,20 @@ public class Journal
         $this->window = $window;
         $this->groupBytes = $groupBytes;
         $this->fileBytes = $fileBytes;
+        $this->hear = function(const array<Record>& $rs) : void {};
         $this->forward = function(array<Record> $rs) : void {};
     }
 
     /**
-     * Starts writing to a fresh file `$index`, with the next seq `$next`; accepted records go to
-     * `$forward`, on the journal thread, in seq order.
+     * Starts writing to a fresh file `$index`, with the next seq `$next`. Each accepted group goes
+     * to `$hear` before its requests are answered, then to `$forward`, on the journal thread, in seq
+     * order. `$hear` must not wait: the requests wait for it.
      */
-    public function start(uint64 $next, int64 $index, function<void(array<Record>)> $forward) : status<JournalError>
+    public function start(uint64 $next, int64 $index, hear: function<void(const array<Record>&)> $hear, forward: function<void(array<Record>)> $forward) : status<JournalError>
     {
         $this->next = $next;
         $this->index->store($index);
+        $this->hear = $hear;
         $this->forward = $forward;
         try $this->roll($index);
         int64 $cap = $this->cap;
@@ -332,7 +242,7 @@ public class Journal
             return;
         }
         guard $this->append($out) else ($e) {
-            nexus::Logger::process()->error('the journal write failed', ['error' => "{$e}"]);
+            $this->log->emit<JournalWriteFailed>("{$e}");
             $this->next = $start;
             foreach ($fresh as $k) {
                 $this->settle();
@@ -349,15 +259,24 @@ public class Journal
         }
         $this->remember($group, $fresh, $now);
         array<Record> $accepted = arr::room<Record>($fresh->count());
+        array<Ack> $acks = arr::room<Ack>($fresh->count());
         foreach ($fresh as $k) {
             Record& $r = &$group[$k]->record;
             $this->files->note($this->index->load(), $r->service, $r->lastSeq());
-            $this->settle();
-            $group[$k]->pending->resolve(.ok(Ack($first: $r->firstSeq(), $last: $r->lastSeq())));
+            $acks[] = Ack($first: $r->firstSeq(), $last: $r->lastSeq());
             // the events move on to the pipeline instead of being copied; the group is done with them
             $moved = Record($r->service, $r->producer, $r->batch, $r->ingest);
             $moved->events->take_from($r->events);
             $accepted[] = mv $moved;
+        }
+        // the listeners (the tail, Guard) only queue: what they queued is there once a request is
+        // answered, and nothing they do waits on the pipeline
+        $this->hear($accepted);
+        usize $j = 0;
+        foreach ($fresh as $k) {
+            $this->settle();
+            $group[$k]->pending->resolve(.ok($acks[$j]));
+            $j++;
         }
         $this->forward(mv $accepted);
         if ($this->size >= $this->fileBytes) {
@@ -365,7 +284,7 @@ public class Journal
             match ($rolled) {
                 .ok => {},
                 .error($e) => {
-                    nexus::Logger::process()->error('the next journal file could not be started', ['error' => $e->message()]);
+                    $this->log->emit<JournalFileUnstarted>($e->message());
                 },
             };
         }
@@ -400,7 +319,7 @@ public class Journal
             if ($pairs > 0 && ($last || $pairs == Journal::LOOKUP)) {
                 status<CatalogError> $looked = $this->known($out, $values, $args);
                 if ($looked->failed()) {
-                    nexus::Logger::process()->warn('sent batches could not be looked up', ['error' => "{$looked->failure()}"]);
+                    $this->log->emit<BatchesUnread>("{$looked->failure()}");
                 }
                 $args = [];
                 $values = '';
@@ -452,7 +371,7 @@ public class Journal
         }
         guard Journal::keep($this->catalog, $rows) else ($e) {
             // the records are durable; recovery writes the batch numbers again from the journal
-            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 5) as int64, 'error' => "{$e}"]);
+            $this->log->emit<BatchesUnremembered>(($rows->count() / 5) as int64, "{$e}");
             return;
         };
     }
@@ -507,7 +426,7 @@ public class Journal
                     match ($c->truncate($before)) {
                         .ok => {},
                         .error($t) => {
-                            nexus::Logger::process()->warn('a torn journal write could not be cut off', ['error' => "{$t}"]);
+                            $this->log->emit<TornWriteKept>("{$t}");
                         },
                     };
                 },
@@ -532,14 +451,4 @@ public class Journal
         $this->files->open($index);
         return .ok;
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Journal::JournalError& $e) : string
-{
-    return match ($e) {
-        .io($f) => "{$f}",
-        .thread($why) => "the journal thread did not start: {$why}",
-    };
 }

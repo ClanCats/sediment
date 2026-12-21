@@ -3,33 +3,7 @@ namespace Sediment::Ingest;
 use std::thread;
 use Sediment::Codec::{Attr, Event, Value};
 use Sediment::Filter::{Filter, Level, Regex, RegexError};
-
-/**
- * Why a service's redaction rules do not compile; the admin's to fix.
- */
-public enum RuleError
-{
-    case notJson(string $why);
-    case notArray;
-    case noPattern(int64 $index);
-    case emptyPattern(int64 $index);
-    case badPattern(int64 $index, RegexError $e);
-}
-
-/**
- * One redaction rule: every match of `pattern` (POSIX extended) becomes `replace`.
- */
-public struct Rule
-{
-    public Regex $pattern;
-    public string $replace;
-}
-
-internal struct Compiled
-{
-    public string $source;
-    public array<Rule> $rules;
-}
+use Sediment::Logs::RedactionBroken;
 
 /**
  * Keeps secrets out of every event before it reaches the journal: first the service's filter
@@ -44,6 +18,12 @@ public class Redactor
     private thread::mutex<map<int64, Compiled>> $cache = thread::mutex<map<int64, Compiled>>(map<int64, Compiled>());
     private Filter $quick = Filter(.quick);
     private Filter $heavy = Filter(.heavy);
+    private nexus::Logger $log;
+
+    public constructor(nexus::Logger $log)
+    {
+        $this->log = $log;
+    }
 
     /**
      * The rules in `$json` (`[{"pattern": "...", "replace": "..."}]`), compiled; the reason when
@@ -190,23 +170,10 @@ public class Redactor
                 $rules = $compiled;
             },
             .error($e) => {
-                nexus::Logger::process()->error('the redaction rules no longer compile; nothing is redacted', ['service' => $service, 'error' => "{$e}"]);
+                $this->log->emit<RedactionBroken>($service, "{$e}");
             },
         };
         $held->value[$service] = Compiled($json, $rules);
         return $rules;
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Ingest::RuleError& $e) : string
-{
-    return match ($e) {
-        .notJson($why) => "the rules are not JSON: {$why}",
-        .notArray => 'the rules are a JSON array',
-        .noPattern($i) => "rule {$i} has no pattern",
-        .emptyPattern($i) => "rule {$i} has an empty pattern",
-        .badPattern($i, $re) => "rule {$i}: {$re}",
-    };
 }

@@ -1,0 +1,31 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * Guard's rules.
+ */
+#[carbon::migration: '20261221100000_create_guard_rules']
+public class CreateGuardRules : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('guard_rules')
+            ->id()
+            ->string('name', 100, $unique: true)
+            ->text('expr')
+            ->bigint('within_secs', $default: 0)
+            ->text('unless_expr')
+            ->string('kind', 32, $default: 'ip')
+            ->text('services')
+            ->string('mode', 16, $default: 'ban')
+            ->bigint('release_after', $nullable: true)
+            ->bool('enabled', $default: true)
+            ->text('note')
+            ->bigint('created_at')
+            ->bigint('updated_at'));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_rules');
+    }
+}

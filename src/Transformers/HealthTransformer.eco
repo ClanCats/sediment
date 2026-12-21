@@ -1,0 +1,15 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::{Alive, AliveMapping};
+
+/**
+ * What `/v1/health` answers.
+ */
+#[atomic]
+public class HealthTransformer : nexus::rest::Transformer<Alive>, AliveMapping
+{
+    public function name() : string
+    {
+        return 'health';
+    }
+}

@@ -41,7 +41,7 @@ Each block in a segment carries its own header and checksum, so a segment file d
 
 ### Publishing: the catalog
 
-Finally, the block is published in the **catalog**, an SQLite database (`catalog.sqlite`) that knows every block: its service, its time range, its sequence numbers, its size and its Bloom filter. The catalog also holds users, tokens and service settings.
+Finally, the block is published in the **catalog**, an SQLite database (`catalog.sqlite`) that knows every block: its service, its time range, its sequence numbers, its size and its Bloom filter. The catalog also holds service settings. Users, tokens and OAuth grants live beside it, in the app's database (`app.sqlite`).
 
 Once a block is published, the journal entries it came from are no longer needed, and their files are deleted. We've now traced the whole write path: **journal for safety, blocks for size, segments for storage, catalog for finding things.**
 
@@ -67,21 +67,22 @@ Everything above lives in one folder, `SEDIMENT_DATA` (`/var/lib/sediment` on a 
 
 | Path | What it holds |
 |---|---|
-| `catalog.sqlite` | Users, services, tokens, producers' batch numbers, segments, blocks and statistics. |
+| `catalog.sqlite` | Services, producers' batch numbers, segments, blocks and statistics. |
 | `catalog.snapshot.sqlite` | A copy of the catalog, taken at every start and once a day (`SEDIMENT_SNAPSHOT_EVERY`). |
 | `catalog.broken-<ns>.sqlite` | A catalog that a rebuild replaced, kept for you to inspect. Delete it when you are done. |
 | `journal/*.wal` | Accepted batches that are not yet in a published block. Deleted as soon as they are. |
 | `segments/<service>/<id>.seg` | The archive: a header, then self-describing, checksummed blocks. |
 | `segments/<service>/service.json` | The service's name and settings, rewritten on every change. |
+| `app.sqlite` | The app's database: users, every token (password and token hashes), OAuth clients and grants, [Guard](./guard.md)'s rules, actors, statistics, strikes, bans and allow list, and the [metrics](./metrics.md) with their counts, the events they point to, their learned rates and episodes. Not part of the catalog, so a rebuild leaves it alone. Elsewhere when `NEXUS_DATABASE_URL` says so. |
 | `secret.key` | Signs browser sessions. Made at the first start unless `NEXUS_AUTH_KEY` is set. |
 | `LOCK` | Held by the running server, so two servers never share one folder. |
 
 ::: warning Guard the catalog like the logs
-The catalog, its snapshot, `secret.key` and every backup contain password and token hashes. Keep them as private as the logs themselves.
+`app.sqlite`, `secret.key` and every backup contain password and token hashes. Keep them as private as the logs themselves.
 :::
 
 ## When the catalog breaks
 
-Here is the reassuring part we promised. Because every segment describes itself, the catalog can always be rebuilt from the segment files. If the catalog is missing, will not open, fails SQLite's own check, or is missing blocks that the segments hold, `serve` notices at start and rebuilds it before it takes any traffic. Users, tokens and services come from the old catalog where it still reads, otherwise from the snapshot, and service names also from each `service.json`.
+Here is the reassuring part we promised. Because every segment describes itself, the catalog can always be rebuilt from the segment files. If the catalog is missing, will not open, fails SQLite's own check, or is missing blocks that the segments hold, `serve` notices at start and rebuilds it before it takes any traffic. Services come from the old catalog where it still reads, otherwise from the snapshot, and service names also from each `service.json`. Users and tokens are in `app.sqlite`, which a rebuild never touches.
 
 A rebuild never deletes a segment that holds a block. You may also run it by hand with the server stopped: `sediment rebuild-catalog`. [When something goes wrong](./troubleshooting.md) walks through it.

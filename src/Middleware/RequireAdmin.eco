@@ -1,0 +1,21 @@
+namespace Sediment::Middleware;
+
+use Sediment::Types::Caller;
+
+/**
+ * Lets through only admins; after `RequireUser`.
+ */
+#[atomic]
+public class RequireAdmin : nexus::Middleware
+{
+    public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
+    {
+        $c = guard $payload->state<Caller>() else {
+            return $payload->fail(.unauthorized('sign in first'));
+        };
+        if (!$c->admin()) {
+            return $payload->fail(.forbidden('only an admin may do this'));
+        }
+        return $next->run($payload);
+    }
+}

@@ -1,0 +1,43 @@
+namespace Sediment::Tools;
+
+use Sediment::Services::RuleService;
+use Sediment::DB::Model::Rule;
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::ServicesArgs;
+use Sediment::Transformers::RuleTransformer;
+use Sediment::Transformers::Documents;
+
+/**
+ * Guard's rules, by name, one table row each: what each looks for (`when`), its window in
+ * seconds, what it never counts (`unless`), whether it bans or only watches, and how long a ban it
+ * makes lasts after the last strike (seconds; empty never ends). Admins only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListGuardRulesTool : nexus::mcp::Tool
+{
+    private RuleService $rules;
+    private RuleTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(RuleService $rules, RuleTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->rules = $rules;
+    }
+
+    public function handle(nexus::Payload& $payload, ServicesArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        array<Rule> $all = try $this->rules->all();
+        json::Value $rows = Documents::many<Rule>($this->transformer, $all, $this->network);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json(json::object(['rules' => $rows])));
+        }
+        string $notes = '';
+        if ($rows->count() == 0) {
+            $notes = "no rules yet: try one with test_guard_rule first\n";
+        }
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'rules', Guarded::dated($rows), Views::RULE, $in->fields, Shaper(Shaped::CLIP), $none, $none, $notes, 'name a field in fields to get it whole'));
+    }
+}

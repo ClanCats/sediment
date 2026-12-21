@@ -1,0 +1,24 @@
+namespace Sediment::Meter;
+
+/**
+ * Why a metric did not learn its rate.
+ */
+public enum TrainError
+{
+    case notFound(int64 $id);
+    case catching;
+    case forecast(ForecastError $e);
+    case store(string $why);
+}
+
+namespace str;
+
+public function from(const Sediment::Meter::TrainError& $e) : string
+{
+    return match ($e) {
+        .notFound($id) => "there is no metric {$id}",
+        .catching => 'it is still counting the stored events; it learns once it caught up',
+        .forecast($f) => "{$f}",
+        .store($why) => "its counts could not be read or its rate kept: {$why}",
+    };
+}

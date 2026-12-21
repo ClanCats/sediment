@@ -1,0 +1,149 @@
+namespace Sediment::Services;
+
+use std::time;
+use nexus::auth::carbon::{AuthToken, AuthTokenRepository, AuthTokenTable, CarbonTokens};
+use Sediment::Auth::{Subject, SubjectKind};
+
+/**
+ * Every token sediment issued, as nexus-auth keeps them in the app's database (`auth_tokens`):
+ * the browsers signed in (`web`), personal tokens for MCP and scripts, list tokens, and the
+ * producers' ingest tokens. Adds to nexus-auth's store what sediment's lists and clean-ups need.
+ */
+public class TokenService
+{
+    private carbon::Session $session;
+    private CarbonTokens $store;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->session = $session;
+        $this->store = CarbonTokens($session);
+    }
+
+    public function find(const string& $id) : result<nexus::auth::StoredToken?, nexus::Problem>
+    {
+        return $this->store->find($id);
+    }
+
+    public function create(const nexus::auth::StoredToken& $token) : status<nexus::Problem>
+    {
+        return $this->store->create($token);
+    }
+
+    public function remove(const string& $id) : status<nexus::Problem>
+    {
+        return $this->store->remove($id);
+    }
+
+    /**
+     * Removes every token of `$subject`.
+     */
+    public function removeAll(const string& $subject) : status<nexus::Problem>
+    {
+        return $this->store->removeAll($subject);
+    }
+
+    public function prune(time::timestamp $now) : result<uint64, nexus::Problem>
+    {
+        return $this->store->prune($now);
+    }
+
+    /**
+     * Every token, newest first.
+     */
+    public function list() : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        AuthTokenRepository $repo = try $this->repo();
+        array<AuthToken> $rows = try $repo->find()->readonly()->order(desc: AuthTokenTable::$createdAt)->order(desc: AuthTokenTable::$id)->get();
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($rows as const &$r) {
+            $out[] = $r->stored();
+        }
+        return .ok($out);
+    }
+
+    /**
+     * A new token for `$subject` named `$name`, holding `$scopes`, that never expires; its text,
+     * which is shown only now.
+     */
+    public function issue(const string& $subject, const string& $name, const array<string>& $scopes) : result<string, nexus::Problem>
+    {
+        $t = nexus::auth::Token(fresh: Users::PREFIX);
+        $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: $subject, $name: $name, $scopes: $scopes, $createdAt: time::timestamp::now());
+        try $this->create($stored);
+        return .ok($t->text());
+    }
+
+    /**
+     * Every token whose subject is of kind `$kind`, newest first.
+     */
+    public function of(kind: SubjectKind $kind) : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->list();
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($all as const &$t) {
+            if (Subject::parse($t->subject)->kind() == $kind) {
+                $out[] = $t;
+            }
+        }
+        return .ok($out);
+    }
+
+    /**
+     * Removes token `$id` when its subject is of kind `$kind`, and answers what it was; any other
+     * token is not found here, as `$what` (`ingest token`).
+     */
+    public function revoke(const string& $id, kind: SubjectKind $kind, what: const string& $what) : result<nexus::auth::StoredToken, nexus::Problem>
+    {
+        nexus::auth::StoredToken $t = try $this->held($id, $what);
+        if (Subject::parse($t->subject)->kind() != $kind) {
+            return .error(.notFound("{$what} {$id}"));
+        }
+        try $this->remove($id);
+        return .ok($t);
+    }
+
+    /**
+     * Removes token `$id` when it is `$subject`'s, and answers what it was; another subject's
+     * token is not found here, as `$what`.
+     */
+    public function revoke(const string& $id, subject: const string& $subject, what: const string& $what) : result<nexus::auth::StoredToken, nexus::Problem>
+    {
+        nexus::auth::StoredToken $t = try $this->held($id, $what);
+        if ($t->subject != $subject) {
+            return .error(.notFound("{$what} {$id}"));
+        }
+        try $this->remove($id);
+        return .ok($t);
+    }
+
+    /**
+     * The tokens of `$subject`, newest first.
+     */
+    public function of(const string& $subject) : result<array<nexus::auth::StoredToken>, nexus::Problem>
+    {
+        AuthTokenRepository $repo = try $this->repo();
+        array<AuthToken> $rows = try $repo->find()->readonly()->where(AuthTokenTable::$subject == $subject)->order(desc: AuthTokenTable::$createdAt)->order(desc: AuthTokenTable::$id)->get();
+        array<nexus::auth::StoredToken> $out = [];
+        foreach ($rows as const &$r) {
+            $out[] = $r->stored();
+        }
+        return .ok($out);
+    }
+
+    // token `$id`, or not found as `$what`
+    private function held(const string& $id, const string& $what) : result<nexus::auth::StoredToken, nexus::Problem>
+    {
+        nexus::auth::StoredToken? $found = try $this->find($id);
+        nexus::auth::StoredToken $t = guard $found else {
+            return .error(.notFound("{$what} {$id}"));
+        };
+        return .ok($t);
+    }
+
+    private function repo() : result<AuthTokenRepository, nexus::Problem>
+    {
+        AuthTokenRepository $repo = try $this->session->repo<AuthTokenRepository>();
+        return .ok($repo);
+    }
+}

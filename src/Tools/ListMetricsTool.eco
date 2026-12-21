@@ -1,0 +1,42 @@
+namespace Sediment::Tools;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::MetricsArgs;
+use Sediment::Services::MetricService;
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Transformers::{Documents, MetricTransformer};
+use Sediment::Types::Caller;
+
+/**
+ * The metrics you may see, one table row each: what each counts (`when`, of `services`; all when empty) and how its rate stands now: `state` (`normal`, `abnormal`, `learning` until it learned a rate from a week of hours, `catching_up` while it counts the stored events, `disabled`), and over its window `actual` events against `expected`, `ratio` and `change` (`+300%`), `z` deviations away. metric_series plots one, metric_events lists what it matched.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListMetricsTool : nexus::mcp::Tool
+{
+    private MetricService $metrics;
+    private MetricTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(MetricService $metrics, MetricTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, MetricsArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        array<Metric> $all = try $this->metrics->all($c);
+        json::Value $rows = Documents::many<Metric>($this->transformer, $all, $this->network);
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json(json::object(['metrics' => $rows])));
+        }
+        string $notes = '';
+        if ($rows->count() == 0) {
+            $notes = "no metrics yet: an admin defines one with define_metric\n";
+        }
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'metrics', Metered::flat($rows), Views::METRIC, $in->fields, Shaper(Shaped::CLIP), $none, $none, $notes, 'name a field in fields to get it whole'));
+    }
+}

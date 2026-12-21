@@ -1,27 +1,32 @@
 namespace Sediment;
 
 use std::fs;
-use container::Container;
-use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
-use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
-use Sediment::Intake::LineIntake;
+use Sediment::Config::{CompactionConfig, FaultConfig, IntakeConfig, JournalConfig, LimitsConfig, SedimentConfig, SelfLogConfig, StorageConfig, TailConfig};
+use Sediment::Ingest::IngestService;
+use Sediment::Intake::{LineIntake, SelfLog};
 use Sediment::Pipeline::Engine;
-use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
-use Sediment::Services::{Directory, Keys, Users};
+
+use Sediment::Providers::{AuthProvider, EventsProvider, GuardProvider, IngestProvider, KeysProvider, MetricsProvider, ServicesProvider, StatsProvider, SystemProvider, UsersProvider, WebProvider};
+use Sediment::Services::Directory;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
+use Sediment::Commands::{BackupCommand, BenchCommand, CheckCommand, RebuildCommand, RestoreCommand};
+use container::Container;
+use Sediment::Logs::CatalogBroken;
 
 /**
- * sediment as an extension: it opens the catalog in the data folder, keeps tokens there, and
- * registers the providers. Under `serve` it starts the engine (recovery first, then the write
- * path) and, with `SEDIMENT_INTAKE`, the line intake, and stops both when the server drains.
+ * sediment as an extension: it opens the catalog in the data folder, builds what the whole app
+ * shares (the engine, the query readers, the live tail, the metrics) and registers the providers,
+ * one per resource. Under `serve` it starts the engine (recovery first, then the write
+ * path), with `SEDIMENT_INTAKE` the line intake, and with `SEDIMENT_SELF_LOG` the self log, which
+ * stores sediment's own log in a service of its own, and stops them when the server drains.
  */
 public class App : nexus::Extension
 {
     private LineIntake? $intake = null;
+    private SelfLog? $self = null;
 
     public function name() : string
     {
@@ -30,7 +35,7 @@ public class App : nexus::Extension
 
     public function providers() : array<nexus::Provider>
     {
-        array<nexus::Provider> $all = [SystemProvider(), IngestProvider(), QueryProvider(), AdminProvider(), McpProvider(), WebProvider()];
+        array<nexus::Provider> $all = [SystemProvider(), AuthProvider(), UsersProvider(), KeysProvider(), ServicesProvider(), EventsProvider(), StatsProvider(), IngestProvider(), GuardProvider(), MetricsProvider(), WebProvider()];
         return $all;
     }
 
@@ -45,44 +50,38 @@ public class App : nexus::Extension
             return .error(.extension('sediment', "{$e}"));
         };
         if (!$catalog->broken()->empty()) {
-            nexus::Logger::process()->error('the catalog did not open: serve rebuilds it, or run rebuild-catalog', ['error' => $catalog->broken()]);
+            $app->get<nexus::Logger>()->emit<CatalogBroken>($catalog->broken());
         }
-        $tokens = CatalogTokens($catalog);
-        $directory = Directory($catalog, $data);
+        carbon::DB $db = $s->get<carbon::DB>();
+        // users, tokens and OAuth that a catalog of an older sediment still holds move to the
+        // app's database, once
+        guard Sediment::DB::Upgrade::fromCatalog($catalog, $data, $db, $app->get<nexus::Logger>()) else ($e) {
+            return .error(.extension('sediment', "the users, tokens and OAuth grants of the catalog did not move to the app's database: {$e}"));
+        };
+        $directory = Directory($catalog, $data, $app->get<nexus::Logger>());
         $s->bind<Catalog>(put: $catalog);
-        $s->bind<CatalogTokens>(put: $tokens);
-        $s->alias<nexus::auth::TokenStore, CatalogTokens>();
-        $s->bind<CatalogOAuth>(put: CatalogOAuth($catalog));
-        $s->alias<nexus::oauth::OAuthStore, CatalogOAuth>();
-        $s->bind<nexus::auth::MemorySessions>(put: nexus::auth::MemorySessions());
-        $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
         $s->bind<Directory>(put: $directory);
-        $s->bind<Keys>(put: Keys($directory, $tokens));
         // the queries reading blocks, which retired segments' files wait for
         $readers = Readers();
         $s->bind<Readers>(put: $readers);
-        $engine = Engine($config, $catalog, $readers);
+        $engine = Engine($config, $app->get<StorageConfig>(), $app->get<JournalConfig>(), $app->get<CompactionConfig>(), $app->get<LimitsConfig>(), $app->get<FaultConfig>(), $catalog, $readers, $app->get<nexus::Logger>());
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
-        $tail = TailFeed($directory, $config->tailBytes);
+        $tail = TailFeed($directory, $app->get<TailConfig>()->tailBytes);
         $engine->listen(function[$tail](const array<Sediment::Journal::Record>& $rs) : void {
             $tail->take($rs);
         });
         $s->bind<TailFeed>(put: $tail);
         $metrics = Metrics();
         $s->bind<Metrics>(put: $metrics);
-        $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
-        $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
         // still nexus's own default: NEXUS_HTTP_MAX_BODY said nothing
-        if ($http->maxBody == nexus::http::HttpConfig()->maxBody && $config->maxBatch > 0) {
-            $http->maxBody = $config->maxBatch as uint64;
+        LimitsConfig $limits = $app->get<LimitsConfig>();
+        if ($http->maxBody == nexus::http::HttpConfig()->maxBody && $limits->maxBatch > 0) {
+            $http->maxBody = $limits->maxBatch as uint64;
             $s->replace<nexus::http::HttpConfig>(put: $http);
         }
-        $app->bind<Users>(shared: function(Container $c) : Users {
-            return Users($c->get<Catalog>(), $c->get<CatalogTokens>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>());
-        });
         foreach ($this->providers() as const &$p) {
             $app->register($p);
         }
@@ -92,13 +91,30 @@ public class App : nexus::Extension
     public function start(nexus::Kernel $kernel, const nexus::Serve& $options) : status<nexus::BootError>
     {
         Engine $engine = $kernel->services->get<Engine>();
+        // tapped before the engine starts, so what recovery logs is kept until the journal takes it
+        SelfLogConfig $own = $kernel->services->get<SelfLogConfig>();
+        if (!$own->selfLog->empty()) {
+            if (!Directory::valid($own->selfLog)) {
+                return .error(.extension('sediment', "SEDIMENT_SELF_LOG '{$own->selfLog}' cannot name a service: use 1 to 64 of a-z, 0-9, '.', '-' and '_'"));
+            }
+            nexus::log::Level $least = guard nexus::log::Level::parse($own->selfLogLevel) else {
+                return .error(.extension('sediment', "SEDIMENT_SELF_LOG_LEVEL '{$own->selfLogLevel}' is none of trace, debug, info, warn and error"));
+            };
+            $sink = SelfLog($least, $kernel->log->untapped());
+            $kernel->log->tap($sink);
+            $this->self = $sink;
+        }
         guard $engine->start() else ($e) {
             return .error(.extension('sediment', "{$e}"));
         };
+        if ($this->self != null) {
+            SelfLog $tapped = guard $this->self;
+            $this->own($kernel, $tapped, $own->selfLog);
+        }
         $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
-        SedimentConfig $config = $kernel->services->get<SedimentConfig>();
+        IntakeConfig $config = $kernel->services->get<IntakeConfig>();
         if (!$config->intake->empty()) {
-            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<Keys>(), $kernel->log, $config->maxEvent, $config->intakeConns);
+            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<carbon::DB>(), $kernel->log, $kernel->services->get<LimitsConfig>()->maxEvent, $config->intakeConns);
             guard $intake->start($config->intake) else ($e) {
                 return .error(.extension('sediment', $e));
             };
@@ -113,21 +129,46 @@ public class App : nexus::Extension
         // producers on the line intake first: what they still send goes into the journal
         $this->intake?->stop();
         $this->intake = null;
+        // then sediment's own log, while the journal still takes it
+        $this->self?->stop();
         $kernel->services->get<TailFeed>()->close();
         $kernel->services->get<Engine>()->stop();
         // the query readers last: nothing reads blocks any more
         $kernel->services->get<Sediment::Query::Search>()->close();
     }
 
+    /**
+     * Starts self log `$self` into service `$name`, made when missing. When it cannot be, the self
+     * log stays off and sediment serves anyway: its log still goes to stdout or stderr.
+     */
+    private function own(nexus::Kernel $kernel, SelfLog $self, const string& $name) : void
+    {
+        nexus::Logger $log = $kernel->log->untapped();
+        $service = guard $kernel->services->get<Directory>()->ensure($name) else ($e) {
+            $self->stop();
+            $log->warn('sediment: self log is off', ['service' => $name, 'error' => "{$e}"]);
+            return;
+        };
+        guard $self->start($kernel->services->get<IngestService>(), $service->id) else ($e) {
+            $self->stop();
+            $log->warn('sediment: self log is off', ['service' => $name, 'error' => $e]);
+            return;
+        };
+    }
+
     public function commands(nexus::Commands& $cmds) : void
     {
         nexus::App::commands($cmds, $this->providers());
-        $cmds->add(Sediment::Commands::UserCreate());
-        $cmds->add(Sediment::Commands::TokenCreate());
-        $cmds->add(Sediment::Commands::CheckCommand());
-        $cmds->add(Sediment::Commands::RebuildCommand());
-        $cmds->add(Sediment::Commands::BenchCommand());
-        $cmds->add(Sediment::Commands::BackupCommand());
-        $cmds->add(Sediment::Commands::RestoreCommand());
+        // the data folder as a whole
+        $cmds->bindCommand<CheckCommand>((Container $c) => CheckCommand($c->get<Catalog>(), $c->get<SedimentConfig>()))
+            ->name('check');
+        $cmds->bindCommand<RebuildCommand>((Container $c) => RebuildCommand($c->get<Catalog>(), $c->get<SedimentConfig>()))
+            ->name('rebuild-catalog');
+        $cmds->bindCommand<BenchCommand>((Container $c) => BenchCommand($c->get<Catalog>(), $c->get<Directory>()))
+            ->name('bench');
+        $cmds->bindCommand<BackupCommand>((Container $c) => BackupCommand($c->get<Catalog>(), $c->get<SedimentConfig>(), $c->get<nexus::carbon::DatabaseConfig>()))
+            ->name('backup');
+        // never boots the app: it fills a data folder no server has opened yet
+        $cmds->add(RestoreCommand());
     }
 }

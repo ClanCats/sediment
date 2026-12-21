@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The thread that writes, catches up, scores and prunes the metrics on the clock did not start.
+ */
+#[nexus::log: { level: "error", message: "the metrics' clock did not start" }]
+public struct MeterClockUnstarted
+{
+    public string $error;
+}

@@ -1,0 +1,41 @@
+namespace Sediment::Meter;
+
+use Sediment::Codec::Event;
+use Sediment::Expr::Program;
+
+/**
+ * One enabled metric as the classifier runs it: its compiled expression, at which generation, the
+ * ids of the services it counts (or `every` service), and whether it keeps the sequence numbers of
+ * what it matched.
+ */
+public struct Watch
+{
+    public int64 $metricId;
+    public int64 $generation;
+    public string $name;
+    public bool $every = false;
+    public array<int64> $services = [];
+    public bool $keepHits = true;
+    public Program $program;
+
+    public const function covers(int64 $service) : bool
+    {
+        if ($this->every) {
+            return true;
+        }
+        foreach ($this->services as $s) {
+            if ($s == $service) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether `$e`, of the service named `$service`, is one of the metric's events.
+     */
+    public const function matches(const Event& $e, const string& $service) : bool
+    {
+        return $this->program->test($this->program->root, $e, $service);
+    }
+}

@@ -1,0 +1,28 @@
+namespace Sediment::Native;
+
+/**
+ * A zstd compression context for one thread that compresses block after block: zstd's tables are
+ * allocated once, not for every block. The output is the same as `Zstd::compress`'s. Never shared
+ * between threads.
+ */
+public class Compressor
+{
+    private ptr<ZstdCCtx> $ctx;
+
+    public constructor()
+    {
+        $this->ctx = sed_zstd_cctx_new();
+    }
+
+    destructor()
+    {
+        if ($this->ctx != null) {
+            sed_zstd_cctx_free($this->ctx);
+        }
+    }
+
+    public function compress(const string& $raw, int32 $level) : result<string, ZstdError>
+    {
+        return Zstd::pack($this->ctx, $raw, $level);
+    }
+}

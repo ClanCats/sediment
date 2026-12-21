@@ -1,0 +1,18 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * Bytes in use out of a total: the file system's, or sediment's own against `DISK_BUDGET`.
+ */
+public struct Usage
+{
+    public int64 $used;
+    public int64 $total;
+
+    /**
+     * Whether it is at or over `$percent` of the total.
+     */
+    public const function over(int64 $percent) : bool
+    {
+        return $this->total > 0 && $this->used * 100 >= $percent * $this->total;
+    }
+}

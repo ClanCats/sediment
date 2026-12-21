@@ -1,0 +1,19 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a service; only what `changes` gives changes.
+ */
+#[nexus::input]
+public struct ServiceChangeArgs
+{
+    /**
+     * The service's name (list_services).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $name;
+
+    /**
+     * What to change: `retention_days`, `quota_bytes_day`, `filter`, `redact`, `actor_attr` or `actor_kind`.
+     */
+    public ServiceChange $changes = ServiceChange();
+}

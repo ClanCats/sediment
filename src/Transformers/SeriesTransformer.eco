@@ -1,0 +1,64 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::{Bucket, Series};
+
+/**
+ * A metric's series: its resolution, its window (unix seconds), the service it is of (empty: all),
+ * when the rate it is judged by was learned (0: not yet), and its buckets, each `t`, `n` and, once a
+ * rate is learned, `expected` with the band `low` to `high`.
+ */
+#[atomic]
+public class SeriesTransformer : nexus::rest::Transformer<Series>
+{
+    public function name() : string
+    {
+        return 'series';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const Series& $s, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('metric', $s->metricId);
+        $item->text('res', $s->res->name());
+        $item->int('step', $s->res->secs());
+        $item->int('from', $s->from);
+        $item->int('to', $s->to);
+        $item->text('service', $s->service);
+        $item->int('trained_at', $s->trainedAt);
+        json::Value $buckets = json::arr();
+        foreach ($s->buckets as const &$b) {
+            $buckets[] = SeriesTransformer::bucket($b);
+        }
+        $item->value('buckets', $buckets);
+    }
+
+    public static function bucket(const Bucket& $b) : json::Value
+    {
+        json::Value $o = json::object();
+        $o['t'] = $b->t;
+        $o['n'] = $b->n;
+        if ($b->expects) {
+            $o['expected'] = json::Value::float(SeriesTransformer::round($b->expected));
+            $o['low'] = json::Value::float(SeriesTransformer::round($b->low));
+            $o['high'] = json::Value::float(SeriesTransformer::round($b->high));
+        }
+        return $o;
+    }
+
+    // three decimals are plenty for an expected count
+    public static function round(float64 $v) : float64
+    {
+        return std::math::round($v * 1000.0) / 1000.0;
+    }
+}

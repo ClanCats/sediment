@@ -1,0 +1,19 @@
+namespace Sediment::Types;
+
+/**
+ * How a metric's rate stands right now, as the meter last judged it: `learning` until it learned
+ * a rate, `catching_up` while it still reads the stored events, `disabled`, and otherwise `normal`
+ * or `abnormal`. Over the last `window` minutes it counted `actual` events where it expected
+ * `expected` (`ratio` times as many, `z` deviations away). Judged at `at` (unix seconds).
+ */
+public struct MetricScore
+{
+    public string $state = 'learning';
+    public int64 $actual = 0;
+    public float64 $expected = 0.0;
+    public float64 $ratio = 0.0;
+    public float64 $z = 0.0;
+    public int64 $window = 0;
+    public int64 $at = 0;
+    public int64 $trainedAt = 0;
+}

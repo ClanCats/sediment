@@ -1,0 +1,14 @@
+namespace Sediment::Logs;
+
+/**
+ * The start replayed the journal: what it replayed, the bytes of a torn tail it cut, the next seq
+ * and the journal files.
+ */
+#[nexus::log: { level: "info", message: "recovered" }]
+public struct JournalReplayed
+{
+    public int64 $replayed;
+    public int64 $cutBytes;
+    public int64 $nextSeq;
+    public int64 $journalFiles;
+}

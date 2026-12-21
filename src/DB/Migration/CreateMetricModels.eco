@@ -1,0 +1,30 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The rate each metric learned: the network's weights and what it needs to read them.
+ */
+#[carbon::migration: '20261222090400_create_metric_models']
+public class CreateMetricModels : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metric_models')
+            ->id()
+            ->bigint('metric_id')
+            ->bigint('generation')
+            ->bigint('trained_at')
+            ->bigint('from_t')
+            ->bigint('to_t')
+            ->bigint('samples')
+            ->bytes('weights')
+            ->text('scaler')
+            ->double('sigma', $default: 0.0)
+            ->double('holdout_mae', $default: 0.0)
+            ->unique(['metric_id']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metric_models');
+    }
+}

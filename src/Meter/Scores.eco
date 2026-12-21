@@ -1,0 +1,64 @@
+namespace Sediment::Meter;
+
+use std::thread;
+use Sediment::Types::MetricScore;
+
+/**
+ * How each metric's rate stands, as the meter last judged it, and which metrics are still reading
+ * the store to catch up: what the API and the tools show beside each metric. Shared by every
+ * thread.
+ */
+#[atomic]
+public class Scores
+{
+    private thread::mutex<map<int64, MetricScore>> $scores = thread::mutex<map<int64, MetricScore>>(map<int64, MetricScore>());
+    private thread::mutex<map<int64, bool>> $catching = thread::mutex<map<int64, bool>>(map<int64, bool>());
+
+    /**
+     * Metric `$id`'s score; a `learning` one before the meter judged it.
+     */
+    public const function of(int64 $id) : MetricScore
+    {
+        MetricScore $out = MetricScore();
+        {
+            $g = $this->scores->lock();
+            if ($g->value->has($id)) {
+                $out = $g->value->get($id);
+            }
+        }
+        if ($this->behind($id)) {
+            $out->state = 'catching_up';
+        }
+        return $out;
+    }
+
+    public function put(int64 $id, const MetricScore& $score) : void
+    {
+        $g = $this->scores->lock();
+        $g->value[$id] = $score;
+    }
+
+    public function forget(int64 $id) : void
+    {
+        $g = $this->scores->lock();
+        $g->value->remove($id);
+    }
+
+    /**
+     * Whether metric `$id` is still reading the store for some service.
+     */
+    public const function behind(int64 $id) : bool
+    {
+        $g = $this->catching->lock();
+        return $g->value->has($id);
+    }
+
+    /**
+     * The metrics reading the store right now.
+     */
+    public function catching(map<int64, bool> $ids) : void
+    {
+        $g = $this->catching->lock();
+        $g->value = $ids;
+    }
+}

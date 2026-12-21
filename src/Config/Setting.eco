@@ -1,0 +1,81 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * One setting sediment runs with, as the admin page shows it: a `SEDIMENT_*` variable of a config
+ * struct in this folder, keyed by its name after the prefix in lower case (`BLOCK_BYTES` is
+ * `block_bytes`), a duration in milliseconds under a key ending in `_ms` (`flush_age_ms`).
+ */
+public struct Setting
+{
+    public const string PREFIX = 'SEDIMENT_';
+
+    public string $key;
+    public SettingValue $value;
+
+    /**
+     * Every setting the config structs in this folder read, from the list `nexus gen` writes for
+     * them, with the value `$env` gives it or its default: what the server runs with. Secrets are
+     * left out, and so is any variable whose name says it holds one.
+     */
+    public static function all(const nexus::Env& $env) : array<Setting>
+    {
+        array<Setting> $out = [];
+        foreach (attr::of<nexus::EnvTable>('nexus::envs') as const &$table) {
+            function<array<nexus::EnvVar>()> $list = $table->call;
+            array<nexus::EnvVar> $vars = $list();
+            foreach ($vars as const &$v) {
+                if (!$v->owner->starts('Sediment::Config::') || !$v->name->starts(Setting::PREFIX) || Setting::secret($v)) {
+                    continue;
+                }
+                string $text = $env->get($v->name) ?? $v->fallback;
+                string $key = str::lower(string($v->name->sub(Setting::PREFIX->size(), $v->name->size() - Setting::PREFIX->size())));
+                $out[] = Setting::of($key, $v->type, $text);
+            }
+        }
+        return $out;
+    }
+
+    // `$text` read as a `$type` (as nexus::EnvVar names it)
+    private static function of(const string& $key, const string& $type, const string& $text) : Setting
+    {
+        string $t = string(str::trim($text));
+        if ($type == 'duration') {
+            time::duration? $d = nexus::Settings::span($t);
+            if ($d != null) {
+                time::duration $span = guard $d;
+                return Setting("{$key}_ms", .number($span->as_millis()));
+            }
+            return Setting($key, .text($text));
+        }
+        if ($type == 'int64' || $type == 'int32' || $type == 'uint16' || $type == 'uint32' || $type == 'uint64') {
+            int64? $n = str::int($t);
+            if ($n != null) {
+                return Setting($key, .number($n ?? 0));
+            }
+            return Setting($key, .text($text));
+        }
+        if ($type == 'bool') {
+            string $l = str::lower($t);
+            return Setting($key, .flag($l == 'true' || $l == '1' || $l == 'yes' || $l == 'on'));
+        }
+        return Setting($key, .text($text));
+    }
+
+    // a variable marked secret, or one whose name says it holds a secret, a key or a URL that may
+    // carry credentials, whatever its config forgot to mark
+    private static function secret(const nexus::EnvVar& $v) : bool
+    {
+        if ($v->secret) {
+            return true;
+        }
+        array<string> $words = ['SECRET', 'TOKEN', 'PASSWORD', 'KEY', 'URL', 'CREDENTIAL'];
+        foreach ($words as const &$w) {
+            if ($v->name->contains($w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

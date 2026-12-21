@@ -1,0 +1,277 @@
+namespace Sediment::Guard;
+
+use Sediment::Codec::{Clock, Event};
+use Sediment::Expr::{Docs, Fields, Program};
+
+/**
+ * Decides when a rule strikes, event by event, as Guard sees them or as a dry run replays them.
+ * A rule without `count` or `seen` strikes on an event that matches it, at most once a minute per
+ * actor. One with them counts each actor's matching events in a sliding window of `within`,
+ * estimated from two fixed windows (constant memory, whatever the threshold), and strikes once its
+ * condition holds; the actor's counts for that rule then start again, so the next strike needs
+ * events of its own. Not shared between threads.
+ */
+public class Judge
+{
+    /**
+     * How many events each signal keeps from the start and from the end of what it counted.
+     */
+    public const usize SAMPLES = 3;
+
+    /**
+     * The least time between two strikes of one rule without a window for one actor, in
+     * nanoseconds: a scanner sending a hundred bad requests a second makes one strike a minute,
+     * and keeps its ban from being released all the same.
+     */
+    public const int64 GAP = 60000000000;
+
+    private int64 $most;
+    private map<string, Track> $tracks = map<string, Track>();
+    private map<string, int64> $struck = map<string, int64>();
+
+    public constructor(int64 $most)
+    {
+        $this->most = $most;
+        if ($this->most < 1000) {
+            $this->most = 1000;
+        }
+    }
+
+    // whether rule `$c`'s `unless` excuses `$e`
+    private static function excused(const Compiled& $c, const Event& $e, const string& $service, Docs& $docs) : bool
+    {
+        return ($c->unless?->matches($e, $service, $docs)) ?? false;
+    }
+
+    /**
+     * Event `$e` of actor `$value` (kind `$kind`, named by attribute `$attr` in service `$service`)
+     * seen by rule `$c`: the strike it makes, if it makes one.
+     */
+    public function see(const Compiled& $c, const string& $service, const string& $attr, const string& $kind, const string& $value, const Event& $e) : Verdict?
+    {
+        Docs $docs = Docs();
+        return $this->see($c, $service, $attr, $kind, $value, $e, $docs);
+    }
+
+    /**
+     * Event `$e` of actor `$value` (kind `$kind`, named by attribute `$attr` in service `$service`)
+     * seen by rule `$c`: the strike it makes, if it makes one. `$docs` is the parsed JSON of `$e`,
+     * shared with every other rule and read of the same event.
+     */
+    public function see(const Compiled& $c, const string& $service, const string& $attr, const string& $kind, const string& $value, const Event& $e, Docs& $docs) : Verdict?
+    {
+        // `when` first: most events fail it, and `unless` only excuses events that match
+        const Program& $p = $c->when;
+        if (!$p->aggregate) {
+            if (!$p->matches($e, $service, $docs) || Judge::excused($c, $e, $service, $docs)) {
+                return null;
+            }
+            string $key = "{$c->rule->id}\n{$kind}\n{$value}";
+            if ($this->struck->has($key) && $e->t - $this->struck->get($key) < Judge::GAP && $e->t >= $this->struck->get($key)) {
+                return null;
+            }
+            $this->struck[$key] = $e->t;
+            if (($this->struck->count() as int64) > $this->most) {
+                $this->forgetStruck($e->t);
+            }
+            json::Value $samples = json::arr();
+            $samples[] = Judge::sample($e, $docs, $service, $attr, $p);
+            json::Value $signal = json::object(['expr' => $c->rule->expr, 'count' => 1, 'first' => $samples, 'newest' => json::arr()]);
+            json::Value $signals = json::arr();
+            $signals[] = $signal;
+            return Judge::strike($c, $kind, $value, $e->t, json::object(['signals' => $signals]));
+        }
+        usize $n = $p->signals->count();
+        array<bool> $hit = [];
+        bool $any = false;
+        foreach ($p->signals as $s) {
+            bool $h = $s < 0 || $p->test($s, $e, $service, $docs);
+            $hit[] = $h;
+            if ($h) {
+                $any = true;
+            }
+        }
+        if (!$any || Judge::excused($c, $e, $service, $docs)) {
+            return null;
+        }
+        string $key = "{$c->rule->id}\n{$kind}\n{$value}";
+        int64 $span = $c->rule->withinSecs * 1000000000;
+        if (!$this->tracks->has($key)) {
+            Track $fresh = Track();
+            $fresh->start = $e->t - ($e->t % $span);
+            usize $i = 0;
+            while ($i < $n) {
+                $fresh->prev[] = 0;
+                $fresh->cur[] = 0;
+                $fresh->total[] = 0;
+                $fresh->first[] = [];
+                $fresh->newest[] = [];
+                $i++;
+            }
+            $this->tracks[$key] = $fresh;
+            if (($this->tracks->count() as int64) > $this->most) {
+                $this->forgetIdle();
+            }
+        }
+        Track& $t = $this->tracks->at($key);
+        // the window moves on with the newest event; one from before the previous window is too old
+        if ($e->t >= $t->start + $span) {
+            if ($e->t < $t->start + 2 * $span) {
+                $t->prev = $t->cur;
+                $t->start = $t->start + $span;
+            } else {
+                usize $z = 0;
+                while ($z < $n) {
+                    $t->prev[$z] = 0;
+                    $z++;
+                }
+                $t->start = $e->t - ($e->t % $span);
+            }
+            usize $k = 0;
+            while ($k < $n) {
+                $t->cur[$k] = 0;
+                $k++;
+            }
+        }
+        bool $older = $e->t < $t->start;
+        if ($older && $e->t < $t->start - $span) {
+            return null;
+        }
+        if ($e->t > $t->last) {
+            $t->last = $e->t;
+        }
+        json::Value? $sample = null;
+        usize $i = 0;
+        while ($i < $n) {
+            if ($hit[$i]) {
+                if ($older) {
+                    $t->prev[$i] = $t->prev[$i] + 1;
+                } else {
+                    $t->cur[$i] = $t->cur[$i] + 1;
+                }
+                $t->total[$i] = $t->total[$i] + 1;
+                if ($sample == null) {
+                    $sample = Judge::sample($e, $docs, $service, $attr, $p);
+                }
+                json::Value $one = $sample ?? json::object();
+                if ($t->first[$i]->count() < Judge::SAMPLES) {
+                    $t->first[$i][] = $one;
+                } else {
+                    if ($t->newest[$i]->count() >= Judge::SAMPLES) {
+                        $t->newest[$i]->remove(0);
+                    }
+                    $t->newest[$i][] = $one;
+                }
+            }
+            $i++;
+        }
+        // how much of the previous window a window ending at the newest event still holds
+        float64 $into = (($t->last - $t->start) as float64) / ($span as float64);
+        if ($into > 1.0) {
+            $into = 1.0;
+        }
+        array<float64> $counts = [];
+        usize $j = 0;
+        while ($j < $n) {
+            $counts[] = ($t->prev[$j] as float64) * (1.0 - $into) + ($t->cur[$j] as float64);
+            $j++;
+        }
+        if (!$p->decide($p->root, $counts)) {
+            return null;
+        }
+        json::Value $signals = json::arr();
+        usize $m = 0;
+        while ($m < $n) {
+            json::Value $first = json::arr();
+            foreach ($t->first[$m] as const &$s) {
+                $first[] = $s;
+            }
+            json::Value $newest = json::arr();
+            foreach ($t->newest[$m] as const &$s) {
+                $newest[] = $s;
+            }
+            string $what = $p->signalTexts[$m];
+            if ($what->empty()) {
+                $what = '*';
+            }
+            $signals[] = json::object(['expr' => $what, 'count' => $t->total[$m], 'estimate' => json::Value::float($counts[$m]), 'first' => $first, 'newest' => $newest]);
+            $m++;
+        }
+        int64 $at = $e->t;
+        if ($t->last > $at) {
+            $at = $t->last;
+        }
+        $this->tracks->remove($key);
+        return Judge::strike($c, $kind, $value, $at, json::object(['within' => $c->rule->withinSecs, 'signals' => $signals]));
+    }
+
+    private static function strike(const Compiled& $c, const string& $kind, const string& $value, int64 $t, mv json::Value $evidence) : Verdict
+    {
+        return Verdict($c->rule->id, $c->rule->name, $c->rule->expr, $c->rule->mode, $c->rule->releaseAfter, $kind, $value, $t / 1000000000, mv $evidence);
+    }
+
+    /**
+     * Event `$e` as a strike's evidence keeps it: where and when, its message (cut at 300 bytes),
+     * and the fields the rule reads. `$docs` is the parsed JSON of `$e`.
+     */
+    public static function sample(const Event& $e, Docs& $docs, const string& $service, const string& $attr, const Program& $p) : json::Value
+    {
+        string $message = $e->message;
+        if ($message->size() > 300) {
+            $message = $message->sub(0, 300)->clone();
+        }
+        json::Value $attrs = json::object();
+        string? $who = Fields::get($e, $docs, $service, $attr);
+        if ($who != null) {
+            $attrs[$attr] = $who ?? '';
+        }
+        foreach ($p->paths as const &$path) {
+            if ($path == 'message' || $path == 'msg' || $path == 'service') {
+                continue;
+            }
+            string? $v = Fields::get($e, $docs, $service, $path);
+            if ($v != null) {
+                string $text = $v ?? '';
+                if ($text->size() > 300) {
+                    $text = $text->sub(0, 300)->clone();
+                }
+                $attrs[$path] = $text;
+            }
+        }
+        json::Value $o = json::object(['service' => $service, 'time' => Clock::format($e->t), 'seq' => $e->seq as int64, 'message' => $message, 'attrs' => $attrs]);
+        if (!$e->trace->empty()) {
+            $o['trace'] = $e->trace;
+        }
+        return $o;
+    }
+
+    // drops the idlest tenth of the windows
+    private function forgetIdle() : void
+    {
+        array<int64> $lasts = [];
+        foreach ($this->tracks as $k => const &$t) {
+            $lasts[] = $t->last;
+        }
+        $lasts->sort();
+        int64 $cut = $lasts[$lasts->count() / 10];
+        map<string, Track> $kept = map<string, Track>();
+        foreach ($this->tracks as $k => const &$t) {
+            if ($t->last > $cut) {
+                $kept[$k] = $t;
+            }
+        }
+        $this->tracks = mv $kept;
+    }
+
+    // forgets the strike times a gap has passed since
+    private function forgetStruck(int64 $now) : void
+    {
+        map<string, int64> $kept = map<string, int64>();
+        foreach ($this->struck as $k => $at) {
+            if ($now - $at < Judge::GAP) {
+                $kept[$k] = $at;
+            }
+        }
+        $this->struck = mv $kept;
+    }
+}

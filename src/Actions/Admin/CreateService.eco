@@ -1,0 +1,29 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Services::Service;
+use Sediment::Types::ServiceSettings;
+use Sediment::Inputs::NewService;
+use Sediment::Services::Directory;
+use Sediment::Transformers::ServiceTransformer;
+
+/**
+ * `POST /v1/admin/services`: makes a service (an ingest token for an unknown one makes it too).
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateService : nexus::Action
+{
+    private Directory $directory;
+    private ServiceTransformer $transformer;
+
+    public constructor(Directory $directory, ServiceTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewService> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Service $s = try $this->directory->create($in->value->name, ServiceSettings($in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind));
+        return $this->transformer->createResponse($payload, $s, status: 201);
+    }
+}

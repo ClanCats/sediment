@@ -1,0 +1,142 @@
+namespace Sediment::Meter;
+
+use Sediment::DB::Model::{Metric, MetricCountTable, MetricEpisode, MetricEpisodeRepository, MetricEpisodeTable};
+use Sediment::Types::{MetricScore, Resolution};
+
+/**
+ * Judges how a metric's rate stands: what it counted over its window against what its learned rate
+ * expected there, and keeps its episodes: one opens when it turns abnormal, keeps the furthest it
+ * went, and closes after `QUIET` checks in a row found it normal again.
+ */
+public struct Scorer
+{
+    public const int64 QUIET = 5;
+
+    /**
+     * How many events each metric of `$from` counted in the minutes from its `$from` to `$to` (unix
+     * seconds, `$to` excluded), every service summed, in one query from `$earliest` (the least of
+     * `$from`) on. A metric that counted nothing is left out.
+     */
+    public static function actual(carbon::Connection $db, const map<int64, int64>& $from, int64 $earliest, int64 $to) : result<map<int64, int64>, carbon::Error>
+    {
+        map<int64, int64> $out = map<int64, int64>();
+        if ($from->empty()) {
+            return .ok($out);
+        }
+        array<int64> $ids = $from->keys();
+        hydrahon::Select $sel = hydrahon::Select(from: MetricCountTable());
+        $sel->fields([MetricCountTable::$metricId, MetricCountTable::$bucket, hydrahon::fn::sum(MetricCountTable::$n)->named('total')]);
+        $sel->where(MetricCountTable::$metricId in $ids);
+        $sel->where(MetricCountTable::$res == (Resolution::minute->value() as int64));
+        $sel->where(MetricCountTable::$bucket >= $earliest);
+        $sel->where(MetricCountTable::$bucket < $to);
+        $sel->group([MetricCountTable::$metricId, MetricCountTable::$bucket]);
+        carbon::Cursor $c = try $db->query($sel);
+        while (true) {
+            bool $row = try $c->step();
+            if (!$row) {
+                break;
+            }
+            int64 $metric = $c->int(0) ?? 0;
+            // a metric with a shorter window than the widest starts later
+            if (!$from->has($metric) || ($c->int(1) ?? 0) < $from->get($metric)) {
+                continue;
+            }
+            int64 $n = $c->int(2) ?? 0;
+            if ($out->has($metric)) {
+                $n = $n + $out->get($metric);
+            }
+            $out[$metric] = $n;
+        }
+        return .ok($out);
+    }
+
+    /**
+     * `$m`'s score at `$at` (unix seconds) from counting `$actual` events where it expected
+     * `$expected`, its guesses spreading `$sigma`.
+     */
+    public static function judge(const Metric& $m, int64 $actual, float64 $expected, float64 $sigma, int64 $at, int64 $trainedAt) : MetricScore
+    {
+        MetricScore $s = MetricScore();
+        $s->actual = $actual;
+        $s->expected = $expected;
+        $s->window = $m->windowMins;
+        $s->at = $at;
+        $s->trainedAt = $trainedAt;
+        float64 $have = $actual as float64;
+        $s->ratio = $have / std::math::max($expected, 0.01);
+        $s->z = ($have - $expected) / std::math::max(Forecast::spread($sigma, $expected), 1.0);
+        bool $far = std::math::abs($s->z) >= $m->sensitivity;
+        bool $many = std::math::abs($have - $expected) >= ($m->minDelta as float64);
+        $s->state = 'normal';
+        if ($far && $many) {
+            $s->state = 'abnormal';
+        }
+        return $s;
+    }
+
+    /**
+     * Opens, follows or closes the episode of every metric of `$judged` by its score, inside the
+     * caller's transaction: the open episodes of them all are read in one query.
+     */
+    public static function episodes(MetricEpisodeRepository $episodes, const map<int64, MetricScore>& $judged) : status<carbon::Error>
+    {
+        if ($judged->empty()) {
+            return .ok;
+        }
+        array<int64> $ids = $judged->keys();
+        array<MetricEpisode> $found = try $episodes->find()->where(MetricEpisodeTable::$metricId in $ids)->where(MetricEpisodeTable::$endedAt->isNull())->order(desc: MetricEpisodeTable::$startedAt)->get();
+        // the latest open one of each metric
+        map<int64, MetricEpisode> $open = map<int64, MetricEpisode>();
+        foreach ($found as const &$e) {
+            if (!$open->has($e->metricId)) {
+                $open[$e->metricId] = $e;
+            }
+        }
+        foreach ($judged as $id => const &$s) {
+            MetricEpisode? $e = null;
+            if ($open->has($id)) {
+                $e = $open->get($id);
+            }
+            try Scorer::episode($episodes, $id, $s, $e);
+        }
+        return .ok;
+    }
+
+    /**
+     * Opens, follows or closes metric `$metric`'s episode by score `$s`, `$open` being the one it
+     * has open, if any.
+     */
+    public static function episode(MetricEpisodeRepository $episodes, int64 $metric, const MetricScore& $s, MetricEpisode? $open) : status<carbon::Error>
+    {
+        bool $abnormal = $s->state == 'abnormal';
+        if ($open == null) {
+            if (!$abnormal) {
+                return .ok;
+            }
+            string $direction = 'up';
+            if ($s->z < 0.0) {
+                $direction = 'down';
+            }
+            try $episodes->create(MetricEpisode($metricId: $metric, $startedAt: $s->at - $s->window * 60, $direction: $direction, $peakRatio: $s->ratio, $peakZ: $s->z, $actual: $s->actual, $expected: $s->expected));
+            return .ok;
+        }
+        MetricEpisode $e = guard $open;
+        if ($abnormal) {
+            $e->quiet = 0;
+            if (std::math::abs($s->z) > std::math::abs($e->peakZ)) {
+                $e->peakZ = $s->z;
+                $e->peakRatio = $s->ratio;
+                $e->actual = $s->actual;
+                $e->expected = $s->expected;
+            }
+        } else {
+            $e->quiet = $e->quiet + 1;
+            if ($e->quiet >= Scorer::QUIET) {
+                $e->endedAt = $s->at;
+            }
+        }
+        try $episodes->save($e);
+        return .ok;
+    }
+}

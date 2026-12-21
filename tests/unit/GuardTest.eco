@@ -1,0 +1,86 @@
+/**
+ * Guard's actors: addresses written one way only, ranges with their host bits cleared, and what an
+ * entry of a ban or the allow list holds.
+ */
+
+use ecotest::expect;
+use Sediment::Guard::Actors;
+
+#[group: "unit"]
+test an_address_is_written_one_way
+{
+    expect(Actors::normal('ip', '203.0.113.7') ?? '')->is('203.0.113.7');
+    expect(Actors::normal('ip', ' 203.0.113.7 ') ?? '')->is('203.0.113.7');
+    expect(Actors::normal('ip', '2001:DB8:0:0:0:0:0:1') ?? '')->is('2001:db8::1');
+    expect(Actors::normal('ip', '2001:db8::0:1') ?? '')->is('2001:db8::1');
+    expect(Actors::normal('ip', '[2001:db8::1]') ?? '')->is('2001:db8::1');
+    expect(Actors::normal('ip', '::1') ?? '')->is('::1');
+    expect(Actors::normal('ip', '::') ?? '')->is('::');
+    expect(Actors::normal('ip', '2001:db8:0:1:0:0:0:1') ?? '')->is('2001:db8:0:1::1');
+    // the first of two equal runs of zeros is the one left out
+    expect(Actors::normal('ip', '2001:0:0:1:0:0:1:1') ?? '')->is('2001::1:0:0:1:1');
+    // one zero group alone stays
+    expect(Actors::normal('ip', '2001:db8:0:1:1:1:1:1') ?? '')->is('2001:db8:0:1:1:1:1:1');
+    // an IPv4 address mapped into IPv6 is the IPv4 address
+    expect(Actors::normal('ip', '::ffff:203.0.113.7') ?? '')->is('203.0.113.7');
+    expect(Actors::normal('ip', 'fe80::1%en0') ?? '')->is('fe80::1');
+}
+
+#[group: "unit"]
+test what_is_no_address_names_no_ip_actor
+{
+    expect(Actors::normal('ip', '') == null)->yes();
+    expect(Actors::normal('ip', '-') == null)->yes();
+    expect(Actors::normal('ip', 'example.com') == null)->yes();
+    expect(Actors::normal('ip', '203.0.113.256') == null)->yes();
+    expect(Actors::normal('ip', '203.0.113.7:443') == null)->yes();
+    // another kind keeps its value as sent, trimmed, but no line break and nothing too long
+    expect(Actors::normal('user', ' 4211 ') ?? '')->is('4211');
+    expect(Actors::normal('user', "a\nb") == null)->yes();
+    expect(Actors::normal('user', str::repeat('x', 201)) == null)->yes();
+}
+
+#[group: "unit"]
+test a_range_is_written_with_its_host_bits_cleared
+{
+    expect(Actors::entry('ip', '198.51.100.77/24') ?? '')->is('198.51.100.0/24');
+    expect(Actors::entry('ip', '198.51.100.77/25') ?? '')->is('198.51.100.0/25');
+    expect(Actors::entry('ip', '198.51.100.200/25') ?? '')->is('198.51.100.128/25');
+    expect(Actors::entry('ip', '10.1.2.3/8') ?? '')->is('10.0.0.0/8');
+    expect(Actors::entry('ip', '10.1.2.3/0') ?? '')->is('0.0.0.0/0');
+    // a whole address is the address
+    expect(Actors::entry('ip', '10.1.2.3/32') ?? '')->is('10.1.2.3');
+    expect(Actors::entry('ip', '2001:db8:1:2::9/48') ?? '')->is('2001:db8:1::/48');
+    expect(Actors::entry('ip', '2001:db8::1') ?? '')->is('2001:db8::1');
+    expect(Actors::entry('ip', '10.0.0.0/33') == null)->yes();
+    expect(Actors::entry('ip', '10.0.0.0/') == null)->yes();
+    expect(Actors::entry('ip', '10.0.0.0/x') == null)->yes();
+    // other kinds have no ranges: the slash is part of the value
+    expect(Actors::entry('user', 'team/4') ?? '')->is('team/4');
+}
+
+#[group: "unit"]
+test an_entry_holds_its_actor_or_its_range
+{
+    expect(Actors::holds('ip', '203.0.113.7', '203.0.113.7'))->yes();
+    expect(Actors::holds('ip', '203.0.113.7', '203.0.113.8'))->no();
+    expect(Actors::holds('ip', '203.0.113.0/24', '203.0.113.8'))->yes();
+    expect(Actors::holds('ip', '203.0.113.0/24', '203.0.114.8'))->no();
+    expect(Actors::holds('ip', '2001:db8::/32', '2001:db8:5::1'))->yes();
+    expect(Actors::holds('ip', '2001:db8::/32', '203.0.113.8'))->no();
+    expect(Actors::holds('user', 'team/4', 'team/4'))->yes();
+    expect(Actors::holds('user', 'team/4', 'team/5'))->no();
+}
+
+#[group: "unit"]
+test a_kind_is_a_short_lowercase_word
+{
+    expect(Actors::kind('ip'))->yes();
+    expect(Actors::kind('api_key'))->yes();
+    expect(Actors::kind('user-2'))->yes();
+    expect(Actors::kind(''))->no();
+    expect(Actors::kind('IP'))->no();
+    expect(Actors::kind('2ip'))->no();
+    expect(Actors::kind('a b'))->no();
+    expect(Actors::kind(str::repeat('a', 33)))->no();
+}

@@ -1,6 +1,6 @@
 namespace Sediment::Actions::Tail;
 
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
 use Sediment::Query::{Params, Query};
 use Sediment::Services::Directory;
 use Sediment::Tail::{Filter, TailFeed};
@@ -26,33 +26,11 @@ public class Tail : nexus::Action
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $f = guard Tail::filter($payload->request->query, $this->directory, $c) else ($p) {
-            return .error($p);
-        };
+        $q = try Params::query($payload->request->query, $this->directory);
+        $f = try Filter::of($q, $c);
         string $after = $payload->request->header('Last-Event-ID') ?? $payload->request->query->get('after') ?? '';
         int64 $seq = str::int($after) ?? 0;
         int64 $backlog = Params::clamp(str::int($payload->request->query->get('backlog') ?? '') ?? 100, 0, 1000);
         return .ok($this->feed->stream($f, $seq as uint64, $backlog));
-    }
-
-    /**
-     * A tail filter from query parameters: the services asked for (all visible ones when none),
-     * each of which the caller must see.
-     */
-    public static function filter(const nexus::Query& $params, Directory $directory, const Caller& $c) : result<Filter, nexus::Problem>
-    {
-        $q = try Params::query($params, $directory);
-        $q->from = 0;
-        $q->to = 0;
-        array<int64> $services = [];
-        if ($q->services->empty()) {
-            $services = $c->visible;
-        } else {
-            if (!$c->seesAll($q->services)) {
-                return .error(.forbidden('you may not read one of these services'));
-            }
-            $services = $q->services;
-        }
-        return .ok(Filter($q, $services));
     }
 }

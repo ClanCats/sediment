@@ -1,6 +1,8 @@
 namespace Sediment::Actions::Auth;
 
-use Sediment::Middleware::Caller;
+use Sediment::Types::Caller;
+use Sediment::Services::Users;
+use Sediment::Transformers::UserTransformer;
 
 /**
  * `GET /v1/me`: who is signed in, and which services they see.
@@ -8,15 +10,16 @@ use Sediment::Middleware::Caller;
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class Me : nexus::Action
 {
+    private UserTransformer $transformer;
+
+    public constructor(UserTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+    }
+
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        json::Value $o = $c->user->toJson();
-        json::Value $visible = json::arr();
-        foreach ($c->visible as $v) {
-            $visible[] = $v;
-        }
-        $o['visible'] = $visible;
-        return .ok(nexus::Response(json: $o));
+        return $this->transformer->own($payload, $c->user, $c->visible);
     }
 }

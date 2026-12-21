@@ -1,0 +1,109 @@
+namespace Sediment::Guard;
+
+use Sediment::Codec::Clock;
+use Sediment::DB::Model::Rule;
+use Sediment::Query::{Budget, Hit, Query, Search};
+use Sediment::Services::{Directory, Service};
+use Sediment::Types::TrialResult;
+use Sediment::Expr::{Docs, Fields};
+
+/**
+ * One service a trial reads: its name and the attribute that names its actors.
+ */
+internal struct Watched
+{
+    public int64 $id;
+    public string $name;
+    public string $attr;
+}
+
+/**
+ * What a trial found so far; shared with the closure that reads the events.
+ */
+internal class Found
+{
+    public array<Verdict> $strikes = [];
+    public int64 $allowed = 0;
+    public map<string, bool> $actors = map<string, bool>();
+}
+
+/**
+ * A dry run: a rule replayed over the events already stored, oldest first, judged exactly as Guard
+ * would judge them as they arrive, with windows that start empty. Nothing is kept and nobody is
+ * banned; the answer says which actors it would have struck, when, and on which events. Allowed
+ * actors are counted, not struck.
+ */
+public struct Trial
+{
+    /**
+     * The most events one trial reads, and the longest it takes.
+     */
+    public const int64 EVENTS = 5000000;
+    public const int64 SECONDS = 25;
+
+    public static function run(Search $search, Directory $directory, AllowList $allow, Rule $rule, int64 $back, int64 $limit, int64 $actors) : result<TrialResult, nexus::Problem>
+    {
+        Compiled $c = guard RuleBook::compile($rule) else ($e) {
+            return .error(RuleBook::problem($e));
+        };
+        array<Watched> $watched = [];
+        array<int64> $ids = [];
+        array<Service> $all = try $directory->all();
+        foreach ($all as const &$s) {
+            if ($s->actorAttr->empty() || !$rule->covers($s->name, $s->actorKind)) {
+                continue;
+            }
+            $watched[] = Watched($s->id, $s->name, $s->actorAttr);
+            $ids[] = $s->id;
+        }
+        if ($ids->empty()) {
+            return .error(.invalid([nexus::FieldError('services', 'actors', "no service names actors of kind {$rule->kind}: give one an actor_attr first")]));
+        }
+        AllowedKind $allowed = $allow->of($rule->kind);
+        int64 $now = Clock::now();
+        Query $q = Query();
+        $q->services = $ids;
+        $q->from = $now - $back;
+        $q->to = $now;
+        $q->newest = false;
+        $judge = Judge($actors);
+        $found = Found();
+        $budget = Budget(Trial::EVENTS, Trial::SECONDS);
+        string $kind = $rule->kind;
+        array<string> $errors = try $search->stream($q, $ids, function[$c, $judge, $found, $watched, $allowed, $kind, $limit, $budget](const Hit& $h) : bool {
+            if (!$budget->step()) {
+                return false;
+            }
+            foreach ($watched as const &$w) {
+                if ($w->id != $h->service) {
+                    continue;
+                }
+                // the event's JSON attributes, parsed once for the actor and the rule
+                Docs $docs = Docs();
+                string $raw = guard Fields::get($h->event, $docs, $w->name, $w->attr) else {
+                    return true;
+                };
+                string $value = guard Actors::normal($kind, $raw) else {
+                    return true;
+                };
+                $found->actors[$value] = true;
+                if (AllowList::within($allowed, $value)) {
+                    $found->allowed = $found->allowed + 1;
+                    return true;
+                }
+                Verdict? $s = $judge->see($c, $w->name, $w->attr, $kind, $value, $h->event, $docs);
+                if ($s != null) {
+                    Verdict $made = guard $s;
+                    $found->strikes[] = mv $made;
+                    if ($found->strikes->count() as int64 >= $limit) {
+                        $budget->stopped = 'it found the most strikes asked for';
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return true;
+        });
+        return .ok(TrialResult($strikes: $found->strikes, $scanned: $budget->scanned, $actors: $found->actors->count() as int64, $allowed: $found->allowed, $stopped: $budget->stopped, $from: $q->from, $problems: $errors));
+    }
+}

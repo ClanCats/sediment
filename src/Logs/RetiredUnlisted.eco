@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The keeper could not list the retired segments whose files are to go.
+ */
+#[nexus::log: { level: "warn", message: "retired segments could not be listed" }]
+public struct RetiredUnlisted
+{
+    public string $error;
+}

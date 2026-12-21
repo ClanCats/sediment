@@ -1,0 +1,24 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Types::Caller;
+use Sediment::Services::Users;
+
+/**
+ * `DELETE /v1/admin/users/{id}`: the user and every token they had. Not yourself.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class DeleteUser : nexus::Action
+{
+    private Users $users;
+
+    public constructor(Users $users)
+    {
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : status<nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        return $this->users->delete($c->user, $id);
+    }
+}

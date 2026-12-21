@@ -1,0 +1,39 @@
+namespace Sediment::Tools;
+
+use Sediment::Auth::Subject;
+use Sediment::Services::Keys;
+use Sediment::Services::Directory;
+use Sediment::Shape::Shaped;
+use Sediment::Inputs::TokenIdArgs;
+
+/**
+ * Revokes an ingest token by its id (list_ingest_tokens): the producer using it gets 401 from its next batch, and nothing it sent before is touched. Admins only, and only when the person asks. Personal tokens and sign-ins are no ingest tokens and are refused.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class RevokeIngestTokenTool : nexus::mcp::Tool
+{
+    private Keys $keys;
+    private Directory $directory;
+
+    public constructor(Keys $keys, Directory $directory)
+    {
+        $this->keys = $keys;
+        $this->directory = $directory;
+    }
+
+    public function handle(nexus::Payload& $payload, TokenIdArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        nexus::auth::StoredToken $t = guard $this->keys->revoke($in->id) else ($e) {
+            return match ($e) {
+                .notFound($what) => .error(.badRequest("there is no ingest token {$in->id}; list_ingest_tokens names the ids (not the token's text)")),
+                else => .error($e),
+            };
+        };
+        json::Value $o = json::object();
+        $o['revoked'] = json::str($t->id);
+        $o['name'] = json::str($t->name);
+        int64 $sid = Subject::parse($t->subject)->service() ?? 0;
+        $o['service'] = json::str($this->directory->nameOf($sid));
+        return .ok(Shaped::whole($o, "its producer gets 401 from its next batch; create_ingest_token makes a new one\n"));
+    }
+}

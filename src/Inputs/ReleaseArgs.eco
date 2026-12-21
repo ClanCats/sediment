@@ -1,0 +1,18 @@
+namespace Sediment::Inputs;
+
+/**
+ * A ban to release by hand.
+ */
+#[nexus::input]
+public struct ReleaseArgs
+{
+    /**
+     * The ban's id (list_bans).
+     */
+    public int64 $id;
+
+    /**
+     * Why it is released: `note`, for whoever reads the ban later.
+     */
+    public BanRelease $release = BanRelease();
+}

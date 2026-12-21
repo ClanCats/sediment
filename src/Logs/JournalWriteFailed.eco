@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A group could not be written to the journal: its producers were refused.
+ */
+#[nexus::log: { level: "error", message: "the journal write failed" }]
+public struct JournalWriteFailed
+{
+    public string $error;
+}

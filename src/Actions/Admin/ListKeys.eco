@@ -1,0 +1,26 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Services::Keys;
+use Sediment::Transformers::TokenTransformer;
+
+/**
+ * `GET /v1/admin/keys`: every ingest token, newest first, with its service.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListKeys : nexus::Action
+{
+    private Keys $keys;
+    private TokenTransformer $transformer;
+
+    public constructor(Keys $keys, TokenTransformer $transformer)
+    {
+        $this->keys = $keys;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->keys->list(0);
+        return $this->transformer->createCollectionResponse($payload, $all);
+    }
+}

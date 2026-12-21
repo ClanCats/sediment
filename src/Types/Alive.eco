@@ -1,0 +1,10 @@
+namespace Sediment::Types;
+
+/**
+ * What `/v1/health` says: that the server answers.
+ */
+public struct Alive
+{
+    #[nexus::expose]
+    public bool $ok = true;
+}

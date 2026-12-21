@@ -1,0 +1,86 @@
+namespace Sediment::Guard;
+
+use Sediment::Cache::Versioned;
+use Sediment::DB::Model::{Allowed, AllowedRepository, AllowedTable};
+use Sediment::Logs::AllowListUnread;
+
+/**
+ * The allow list in memory, because Guard asks for every group of actors it judges: read once
+ * with a session of its own, every kind at once, and read again when it changed. Shared by every
+ * thread.
+ */
+#[atomic]
+public class AllowList
+{
+    private nexus::Logger $log;
+    private carbon::DB $db;
+    private Changes $changes;
+    private Versioned<AllowedKind> $kept = Versioned<AllowedKind>();
+
+    public constructor(carbon::DB $db, Changes $changes, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->db = $db;
+        $this->changes = $changes;
+    }
+
+    /**
+     * The entries of kind `$kind`, shared: from memory unless the list changed. A list that
+     * cannot be read allows nobody.
+     */
+    public function of(const string& $kind) : AllowedKind
+    {
+        int64 $v = $this->changes->allow();
+        AllowedKind? $kept = $this->kept->get($kind, $v);
+        if ($kept != null) {
+            AllowedKind $fresh = guard $kept;
+            return $fresh;
+        }
+        array<AllowedEntry> $none = [];
+        AllowedRepository $repo = guard $this->db->scoped()->repo<AllowedRepository>() else ($e) {
+            $this->log->emit<AllowListUnread>("{$e}");
+            return AllowedKind($kind, $none);
+        };
+        array<Allowed> $read = guard $repo->find()->order(asc: AllowedTable::$value)->get() else ($e) {
+            $this->log->emit<AllowListUnread>("{$e}");
+            return AllowedKind($kind, $none);
+        };
+        // every kind it holds, so the next one asked for is fresh too; the one asked for even
+        // when it holds none of it
+        map<string, array<AllowedEntry>> $byKind = map<string, array<AllowedEntry>>();
+        $byKind[$kind] = [];
+        foreach ($read as const &$a) {
+            if (!$byKind->has($a->kind)) {
+                $byKind[$a->kind] = [];
+            }
+            $byKind->at($a->kind)[] = AllowedEntry($a->kind, $a->value, Actors::range($a->kind, $a->value));
+        }
+        AllowedKind $out = AllowedKind($kind, $none);
+        foreach ($byKind as $k => &$entries) {
+            array<AllowedEntry> $own = [];
+            $own->take_from($entries);
+            $made = AllowedKind($k, mv $own);
+            $this->kept->put($k, $v, $made);
+            if ($k == $kind) {
+                $out = $made;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Whether actor `$value` of kind `$kind` is on the allow list, itself or in a range.
+     */
+    public function holds(const string& $kind, const string& $value) : bool
+    {
+        return $this->of($kind)->holds($value);
+    }
+
+    /**
+     * Whether `$allowed` holds actor `$value`.
+     */
+    public static function within(const AllowedKind& $allowed, const string& $value) : bool
+    {
+        return $allowed->holds($value);
+    }
+}

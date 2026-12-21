@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The keeper could not list the segments past their retention.
+ */
+#[nexus::log: { level: "warn", message: "expired segments could not be listed" }]
+public struct ExpiredUnlisted
+{
+    public string $error;
+}

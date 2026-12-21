@@ -1,0 +1,42 @@
+namespace Sediment::Config;
+
+use std::time;
+
+/**
+ * The journal every accepted batch is synced to before it is answered, and how long batch
+ * numbers are remembered. Sizes are bytes.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct JournalConfig
+{
+    /**
+     * How long the journal gathers batches before one sync covers them all.
+     */
+    #[nexus::env: 'JOURNAL_GROUP']
+    public time::duration $journalGroup = time::duration::millis(2);
+
+    /**
+     * The most bytes one journal sync waits for.
+     */
+    #[nexus::env: 'JOURNAL_GROUP_BYTES']
+    public int64 $journalGroupBytes = 4194304;
+
+    /**
+     * When a journal file is closed and the next one started.
+     */
+    #[nexus::env: 'JOURNAL_FILE_BYTES']
+    public int64 $journalFileBytes = 67108864;
+
+    /**
+     * How many batches may wait for the journal before ingestion answers 503.
+     */
+    #[nexus::env: 'JOURNAL_QUEUE']
+    public int64 $journalQueue = 1024;
+
+    /**
+     * How long a producer's batch numbers are remembered, so a retry inside this window is
+     * acknowledged without being stored twice.
+     */
+    #[nexus::env: 'DEDUP_WINDOW']
+    public time::duration $dedupWindow = time::duration::hours(24);
+}

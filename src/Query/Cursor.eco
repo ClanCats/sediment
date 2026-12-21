@@ -1,0 +1,32 @@
+namespace Sediment::Query;
+
+/**
+ * Where a page ended: the event time and seq of its last event. The next page starts just past
+ * it, in the same direction, so pages never skip or repeat an event however many arrive between.
+ */
+public struct Cursor
+{
+    public int64 $t;
+    public uint64 $seq;
+
+    public static function parse(const string& $text) : Cursor?
+    {
+        array<string> $parts = str::split($text, '.')->owned();
+        if ($parts->count() != 2) {
+            return null;
+        }
+        int64? $t = str::int($parts[0]);
+        int64? $seq = str::int($parts[1]);
+        if ($t == null || $seq == null) {
+            return null;
+        }
+        int64 $tv = guard $t;
+        int64 $sv = guard $seq;
+        return Cursor($tv, $sv as uint64);
+    }
+
+    public const function text() : string
+    {
+        return "{$this->t}.{$this->seq}";
+    }
+}

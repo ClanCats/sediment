@@ -1,0 +1,30 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Inputs::NewToken;
+use Sediment::Types::Caller;
+use Sediment::Services::Users;
+use Sediment::Transformers::IssuedTokenTransformer;
+use Sediment::Types::IssuedToken;
+
+/**
+ * `POST /v1/tokens`: a new personal token; its text is in this answer only.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class CreateToken : nexus::Action
+{
+    private Users $users;
+    private IssuedTokenTransformer $transformer;
+
+    public constructor(Users $users, IssuedTokenTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewToken> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        string $token = try $this->users->token($c->user->id, $in->value->name);
+        return $this->transformer->createResponse($payload, IssuedToken($token, $in->value->name), status: 201);
+    }
+}

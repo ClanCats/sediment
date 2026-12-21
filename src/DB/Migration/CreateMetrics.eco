@@ -1,0 +1,33 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The metrics: which events each one counts and how its rate is judged.
+ */
+#[carbon::migration: '20261222090000_create_metrics']
+public class CreateMetrics : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metrics')
+            ->id()
+            ->string('name', 64, $unique: true)
+            ->string('title', 200, $default: '')
+            ->text('expr')
+            ->text('services')
+            ->bool('enabled', $default: true)
+            ->bool('keep_hits', $default: true)
+            ->bigint('window_mins', $default: 15)
+            ->double('sensitivity', $default: 4.0)
+            ->bigint('min_delta', $default: 5)
+            ->bigint('generation', $default: 1)
+            ->bigint('backfill_days', $default: 28)
+            ->text('note')
+            ->bigint('created_at')
+            ->bigint('updated_at'));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metrics');
+    }
+}

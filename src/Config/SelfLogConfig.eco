@@ -1,0 +1,23 @@
+namespace Sediment::Config;
+
+/**
+ * Sediment's own log, kept in a service of its own while it serves.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct SelfLogConfig
+{
+    /**
+     * The service sediment stores its own log in while it serves, next to writing it to stdout or
+     * stderr as before. Made when it does not exist yet. Empty leaves it off.
+     */
+    #[nexus::env: 'SELF_LOG']
+    public string $selfLog = 'sediment';
+
+    /**
+     * The least level of sediment's own log that goes into that service: trace, debug, info, warn
+     * or error. Access lines of answered requests are left out at every level; those of requests
+     * that failed with a 5xx are warnings and stay.
+     */
+    #[nexus::env: 'SELF_LOG_LEVEL']
+    public string $selfLogLevel = 'info';
+}

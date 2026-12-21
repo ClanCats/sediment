@@ -1,0 +1,29 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The stretches of time a metric's rate was far from what it learned to expect.
+ */
+#[carbon::migration: '20261222090500_create_metric_episodes']
+public class CreateMetricEpisodes : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('metric_episodes')
+            ->id()
+            ->bigint('metric_id')
+            ->bigint('started_at')
+            ->bigint('ended_at', $nullable: true)
+            ->string('direction', 8)
+            ->double('peak_ratio', $default: 0.0)
+            ->double('peak_z', $default: 0.0)
+            ->bigint('actual', $default: 0)
+            ->double('expected', $default: 0.0)
+            ->bigint('quiet', $default: 0)
+            ->index(['metric_id', 'started_at']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('metric_episodes');
+    }
+}

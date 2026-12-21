@@ -6,31 +6,6 @@ use Sediment::Codec::Event;
 use Sediment::Journal::Record;
 
 /**
- * Events of one service waiting to become a block, numbered per service so the coordinator can
- * put blocks back in order after the encoders ran them in parallel.
- */
-public struct Job
-{
-    public int64 $service;
-    public uint64 $ordinal;
-    public array<Event> $events;
-    public int64 $rawBytes;
-}
-
-public enum Work
-{
-    case records(array<Record> $rs);
-    case tick;
-}
-
-internal struct Buffer
-{
-    public array<Event> $events = [];
-    public int64 $bytes = 0;
-    public time::instant $opened = time::instant::now();
-}
-
-/**
  * Collects accepted events per service and cuts a block when a service's buffer reaches the block
  * size, or has waited the flush age. Blocks go round-robin to the encoders. Closing it cuts every
  * buffer that is left, so a clean stop leaves nothing for the journal to replay.

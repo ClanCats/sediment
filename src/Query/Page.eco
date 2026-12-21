@@ -1,0 +1,35 @@
+namespace Sediment::Query;
+
+/**
+ * One page of results, and what it cost.
+ */
+public struct Page
+{
+    public array<Hit> $hits = [];
+
+    /**
+     * Where the next page starts; null when this one is the last.
+     */
+    public Cursor? $next = null;
+
+    /**
+     * True when a budget ran out before every candidate block was read: newer (or older) events
+     * may exist that this page does not have.
+     */
+    public bool $partial = false;
+    public string $reason = '';
+    public int64 $candidates = 0;
+
+    /**
+     * Candidates whose Bloom filter said they hold no event the query wants, so never opened.
+     */
+    public int64 $skipped = 0;
+    public int64 $opened = 0;
+    public int64 $scanned = 0;
+    public array<string> $errors = [];
+
+    public const function stats() : json::Value
+    {
+        return json::object(['candidates' => $this->candidates, 'skipped' => $this->skipped, 'opened' => $this->opened, 'scanned_bytes' => $this->scanned]);
+    }
+}

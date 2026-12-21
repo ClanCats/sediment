@@ -1,0 +1,31 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Inputs::RuleTrial;
+use Sediment::Services::RuleService;
+use Sediment::Transformers::TrialTransformer;
+use Sediment::Types::TrialResult;
+
+/**
+ * `POST /v1/admin/guard/rules/trials`: replays a rule over the events stored in the last `from`
+ * (`24h`, at most `30d`), oldest first, as Guard would judge them: which actors it would strike,
+ * when and on which events. Nothing is kept and nobody is banned. A replay stops after five
+ * million events or 25 seconds, and says so in `partial`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class TestRule : nexus::Action
+{
+    private RuleService $rules;
+    private TrialTransformer $transformer;
+
+    public constructor(RuleService $rules, TrialTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->rules = $rules;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<RuleTrial> $in) : result<nexus::Response, nexus::Problem>
+    {
+        TrialResult $found = try $this->rules->trial($in->value);
+        return $this->transformer->createResponse($payload, $found);
+    }
+}

@@ -1,0 +1,28 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::Inputs::NewUser;
+use Sediment::Services::Users;
+use Sediment::DB::Model::User;
+use Sediment::Transformers::UserTransformer;
+
+/**
+ * `POST /v1/admin/users`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateUser : nexus::Action
+{
+    private Users $users;
+    private UserTransformer $transformer;
+
+    public constructor(Users $users, UserTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewUser> $in) : result<nexus::Response, nexus::Problem>
+    {
+        User $u = try $this->users->add($in->value);
+        return $this->transformer->createResponse($payload, $u, status: 201);
+    }
+}

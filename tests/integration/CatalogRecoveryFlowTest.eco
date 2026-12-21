@@ -7,7 +7,8 @@
 use std::fs;
 use ecotest::expect;
 use Sediment::Catalog::Catalog;
-use Sediment::Services::{Directory, Role, Users};
+use Sediment::Services::{Directory, Users};
+use Sediment::Types::Role;
 use Sediment::Store::{SegmentHeader, SegmentPaths};
 
 internal struct Lost
@@ -130,7 +131,7 @@ internal struct Lost
         ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
         json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
         string $out = '';
-        foreach (($doc->get('events') ?? json::arr())->elements() as const &$e) {
+        foreach (($doc->get('data') ?? json::arr())->elements() as const &$e) {
             $out->append($e->get('message')?->asStr() ?? '?');
             $out->append(',');
         }
@@ -144,7 +145,7 @@ internal struct Lost
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'trace' => 'req-1'];
         json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
-        return ((($doc->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
+        return ((($doc->get('data') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
     }
 }
 
@@ -222,7 +223,7 @@ test service_names_come_back_from_the_sidecar_without_a_snapshot
     // settings changed after the snapshot: the sidecar has them
     {
         $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
-        $d = Directory($catalog, $w->data);
+        $d = Directory($catalog, $w->data, nexus::Logger::process());
         $s = guard $d->byId($billing);
         $s->retentionDays = 12;
         guard $d->update($s);
@@ -236,8 +237,8 @@ test service_names_come_back_from_the_sidecar_without_a_snapshot
     };
     expect($s->id)->is($billing);
     expect($s->retentionDays)->is(12 as int64);
-    // the users are gone with the snapshot; a new admin reads everything
-    Users $users = $again->app->kernel->services->get<Users>();
+    // the users live in the app's database, which the rebuild leaves alone; a new admin reads everything too
+    Users $users = $again->scope()->get<Users>();
     array<int64> $none = [];
     $admin = guard $users->create('second@example.com', 'test-password-2', Role::admin, $none);
     string $token = guard $users->token($admin->id, 'test');
@@ -273,7 +274,7 @@ test rebuild_catalog_works_when_the_catalog_cannot_be_opened
     fs::path $file = $w->data / 'rebuild.env';
     guard fs::writefile($file, $env);
     array<string> $argv = ['sediment', 'rebuild-catalog', '--env-file', $file->string()];
-    expect(nexus::Console::run(Sediment::extensions(), $argv))->is(0);
+    expect(nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv))->is(0);
     expect(Lost::setAside($w->data))->is(1);
     $again = World(reboot: $w, Lost::small());
     expect(Lost::messages($again->api))->is('one,two,three,');

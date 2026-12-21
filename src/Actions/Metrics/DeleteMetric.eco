@@ -1,0 +1,23 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::Services::MetricService;
+
+/**
+ * `DELETE /v1/admin/metrics/{id}`: the metric stops, and its counts, matched events, learned rate
+ * and episodes go with it. The events themselves stay in the logs.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class DeleteMetric : nexus::Action
+{
+    private MetricService $metrics;
+
+    public constructor(MetricService $metrics)
+    {
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : status<nexus::Problem>
+    {
+        return $this->metrics->remove($id);
+    }
+}

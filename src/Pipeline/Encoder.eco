@@ -2,24 +2,16 @@ namespace Sediment::Pipeline;
 
 use std::thread;
 use Sediment::Codec::{ColumnBlock, Event, RawBlock};
+use Sediment::Meter::Classifier;
 use Sediment::Native::{Compressor, ZstdError};
 use Sediment::Query::Bloom;
 use Sediment::Store::{Block, BlockHeader};
 
 /**
- * A block ready to be written, still in its service's order by `ordinal`.
- */
-public struct Encoded
-{
-    public int64 $service;
-    public uint64 $ordinal;
-    public Block $block;
-}
-
-/**
  * Turns a job's events into a block: the header's ranges and severity mask, the payload (frames or
  * columns through zstd, whichever is smaller, as `SEDIMENT_CODEC` allows), and the Bloom filter of
- * its traces and attribute values. Several run at once, each on a thread of its own.
+ * its traces and attribute values. Several run at once, each on a thread of its own, and sort the
+ * events into the metrics that count them as they go.
  */
 public struct Encoder
 {
@@ -101,16 +93,19 @@ public struct Encoder
     /**
      * An encoder thread: jobs from `$rx` until it closes, blocks to `$out`.
      */
-    public static function spawn(thread::receiver<Job> $rx, thread::sender<Publish> $out, int32 $level, uint8 $mode) : result<thread::handle, thread::error>
+    public static function spawn(thread::receiver<Job> $rx, thread::sender<Publish> $out, int32 $level, uint8 $mode, Classifier? $classifier) : result<thread::handle, thread::error>
     {
-        return thread::spawn(function[mv $rx, $out, $level, $mode]() : void {
+        return thread::spawn(function[mv $rx, $out, $level, $mode, $classifier]() : void {
             // the thread's own zstd context, for every block it compresses
             $zstd = Compressor();
             while (true) {
                 Job $job = guard $rx->recv() else {
                     break;
                 };
-                $out->send(Publish::block(Encoder::encode($job, $level, $zstd, $mode)));
+                Encoded $e = Encoder::encode($job, $level, $zstd, $mode);
+                // the metrics look at the same events while they are at hand
+                $e->matched = $classifier?->run($job);
+                $out->send(Publish::block(mv $e));
             }
         });
     }

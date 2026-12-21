@@ -1,0 +1,14 @@
+namespace Sediment::Config;
+
+/**
+ * The live tail.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct TailConfig
+{
+    /**
+     * How many raw bytes of recent events the live tail keeps for clients that resume.
+     */
+    #[nexus::env: 'TAIL_BYTES']
+    public int64 $tailBytes = 67108864;
+}

@@ -9,6 +9,8 @@ use Sediment::Lifecycle::Backup;
  * `restore <backup> <dir>`: a backup made by `backup`, checked against its manifest, copied into a
  * new or empty data folder and then read back block by block as `check` does. Start the server on
  * that folder (`SEDIMENT_DATA`) afterwards; it replays what of the journal was not published yet.
+ * Written by hand, not as a `nexus::Cli`: it must not boot the app, which would open the data
+ * folder it is about to fill.
  */
 public class RestoreCommand : nexus::Command
 {
@@ -48,8 +50,11 @@ public class RestoreCommand : nexus::Command
             io::eprintln("the restored catalog does not open: {$e}");
             return 1;
         };
-        int32 $checked = CheckCommand::verify($catalog, $file);
+        int64 $problems = CheckCommand::verify($catalog, $file, $in->out);
         $catalog->close();
-        return $checked;
+        if ($problems > 0) {
+            return 1;
+        }
+        return 0;
     }
 }

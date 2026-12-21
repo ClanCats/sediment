@@ -1,0 +1,18 @@
+namespace Sediment::Tools;
+
+/**
+ * What the Guard tools share: times as people read them.
+ */
+public struct Guarded
+{
+    public const array<string> TIMES = ['created_at', 'updated_at', 'banned_at', 'last_strike_at', 'releases_at', 'released_at', 'first_seen', 'last_seen', 'at'];
+
+    /**
+     * `$doc` with its unix-second times as `2026-12-16 09:12:03` UTC, nested ones too, for the
+     * text answers.
+     */
+    public static function dated(const json::Value& $doc) : json::Value
+    {
+        return Dated::of($doc, Guarded::TIMES);
+    }
+}

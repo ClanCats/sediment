@@ -1,0 +1,36 @@
+namespace Sediment::Journal;
+
+use std::thread;
+use Sediment::Native::FileError;
+
+/**
+ * Why the journal did not start.
+ */
+public enum JournalError
+{
+    /**
+     * Its first file could not be opened or synced.
+     */
+    case io(FileError $e);
+
+    /**
+     * Its thread did not start.
+     */
+    case thread(string $why);
+
+    #[implicit]
+    public static function from(FileError $e) : JournalError
+    {
+        return .io($e);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Journal::JournalError& $e) : string
+{
+    return match ($e) {
+        .io($f) => "{$f}",
+        .thread($why) => "the journal thread did not start: {$why}",
+    };
+}

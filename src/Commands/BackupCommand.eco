@@ -1,62 +1,47 @@
 namespace Sediment::Commands;
 
 use std::fs;
-use std::io;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
+use Sediment::Inputs::BackupTarget;
 use Sediment::Lifecycle::Backup;
 
 /**
- * `backup <dir>`: a consistent copy of the data folder in a new or empty folder, taken beside a
- * running server (`Backup` says how). Exits 1 when it could not be taken, or when the server
- * retired a segment before its file was copied (its events are missing: back up again).
+ * Copies the data folder (catalog, app database, segments, journal) consistently into a new or
+ * empty folder, beside a running server (`Backup` says how). Exits 1 when it could not be taken,
+ * or when the server retired a segment before its file was copied (its events are missing: back
+ * up again).
  */
-public class BackupCommand : nexus::Command
+public class BackupCommand : nexus::Cli
 {
-    public const function name() : string
+    private Catalog $catalog;
+    private SedimentConfig $config;
+    private nexus::carbon::DatabaseConfig $database;
+
+    public constructor(Catalog $catalog, SedimentConfig $config, nexus::carbon::DatabaseConfig $database)
     {
-        return 'backup';
+        $this->catalog = $catalog;
+        $this->config = $config;
+        $this->database = $database;
     }
 
-    public const function summary() : string
+    public function handle(nexus::Payload& $payload, command::CLIContext& $out, BackupTarget $in) : status<nexus::Problem>
     {
-        return 'copy the data folder (catalog, segments, journal) into a new folder, beside a running server';
-    }
-
-    public const function options() : array<nexus::CommandOption>
-    {
-        array<nexus::CommandOption> $out = [];
-        $out[] = nexus::CommandOption(positional: 'dir', '<dir>', 'the new or empty folder to back up into', true);
-        return $out;
-    }
-
-    public function run(nexus::Invocation& $in) : int32
-    {
-        $kernel = guard $in->kernel() else {
-            return 1;
+        try intact($this->catalog);
+        fs::path $app = guard Sediment::DB::file($this->database) else ($why) {
+            return .error(failed("no backup: {$why}"));
         };
-        if (damaged($kernel->services->get<Catalog>())) {
-            return 1;
-        }
-        string $dir = $in->positional(0) ?? '';
-        if ($dir->empty()) {
-            io::eprintln('give the folder to back up into');
-            return 2;
-        }
-        fs::path $data = fs::path($kernel->services->get<SedimentConfig>()->data);
-        $taken = guard Backup::take($kernel->services->get<Catalog>(), $data, fs::path($dir)) else ($why) {
-            io::eprintln("no backup: {$why}");
-            return 1;
+        $taken = guard Backup::take($this->catalog, fs::path($this->config->data), fs::path($in->dir), app: $app) else ($why) {
+            return .error(failed("no backup: {$why}"));
         };
         int64 $bytes = 0;
         foreach ($taken->files as const &$f) {
             $bytes = $bytes + $f->bytes;
         }
-        io::println("{$taken->files->count()} files, {$taken->segments} segments, {$bytes} bytes in {$dir}");
+        $out->line("{$taken->files->count()} files, {$taken->segments} segments, {$bytes} bytes in {$in->dir}");
         if (!$taken->vanished->empty()) {
-            io::eprintln("{$taken->vanished->count()} segment(s) were retired while the backup ran and are not in it: back up again");
-            return 1;
+            return .error(failed("{$taken->vanished->count()} segment(s) were retired while the backup ran and are not in it: back up again"));
         }
-        return 0;
+        return .ok;
     }
 }

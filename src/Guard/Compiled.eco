@@ -1,0 +1,14 @@
+namespace Sediment::Guard;
+
+use Sediment::DB::Model::Rule;
+use Sediment::Expr::Program;
+
+/**
+ * A rule with its texts compiled.
+ */
+public struct Compiled
+{
+    public Rule $rule;
+    public Program $when;
+    public Program? $unless = null;
+}

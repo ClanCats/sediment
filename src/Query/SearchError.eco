@@ -1,0 +1,84 @@
+namespace Sediment::Query;
+
+use std::thread;
+use Sediment::Catalog::CatalogError;
+use Sediment::Native::File;
+use Sediment::Store::StoreError;
+
+/**
+ * Why a query did not run. A block that does not read is no such reason: the page says so in
+ * `errors` and goes on without it.
+ */
+public enum SearchError
+{
+    case catalog(CatalogError $e);
+
+    /**
+     * A reader thread did not start.
+     */
+    case thread(string $why);
+
+    #[implicit]
+    public static function from(CatalogError $e) : SearchError
+    {
+        return .catalog($e);
+    }
+}
+
+internal struct Found
+{
+    public array<Hit> $hits = [];
+    public StoreError? $error = null;
+}
+
+/**
+ * What every block of one query is matched against, shared by the reader threads instead of copied
+ * into each job.
+ */
+#[atomic]
+internal class Probe
+{
+    public const Query $q;
+    public const string $needle;
+
+    public constructor(const Query& $q)
+    {
+        $this->q = $q;
+        $this->needle = $q->needle();
+    }
+}
+
+/**
+ * One block for a reader thread: what to read, from which open file, and where to answer.
+ */
+internal struct ReadJob
+{
+    public Candidate $c;
+    public Probe $probe;
+    public File $file;
+    public thread::sender<Found> $reply;
+}
+
+namespace str;
+
+public function from(const Sediment::Query::SearchError& $e) : string
+{
+    return match ($e) {
+        .catalog($c) => "{$c}",
+        .thread($why) => "a query thread did not start: {$why}",
+    };
+}
+
+namespace nexus;
+
+extension Problem
+{
+    #[implicit]
+    public static function from(Sediment::Query::SearchError $e) : Problem
+    {
+        return match ($e) {
+            .catalog($c) => Problem::from($c),
+            .thread($why) => .server("a query thread did not start: {$why}"),
+        };
+    }
+}

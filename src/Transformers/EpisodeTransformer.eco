@@ -1,0 +1,12 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{MetricEpisode, MetricEpisodeMapping};
+
+/**
+ * A stretch of time a metric's rate was unusual, as the API shows it: what `MetricEpisode`
+ * exposes, `ended_at` null while it lasts.
+ */
+#[atomic]
+public class EpisodeTransformer : nexus::rest::Transformer<MetricEpisode>, MetricEpisodeMapping
+{
+}

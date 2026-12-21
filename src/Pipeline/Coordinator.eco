@@ -5,8 +5,10 @@ use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 use Sediment::Journal::{Fault, Files, Journal};
+use Sediment::Meter::Matched;
 use Sediment::Native::FileError;
 use Sediment::Store::{Block, BlockHeader, OpenSegment};
+use Sediment::Logs::{PublishingStopped, RedactionsUncounted};
 
 /**
  * Publishes blocks in each service's order, in rounds: whatever blocks are waiting (up to `ROUND`)
@@ -25,6 +27,7 @@ use Sediment::Store::{Block, BlockHeader, OpenSegment};
 #[atomic]
 public class Coordinator
 {
+    private nexus::Logger $log;
     private fs::path $data;
     private Catalog $catalog;
     private Files $files;
@@ -35,6 +38,7 @@ public class Coordinator
     private Tally $tally;
     private Ids $ids;
     private thread::handle? $worker = null;
+    private array<function<void(array<Matched>)>> $published = [];
     private thread::mutex<map<int64, uint64>> $shared = thread::mutex<map<int64, uint64>>(map<int64, uint64>());
 
     // only the coordinator thread touches these once it runs
@@ -43,8 +47,9 @@ public class Coordinator
     private map<int64, map<uint64, Encoded>> $waiting = map<int64, map<uint64, Encoded>>();
     private map<int64, OpenSegment> $open = map<int64, OpenSegment>();
 
-    public constructor(const fs::path& $data, Catalog $catalog, Files $files, Journal $journal, Fault $fault, int64 $segmentBytes, int64 $segmentAgeNs, Tally $tally, Ids $ids)
+    public constructor(const fs::path& $data, Catalog $catalog, Files $files, Journal $journal, Fault $fault, int64 $segmentBytes, int64 $segmentAgeNs, Tally $tally, Ids $ids, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->tally = $tally;
         $this->ids = $ids;
         $this->data = $data;
@@ -65,6 +70,16 @@ public class Coordinator
         $this->open = $open;
         $g = $this->shared->lock();
         $g->value = $progress;
+    }
+
+    /**
+     * `$hooks` hear what the metrics matched in every round, on the coordinator thread, once the
+     * round is committed and before `progress` shows it: the last one is handed it, any before it
+     * get a copy. Set before `start`.
+     */
+    public function publishing(array<function<void(array<Matched>)>> $hooks) : void
+    {
+        $this->published = $hooks;
     }
 
     /**
@@ -122,7 +137,7 @@ public class Coordinator
                     },
                 };
             }
-            $this->publish($ready);
+            $this->publish(mv $ready);
             if ($tick && !$this->fault->tripped()) {
                 $this->age(Clock::now());
             }
@@ -240,10 +255,16 @@ public class Coordinator
      * behind them go. A segment is sealed only once the blocks written to it are committed, since
      * recovery cuts unpublished bytes from open segments alone.
      */
-    private function publish(array<Encoded>& $ready) : void
+    private function publish(mv array<Encoded> $ready) : void
     {
+        // turned around, so popping hands each block over in order rather than copying it
+        array<Encoded> $queue = arr::room<Encoded>($ready->count());
+        while (!$ready->empty()) {
+            $queue[] = $ready->pop();
+        }
         $round = Round();
-        foreach ($ready as &$e) {
+        while (!$queue->empty()) {
+            Encoded $e = $queue->pop();
             if ($this->fault->tripped()) {
                 return;
             }
@@ -264,15 +285,16 @@ public class Coordinator
                 $this->halt("the block could not be written: {$err}");
                 return;
             };
-            $round->add($e, $seg, $offset, $bytes->size() as int64);
+            $round->add(mv $e, $seg, $offset, $bytes->size() as int64);
         }
         $this->commit($round);
     }
 
     /**
-     * Syncs the round's segments and records its blocks; false when publishing stopped.
+     * Syncs the round's segments and records its blocks, then hands what the metrics matched in
+     * them to the `published` hooks; false when publishing stopped.
      */
-    private function commit(Round& $round) : bool
+    private function commit(Round $round) : bool
     {
         if ($round->headers->empty() || $this->fault->tripped()) {
             return !$this->fault->tripped();
@@ -288,7 +310,7 @@ public class Coordinator
         }
         Catalog $catalog = $this->catalog;
         array<Counted> $redacted = $this->tally->take();
-        status<CatalogError> $r = $catalog->transaction(function[$catalog, $round, $redacted]() : status<CatalogError> {
+        status<CatalogError> $r = $catalog->transaction(function[$catalog, $round, mv $redacted]() : status<CatalogError> {
             try $round->store($catalog);
             try Tally::store($catalog, $redacted);
             return .ok;
@@ -300,17 +322,50 @@ public class Coordinator
         if ($this->fault->hit('after-catalog')) {
             return false;
         }
+        // how far each block's service was published before it
+        array<uint64> $before = arr::room<uint64>($round->headers->count());
+        usize $i = 0;
+        while ($i < $round->headers->count()) {
+            const BlockHeader& $h = &$round->headers[$i];
+            int64 $service = $h->service as int64;
+            uint64 $was = 0;
+            if ($this->done->has($service)) {
+                $was = $this->done->get($service);
+            }
+            $before[] = $was;
+            if (!$this->done->has($service) || $this->done->get($service) < $h->lastSeq) {
+                $this->done[$service] = $h->lastSeq;
+            }
+            $i++;
+        }
+        $this->files->reclaim($this->done, $this->journal->current());
+        // the hooks (the meter) only queue: what they queued is there once `progress` shows the
+        // round, and nothing they do holds up publishing
+        if (!$round->matched->empty() && !$this->published->empty()) {
+            array<Matched> $matched = [];
+            $matched->take_from($round->matched);
+            usize $j = 0;
+            while ($j < $matched->count()) {
+                $matched[$j]->after = $before[$round->blockOf[$j]];
+                $j++;
+            }
+            usize $k = 0;
+            while ($k + 1 < $this->published->count()) {
+                array<Matched> $copy = $matched;
+                const function<void(array<Matched>)>& $hear = $this->published[$k];
+                $hear(mv $copy);
+                $k++;
+            }
+            const function<void(array<Matched>)>& $last = $this->published[$this->published->count() - 1];
+            $last(mv $matched);
+        }
         {
             $g = $this->shared->lock();
             foreach ($round->headers as const &$h) {
                 int64 $service = $h->service as int64;
-                if (!$this->done->has($service) || $this->done->get($service) < $h->lastSeq) {
-                    $this->done[$service] = $h->lastSeq;
-                    $g->value[$service] = $h->lastSeq;
-                }
+                $g->value[$service] = $this->done->get($service);
             }
         }
-        $this->files->reclaim($this->done, $this->journal->current());
         return true;
     }
 
@@ -331,7 +386,7 @@ public class Coordinator
             return Tally::store($catalog, $left);
         });
         guard $r else ($why) {
-            nexus::Logger::process()->warn('redaction counts were not stored', ['error' => "{$why}"]);
+            $this->log->emit<RedactionsUncounted>("{$why}");
             return;
         };
     }
@@ -370,16 +425,18 @@ public class Coordinator
 
     private function halt(const string& $why) : void
     {
-        nexus::Logger::process()->error('publishing stopped', ['error' => $why]);
+        $this->log->emit<PublishingStopped>($why);
         $this->fault->trip();
     }
 }
 
 /**
  * The blocks one commit publishes: each block's header, Bloom filter, segment and place in it,
- * and the segments they went to.
+ * what the metrics matched in it, and the segments they went to. A class, so the catalog
+ * transaction that stores it shares it rather than copying it.
  */
-internal struct Round
+#[atomic]
+internal class Round
 {
     public array<BlockHeader> $headers = [];
     public array<string> $blooms = [];
@@ -389,7 +446,18 @@ internal struct Round
     public array<int64> $frames = [];
     public map<int64, OpenSegment> $segments = map<int64, OpenSegment>();
 
-    public function add(const Encoded& $e, OpenSegment $seg, int64 $offset, int64 $length) : void
+    /**
+     * What the metrics matched in the blocks that have something, and the index in `headers` of
+     * the block each one is of.
+     */
+    public array<Matched> $matched = [];
+    public array<usize> $blockOf = [];
+
+    /**
+     * Takes block `$e` into the round, what the metrics matched in it handed over rather than
+     * copied.
+     */
+    public function add(mv Encoded $e, OpenSegment $seg, int64 $offset, int64 $length) : void
     {
         $this->headers[] = $e->block->header;
         $this->blooms[] = $e->block->bloom;
@@ -398,6 +466,12 @@ internal struct Round
         $this->lengths[] = $length;
         $this->frames[] = $e->block->frames;
         $this->segments[$seg->id] = $seg;
+        Matched? $found = mv $e->matched;
+        Matched $m = guard mv $found else {
+            return;
+        };
+        $this->blockOf[] = $this->headers->count() - 1;
+        $this->matched[] = mv $m;
     }
 
     public const function touches(int64 $segment) : bool

@@ -1,0 +1,26 @@
+namespace Sediment::Inputs;
+
+/**
+ * A new user.
+ */
+#[nexus::input]
+public struct NewUser
+{
+    #[nexus::rule: { trim: true, notBlank: true, max: 320 }]
+    public string $email;
+
+    #[nexus::rule: { notBlank: true, max: 200 }]
+    public string $password;
+
+    /**
+     * `admin` or `reader`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['admin', 'reader'] }]
+    public string $role = 'reader';
+
+    /**
+     * Service names a reader is limited to; empty for every service.
+     */
+    #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
+    public array<string> $services = [];
+}

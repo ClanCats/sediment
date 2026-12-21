@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The process stops here on purpose, for the crash tests (`SEDIMENT_FAULT`).
+ */
+#[nexus::log: { level: "warn", message: "crashing on purpose (SEDIMENT_FAULT)" }]
+public struct CrashingOnPurpose
+{
+    public string $at;
+}

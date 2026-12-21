@@ -1,0 +1,56 @@
+namespace Sediment::Services;
+
+use Sediment::Cache::Versioned;
+use Sediment::DB::Repository::BanRepository;
+use Sediment::Native::Gzip;
+use Sediment::Services::BanService;
+use Sediment::Guard::{Actors, Changes};
+use Sediment::Guard::Listed;
+
+/**
+ * The active bans as plain text, for firewalls and proxies that fetch them every few minutes. The
+ * text of each kind is built once, with a session of its own, and kept until a ban changes, so a
+ * fetch that changed nothing costs a compare of the ETag.
+ */
+#[atomic]
+public class BlocklistService
+{
+    private carbon::DB $db;
+    private Changes $changes;
+    private Versioned<Listed> $built = Versioned<Listed>();
+
+    public constructor(carbon::DB $db, Changes $changes)
+    {
+        $this->db = $db;
+        $this->changes = $changes;
+    }
+
+    /**
+     * The list of kind `$kind`, built again when the bans changed since it last was.
+     */
+    public function of(const string& $kind) : result<Listed, nexus::Problem>
+    {
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        int64 $version = $this->changes->bans();
+        Listed? $kept = $this->built->get($kind, $version);
+        if ($kept != null) {
+            Listed $fresh = guard $kept;
+            return .ok($fresh);
+        }
+        BanRepository $repo = try $this->db->scoped()->repo<BanRepository>();
+        array<string> $values = try BanService($repo, $this->changes)->values($kind);
+        string $text = '';
+        foreach ($values as const &$v) {
+            $text->append($v);
+            $text->append("\n");
+        }
+        string $packed = Gzip::deflate($text, 6)->or('');
+        string $sum = crypto::hex(crypto::sha256($text));
+        string $tag = $sum->sub(0, 16)->clone();
+        Listed $l = Listed($version, $text, $packed, $tag, $values->count() as int64);
+        $this->built->put($kind, $version, $l);
+        return .ok($l);
+    }
+}

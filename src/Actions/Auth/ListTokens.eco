@@ -1,0 +1,29 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Services::Users;
+use Sediment::Types::Caller;
+use Sediment::Transformers::TokenTransformer;
+
+/**
+ * `GET /v1/tokens`: your personal tokens (for MCP clients and scripts); browser sign-ins are not
+ * listed.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListTokens : nexus::Action
+{
+    private Users $users;
+    private TokenTransformer $transformer;
+
+    public constructor(Users $users, TokenTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        array<nexus::auth::StoredToken> $all = try $this->users->tokensOf($c->user);
+        return $this->transformer->createCollectionResponse($payload, $all);
+    }
+}

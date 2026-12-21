@@ -1,0 +1,183 @@
+namespace Sediment::Lifecycle;
+
+use std::thread;
+use Sediment::Codec::Clock;
+
+/**
+ * One job on a worker's clock: `act` runs every `every` milliseconds, next once `due` ran out.
+ */
+internal struct Beat
+{
+    public int64 $every;
+    public int64 $due;
+    public function<void(int64)> $act;
+}
+
+/**
+ * A thread of its own that runs jobs on a clock: every so many milliseconds, a job's `act` with
+ * the time (unix nanoseconds) it runs as of. The thread wakes every `tick`, so a job due more
+ * often than that runs every tick. Jobs are set with `every` before `start`; `stop` forgets them,
+ * so a job may hold on to the worker's owner without keeping it alive.
+ *
+ * Its time is the wall clock until a test holds it (`hold`). From then on it moves only by
+ * `advance`, which runs what came due on the caller and waits (through `settle`) for what that
+ * handed on, so a test moves a worker days ahead instead of waiting for it.
+ */
+#[atomic]
+public class Worker
+{
+    private int64 $tick;
+    private function<void()> $settle;
+    private atomic<bool> $on = atomic<bool>(false);
+    private atomic<bool> $held = atomic<bool>(false);
+    // the time a held clock stands at, unix nanoseconds
+    private atomic<int64> $at = atomic<int64>(0);
+    private thread::handle? $thread = null;
+    private thread::mutex<array<Beat>> $beats = thread::mutex<array<Beat>>([]);
+
+    /**
+     * A worker whose thread wakes every `$tickMs` milliseconds.
+     */
+    public constructor(int64 $tickMs)
+    {
+        $this->tick = $tickMs;
+        $this->settle = function() : void {};
+    }
+
+    /**
+     * A worker whose jobs hand work on to a mailbox: `$settle` waits until it ran, for `advance`.
+     */
+    public constructor(int64 $tickMs, settle: function<void()> $settle)
+    {
+        $this->tick = $tickMs;
+        $this->settle = $settle;
+    }
+
+    /**
+     * Runs `$act` every `$ms` milliseconds, the first time `$ms` after `start`.
+     */
+    public function every(int64 $ms, function<void(int64)> $act) : void
+    {
+        $this->every($ms, first: $ms, $act);
+    }
+
+    /**
+     * Runs `$act` every `$ms` milliseconds, the first time `$first` after `start` (0: at once).
+     */
+    public function every(int64 $ms, first: int64 $first, function<void(int64)> $act) : void
+    {
+        $g = $this->beats->lock();
+        $g->value[] = Beat($ms, $first, $act);
+    }
+
+    /**
+     * Starts the thread; the jobs due at once run on it first.
+     */
+    public function start() : status<thread::error>
+    {
+        if ($this->on->load()) {
+            return .ok;
+        }
+        $this->on->store(true);
+        Worker $self = $this;
+        thread::handle $h = guard thread::spawn(function[$self]() : void {
+            $self->pass(0, true);
+            while ($self->alive()) {
+                thread::sleep($self->tick as usize);
+                if ($self->alive()) {
+                    $self->pass($self->tick, true);
+                }
+            }
+        }) else ($e) {
+            $this->on->store(false);
+            $this->forget();
+            return .error($e);
+        };
+        $this->thread = $h;
+        return .ok;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    /**
+     * Stops the thread, waits for the job under way, and forgets the jobs.
+     */
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->thread?->join();
+        $this->thread = null;
+        $this->forget();
+    }
+
+    /**
+     * The time the jobs run as of: the wall clock, or where a held clock stands. Unix nanoseconds.
+     */
+    public const function now() : int64
+    {
+        if ($this->held->load()) {
+            return $this->at->load();
+        }
+        return Clock::now();
+    }
+
+    /**
+     * Stops the clock at the wall clock's time: from now on only `advance` moves it. Answers once a
+     * pass of the thread under way is through.
+     */
+    public function hold() : void
+    {
+        if ($this->held->load()) {
+            return;
+        }
+        $this->at->store(Clock::now());
+        $this->held->store(true);
+        // a pass of the thread under way is through once the lock is free
+        {
+            $g = $this->beats->lock();
+        }
+    }
+
+    /**
+     * Moves the clock `$ms` milliseconds ahead (holding it first), runs every job that came due
+     * meanwhile once, on the caller, and waits until what they handed on ran.
+     */
+    public function advance(int64 $ms) : void
+    {
+        $this->hold();
+        $this->at->add($ms * 1000000);
+        $this->pass($ms, false);
+        function<void()> $settle = $this->settle;
+        $settle();
+    }
+
+    /**
+     * `$ms` went by: runs the jobs that came due, in the order they were set. The thread's passes
+     * (`$wall`) do nothing while the clock is held.
+     */
+    internal function pass(int64 $ms, bool $wall) : void
+    {
+        $g = $this->beats->lock();
+        if ($wall && $this->held->load()) {
+            return;
+        }
+        int64 $now = $this->now();
+        foreach ($g->value as &$b) {
+            $b->due = $b->due - $ms;
+            if ($b->due <= 0) {
+                $b->due = $b->every;
+                function<void(int64)> $act = $b->act;
+                $act($now);
+            }
+        }
+    }
+
+    private function forget() : void
+    {
+        $g = $this->beats->lock();
+        $g->value = [];
+    }
+}

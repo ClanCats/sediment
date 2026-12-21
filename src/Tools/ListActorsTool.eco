@@ -1,0 +1,47 @@
+namespace Sediment::Tools;
+
+use Sediment::Services::ActorService;
+
+use Sediment::Shape::{Shaped, Shaper, Views};
+use Sediment::Inputs::ActorsArgs;
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::DB::Model::Actor;
+use Sediment::Types::ActorList;
+
+/**
+ * The actors Guard counted (the clients of services that name an actor attribute, like the IP
+ * addresses of an access log), one table row each: events in all and in the last `days` days,
+ * strikes, whether banned. `filter.sort` is `last_seen` (the default), `events`, `strikes` or
+ * `recent` (the busiest of the last `filter.days` first). Admins only. get_actor shows one whole.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListActorsTool : nexus::mcp::Tool
+{
+    private ActorService $actors;
+    private ActorTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
+
+    public constructor(ActorService $actors, ActorTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    {
+        $this->network = $network;
+        $this->transformer = $transformer;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload, ActorsArgs $in) : result<nexus::Response, nexus::Problem>
+    {
+        ActorList $found = try $this->actors->list($in->filter);
+        json::Value $rows = Documents::many<Actor>($this->transformer, $found->actors, $this->network, ActorTransformer::listed($found));
+        if (Shaped::wantsJson($in->format, $in->fields)) {
+            return .ok(Shaped::json(json::object(['actors' => $rows])));
+        }
+        string $notes = '';
+        if ($rows->count() == 0) {
+            $notes = "no actors yet: a service needs an actor_attr (update_service) before Guard counts its clients\n";
+        }
+        array<string> $hoist = ['kind'];
+        array<string> $none = [];
+        return .ok(Shaped::list(json::object(), 'actors', Guarded::dated($rows), Views::ACTOR, $in->fields, Shaper(Shaped::CLIP), $hoist, $none, $notes, 'name a field in fields to get it whole'));
+    }
+}

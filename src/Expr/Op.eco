@@ -1,0 +1,16 @@
+namespace Sediment::Expr;
+
+/**
+ * How a comparison compares: `like` and `unlike` are `~` and `!~`, a glob.
+ */
+public enum Op : uint8
+{
+    case eq = 0;
+    case ne = 1;
+    case lt = 2;
+    case le = 3;
+    case gt = 4;
+    case ge = 5;
+    case like = 6;
+    case unlike = 7;
+}

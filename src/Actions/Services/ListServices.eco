@@ -1,26 +1,8 @@
 namespace Sediment::Actions::Services;
 
-use Sediment::Catalog::Catalog;
-use Sediment::Middleware::Caller;
-use Sediment::Query::Render;
-use Sediment::Services::{Directory, Service};
-
-/**
- * What one service has stored.
- */
-internal struct Volume
-{
-    public int64 $service;
-    public int64 $events = 0;
-    public int64 $raw = 0;
-    public int64 $stored = 0;
-    public int64 $blocks = 0;
-
-    /**
-     * The newest event's time; null with no blocks.
-     */
-    public int64? $last = null;
-}
+use Sediment::Services::{Directory, Service, StatsService};
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Types::{Caller, ServiceList};
 
 /**
  * `GET /v1/services`: the services this user sees, with what they sent and what it takes on
@@ -31,65 +13,21 @@ internal struct Volume
 public class ListServices : nexus::Action
 {
     private Directory $directory;
-    private Catalog $catalog;
+    private StatsService $stats;
+    private ServiceTransformer $transformer;
 
-    public constructor(Directory $directory, Catalog $catalog)
+    public constructor(Directory $directory, StatsService $stats, ServiceTransformer $transformer)
     {
         $this->directory = $directory;
-        $this->catalog = $catalog;
+        $this->stats = $stats;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ListServices::list($this->directory, $this->catalog, $c);
-        return .ok(nexus::Response(json: json::object(['services' => $out])));
-    }
-
-    /**
-     * The services `$c` sees, with their volume and ratio; `/v1/services` and the MCP tool
-     * `list_services` answer it.
-     */
-    public static function list(Directory $directory, Catalog $catalog, const Caller& $c) : result<json::Value, nexus::Problem>
-    {
-        array<Service> $all = try $directory->all();
-        // the running totals the publishing keeps, one row a service; stored bytes are whole
-        // blocks on disk: header, payload and Bloom filter
-        array<sqlite::Value> $none = [];
-        array<Volume> $volumes = try $catalog->rows<Volume>('SELECT service_id, events, raw_bytes, stored_bytes, blocks, max_t FROM service_totals', $none, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5)));
-        $byService = map<int64, Volume>();
-        foreach ($volumes as const &$v) {
-            $byService[$v->service] = $v;
-        }
-        // what retention and the disk guard took, one row a service with any
-        array<Volume> $gone = try $catalog->rows<Volume>('SELECT service_id, 0, 0, SUM(expired_bytes), 0 FROM stats_daily GROUP BY service_id HAVING SUM(expired_bytes) > 0', $none, (const sqlite::Statement& $st) => Volume($st->int(0) ?? 0, 0, 0, $st->int(3) ?? 0, 0, null));
-        $expired = map<int64, int64>();
-        foreach ($gone as const &$v) {
-            $expired[$v->service] = $v->stored;
-        }
-        json::Value $out = json::arr();
-        foreach ($all as const &$s) {
-            if (!$c->sees($s->id)) {
-                continue;
-            }
-            $v = Volume($s->id);
-            if ($byService->has($s->id)) {
-                $v = $byService->get($s->id);
-            }
-            json::Value $o = $s->toJson();
-            $o['events'] = $v->events;
-            $o['raw_bytes'] = $v->raw;
-            $o['stored_bytes'] = $v->stored;
-            $o['blocks'] = $v->blocks;
-            int64 $lost = 0;
-            if ($expired->has($s->id)) {
-                $lost = $expired->get($s->id);
-            }
-            $o['expired_bytes'] = $lost;
-            $o['ratio'] = Render::ratio($v->raw, $v->stored);
-            $o['last_event'] = Render::moment($v->last);
-            $out[] = $o;
-        }
-        return .ok($out);
+        array<Service> $seen = try $this->directory->seenBy($c);
+        ServiceList $found = try $this->stats->listed(mv $seen);
+        return $this->transformer->createCollectionResponse($payload, $found->services, nexus::rest::Meta(), ServiceTransformer::listed($found));
     }
 }

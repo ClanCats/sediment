@@ -3,14 +3,6 @@ namespace Sediment::Middleware;
 use Sediment::Services::Keys;
 
 /**
- * Who is sending logs, put by `RequireProducer`: the service its token names.
- */
-public struct Producer
-{
-    public int64 $service;
-}
-
-/**
  * Lets through only ingest tokens: a service's subject and the `ingest` scope. A person's token
  * cannot send logs, so nobody can write into a service by accident.
  */
@@ -30,7 +22,7 @@ public class RequireProducer : nexus::Middleware
             return $r;
         };
         int64 $service = guard Keys::serviceOf($id) else {
-            return nexus::Response(json: json::object(['error' => 'only an ingest token may send logs']), status: 403);
+            return $payload->fail(.forbidden('only an ingest token may send logs'));
         };
         $payload->put<Producer>(Producer($service));
         return $next->run($payload);

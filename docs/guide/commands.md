@@ -43,17 +43,19 @@ sediment user:create --email dana@example.com --password 'a long password' --sco
 
 #### token:create
 
-Makes a token that never expires, and prints it. Exactly one of `--service` or `--user`:
+Makes a token that never expires, and prints it. Exactly one of `--service`, `--user` or `--blocklist`:
 
 ```bash
 sediment token:create --service billing --name billing-prod     # an ingest token
 sediment token:create --user you@example.com --name prometheus  # a personal token
+sediment token:create --blocklist --name edge-firewall           # a list token for Guard's blocklist
 ```
 
 | Option | What it does |
 |---|---|
 | `--service <name>` | An ingest token for this service. The service is created if it is new. |
 | `--user <email>` | A personal token that reads as this user. |
+| `--blocklist` | A list token, which reads [Guard's blocklist](./guard.md#fetching-the-blocklist) and nothing else. |
 | `--name <name>` | What the token is for, so you know what to revoke later. Default `cli`. |
 
 [Users, roles and tokens](./access.md#tokens) explains the kinds of tokens.

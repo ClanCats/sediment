@@ -9,60 +9,17 @@ use Sediment::Services::{Directory, Service};
 use Sediment::Store::{Blocks, Located, Scan, SegmentPaths, SegmentReader};
 
 /**
- * What a rebuild found, and what it could not use.
- */
-public struct Rebuilt
-{
-    public int64 $segments = 0;
-    public int64 $blocks = 0;
-
-    /**
-     * Where the catalog it replaced went; empty when there was none.
-     */
-    public string $setAside = '';
-
-    /**
-     * Everything left out or started empty, one sentence each.
-     */
-    public array<string> $problems = [];
-}
-
-/**
- * The seqs a segment's blocks span.
- */
-internal struct Seqs
-{
-    public uint64 $first = 0;
-    public uint64 $last = 0;
-}
-
-/**
- * One segment file as a scan worker read it.
- */
-internal struct Scanned
-{
-    public usize $index;
-    public string $path;
-    public Scan? $scan = null;
-
-    /**
-     * Each block's events as codec 1 frames, in bytes, in the scan's order.
-     */
-    public array<int64> $frames = [];
-
-    public array<string> $problems = [];
-}
-
-/**
  * Makes the catalog again from the segment files and from whatever still has what only the catalog
  * knew. The segments are walked in parallel (each block header says what its catalog row says, and
  * its Bloom filter sits behind its payload), the new catalog is written to a file of its own, and
  * only then put in place of the old one, which is kept beside it as `catalog.broken-<ns>.sqlite`.
  *
- * Users, tokens, OAuth, services, producers, instances, dedup rows and statistics are copied table by table
- * from the old catalog, or, for each table that does not read there, from the snapshot. The service
+ * Services, producers, instances, dedup rows and statistics are copied table by table from the old
+ * catalog, or, for each table that does not read there, from the snapshot. The service
  * sidecars (`segments/<id>/service.json`) then put back every service's name and settings, and a
  * service that is in the segments and nowhere else is named `service-<id>`.
+ *
+ * Users, tokens and OAuth live in the app's database (`app.sqlite`), which a rebuild leaves alone.
  *
  * Nothing may hold the old catalog open while it runs: `rebuild-catalog` and the engine close
  * their connections first.
@@ -74,7 +31,7 @@ public struct Rebuild
      */
     public static function kept() : array<string>
     {
-        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
+        array<string> $tables = ['services', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
         return $tables;
     }
 
@@ -431,8 +388,8 @@ public struct Rebuild
                 $problems[] = "{$file} is not a service: left out";
                 continue;
             };
-            array<sqlite::Value> $row = [.int($s->id), .text($s->name), .int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->createdAt), .text($s->filter->name())];
-            guard $catalog->write('INSERT INTO services (id, name, retention_days, quota_bytes_day, redact, created_at, filter) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, retention_days = excluded.retention_days, quota_bytes_day = excluded.quota_bytes_day, redact = excluded.redact, created_at = excluded.created_at, filter = excluded.filter', $row) else ($e) {
+            array<sqlite::Value> $row = [.int($s->id), .text($s->name), .int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->createdAt), .text($s->filter->name()), .text($s->actorAttr), .text($s->actorKind)];
+            guard $catalog->write('INSERT INTO services (id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, retention_days = excluded.retention_days, quota_bytes_day = excluded.quota_bytes_day, redact = excluded.redact, created_at = excluded.created_at, filter = excluded.filter, actor_attr = excluded.actor_attr, actor_kind = excluded.actor_kind', $row) else ($e) {
                 $problems[] = "{$file} could not be put back: {$e}";
                 continue;
             };

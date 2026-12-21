@@ -1,0 +1,15 @@
+namespace Sediment::Types;
+
+/**
+ * One service's day in `stats_daily`.
+ */
+public struct DayStat
+{
+    public string $day;
+    public int64 $events = 0;
+    public int64 $raw = 0;
+    public int64 $stored = 0;
+    public int64 $rejected = 0;
+    public int64 $redactions = 0;
+    public int64 $expired = 0;
+}

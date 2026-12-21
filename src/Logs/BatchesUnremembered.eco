@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * The batch numbers of a group were not kept, so their repeats are not caught.
+ */
+#[nexus::log: { level: "warn", message: "batch numbers were not remembered" }]
+public struct BatchesUnremembered
+{
+    public int64 $batches;
+    public string $error;
+}

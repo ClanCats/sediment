@@ -1,0 +1,41 @@
+namespace Sediment::Tools;
+
+use Sediment::Types::Caller;
+use Sediment::Services::{Directory, Service};
+use Sediment::Shape::{Shaped, Shaper, Views};
+
+/**
+ * What the tools that manage services and ingest tokens share: a service by its name, with the
+ * close names when there is none, and times as people read them.
+ */
+public struct Manage
+{
+    /**
+     * Service `$name`, for an admin: they see every service.
+     */
+    public static function service(Directory $directory, const Caller& $c, const string& $name) : result<Service, nexus::Problem>
+    {
+        $s = guard $directory->named($name) else {
+            string $hint = try ServiceNames::hint($directory, $c, $name);
+            return .error(.badRequest("there is no service {$name}; {$hint}"));
+        };
+        return .ok($s);
+    }
+
+    /**
+     * `$doc` with its unix-second times (`created_at`, `expires_at`) as `2026-12-16 09:12:03`
+     * UTC, for the text answers.
+     */
+    public static function dated(const json::Value& $doc) : json::Value
+    {
+        return Dated::of($doc, ['created_at', 'expires_at']);
+    }
+
+    /**
+     * A service just written, as its transformer writes it, as a write answers it.
+     */
+    public static function answer(const json::Value& $service, const string& $notes) : result<nexus::Response, nexus::Problem>
+    {
+        return .ok(Shaped::one(Manage::dated($service), Views::SERVICE_ONE, '', Shaper(0), $notes));
+    }
+}

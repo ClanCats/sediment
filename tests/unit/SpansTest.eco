@@ -1,0 +1,60 @@
+/**
+ * The spans and times the API and the tools take: `90s`, `15m`, `2h`, `7d`, RFC 3339 or a unix
+ * number; Guard's spans in seconds, and what each refuses.
+ */
+
+use ecotest::expect;
+use Sediment::Codec::Clock;
+use Sediment::Guard::Spans;
+use Sediment::Query::Params;
+
+#[group: "unit"]
+test spans_read_seconds_minutes_hours_and_days
+{
+    expect(Params::span('90s') ?? 0)->is(90000000000);
+    expect(Params::span('2h') ?? 0)->is(7200000000000);
+    expect(Params::span(' 7d ') ?? 0)->is(604800000000000);
+    expect(Params::span('15') == null)->yes();
+    expect(Params::span('m') == null)->yes();
+    expect(Params::span('3w') == null)->yes();
+    expect(Params::span('') == null)->yes();
+}
+
+#[group: "unit"]
+test times_read_rfc3339_unix_numbers_and_ages
+{
+    expect(Params::time('2026-12-01T10:00:00Z') ?? 0)->is(1796119200000000000);
+    expect(Params::time('1796119200') ?? 0)->is(1796119200000000000);
+    expect(Params::time('1796119200000') ?? 0)->is(1796119200000000000);
+    int64 $before = Clock::now() - 3600000000000;
+    int64 $hour = Params::time('1h') ?? 0;
+    expect($hour >= $before && $hour <= Clock::now() - 3600000000000 + 1000000000)->yes();
+    expect(Params::time('') == null)->yes();
+    expect(Params::time('yesterday') == null)->yes();
+}
+
+#[group: "unit"]
+test clamp_keeps_a_number_in_its_range
+{
+    expect(Params::clamp(0, 1, 500))->is(1);
+    expect(Params::clamp(9000, 1, 500))->is(500);
+    expect(Params::clamp(42, 1, 500))->is(42);
+}
+
+#[group: "unit"]
+test guard_spans_are_whole_seconds_or_nothing
+{
+    expect(Spans::secs('release_after', '14d')->or(null) ?? 0)->is(1209600);
+    expect(Spans::secs('release_after', null)->or(7) == null)->yes();
+    expect(Spans::secs('release_after', '')->or(7) == null)->yes();
+    bool $refused = match (Spans::secs('release_after', 'soon')) {
+        .ok($s) => false,
+        .error($p) => $p->fields()[0]->field == 'release_after',
+    };
+    expect($refused)->yes();
+    bool $tooShort = match (Spans::secs('within', '0s')) {
+        .ok($s) => false,
+        .error($p) => true,
+    };
+    expect($tooShort)->yes();
+}

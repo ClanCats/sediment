@@ -1,0 +1,102 @@
+/**
+ * Sediment's own log, stored in a service of its own while it serves: what it logs comes back
+ * from the events API, the access lines of answered requests stay out, the least level holds, and
+ * an empty `SEDIMENT_SELF_LOG` makes no service at all.
+ */
+
+use std::thread;
+use ecotest::expect;
+use Sediment::Services::Directory;
+
+internal struct Own
+{
+    /**
+     * The messages service `$service` holds, oldest first.
+     */
+    public static function messages(World $w, const string& $service) : array<string>
+    {
+        array<string> $out = [];
+        if ($w->app->kernel->services->get<Directory>()->named($service) == null) {
+            return $out;
+        }
+        ordered_map<string, string> $q = ['service' => $service, 'order' => 'asc', 'limit' => '1000'];
+        json::Value $doc = $w->api->get('/v1/events', query: $q)->status(200)->document();
+        json::Value $data = $doc->get('data') ?? json::arr();
+        usize $i = 0;
+        usize $n = $data->asArray()?->count() ?? 0;
+        while ($i < $n) {
+            json::Value $e = $data->at($i) ?? json::object();
+            $out[] = $e->get('message')?->asStr() ?? '';
+            $i++;
+        }
+        return $out;
+    }
+
+    /**
+     * Whether `$all` holds message `$message`.
+     */
+    public static function has(const array<string>& $all, const string& $message) : bool
+    {
+        foreach ($all as const &$m) {
+            if ($m == $message) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Waits until service `$service` holds message `$message`; false after ten seconds.
+     */
+    public static function arrives(World $w, const string& $service, const string& $message) : bool
+    {
+        int32 $tries = 0;
+        while ($tries < 200) {
+            if (Own::has(Own::messages($w, $service), $message)) {
+                return true;
+            }
+            thread::sleep(50);
+            $tries++;
+        }
+        return false;
+    }
+}
+
+#[group: "integration"]
+test what_sediment_logs_comes_back_from_its_own_service
+{
+    $w = World(['SEDIMENT_SELF_LOG' => 'sediment']);
+    $w->send('{"events":[{"message":"hello"}]}');
+    $w->app->kernel->log->info('self log marker', ['req' => 'r7', 'user' => 42]);
+    expect(Own::arrives($w, 'sediment', 'self log marker'))->yes();
+    foreach (Own::messages($w, 'sediment') as const &$m) {
+        expect($m->starts('POST /v1/ingest'))->no();
+    }
+    ordered_map<string, string> $q = ['service' => 'sediment', 'trace' => 'r7'];
+    json::Value $doc = $w->api->get('/v1/events', query: $q)->status(200)->document();
+    json::Value $e = ($doc->get('data') ?? json::arr())->at(0) ?? json::object();
+    expect($e->get('message')?->asStr() ?? '')->is('self log marker');
+    expect(json::dump($e->get('attrs') ?? json::object()))->is('{"user":42}');
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_least_level_keeps_info_out
+{
+    $w = World(['SEDIMENT_SELF_LOG' => 'own', 'SEDIMENT_SELF_LOG_LEVEL' => 'warn']);
+    $w->app->kernel->log->info('quiet line');
+    $w->app->kernel->log->warn('loud line');
+    expect(Own::arrives($w, 'own', 'loud line'))->yes();
+    expect(Own::has(Own::messages($w, 'own'), 'quiet line'))->no();
+    $w->stop();
+}
+
+#[group: "integration"]
+test an_empty_self_log_makes_no_service
+{
+    $w = World();
+    $w->app->kernel->log->warn('nobody keeps this');
+    thread::sleep(300);
+    expect($w->app->kernel->services->get<Directory>()->named('sediment') == null)->yes();
+    $w->stop();
+}

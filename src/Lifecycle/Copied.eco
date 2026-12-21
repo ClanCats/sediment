@@ -1,0 +1,11 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * One file of a backup: where it is under the backup folder, its size and its crc32c.
+ */
+public struct Copied
+{
+    public string $path;
+    public int64 $bytes;
+    public uint32 $crc;
+}

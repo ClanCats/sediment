@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
-import { Gear, ListMagnifyingGlass, ShieldCheck, Stack } from '@phosphor-icons/react'
+import { Barricade, ChartLine, Gear, ListMagnifyingGlass, ShieldCheck, Stack } from '@phosphor-icons/react'
 import { useMe } from '@/lib/me'
 import { cn } from '@/lib/utils'
 import { Mark } from '@/components/kit/Mark'
@@ -8,6 +8,8 @@ import { Mark } from '@/components/kit/Mark'
 const NAV = [
   { to: '/explore', label: 'Explore', icon: ListMagnifyingGlass },
   { to: '/services', label: 'Services', icon: Stack },
+  { to: '/metrics', label: 'Metrics', icon: ChartLine },
+  { to: '/guard', label: 'Guard', icon: Barricade, admin: true },
   { to: '/admin', label: 'Admin', icon: ShieldCheck, admin: true },
   { to: '/settings', label: 'Settings', icon: Gear },
 ]

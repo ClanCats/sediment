@@ -1,0 +1,69 @@
+namespace Sediment::DB::Model;
+
+/**
+ * A metric: the events it counts (`expr`, one event at a time), of which services (none named:
+ * every service), and how its rate is judged against what it learned to expect: over the last
+ * `windowMins` minutes, abnormal once it is `sensitivity` deviations away and at least `minDelta`
+ * events off. `generation` grows whenever what it counts changes, which starts its counts again,
+ * from `backfillDays` back.
+ */
+#[carbon::model: 'metrics']
+public class Metric : carbon::Model<Metric, MetricRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    #[nexus::expose]
+    public int64 $id = 0;
+    #[nexus::expose]
+    public string $name;
+    #[nexus::expose]
+    public string $title = '';
+    #[nexus::expose: { key: 'when' }]
+    public string $expr;
+
+    #[carbon::codec: 'csv']
+    #[nexus::expose]
+    public array<string> $services = [];
+    #[nexus::expose]
+    public bool $enabled = true;
+    #[nexus::expose]
+    public bool $keepHits = true;
+    #[nexus::expose]
+    public int64 $windowMins = 15;
+    #[nexus::expose]
+    public float64 $sensitivity = 4.0;
+    #[nexus::expose]
+    public int64 $minDelta = 5;
+    #[nexus::expose]
+    public int64 $generation = 1;
+    #[nexus::expose]
+    public int64 $backfillDays = 28;
+    #[nexus::expose]
+    public string $note = '';
+    #[nexus::expose]
+    public int64 $createdAt = 0;
+    #[nexus::expose]
+    public int64 $updatedAt = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    /**
+     * Whether it counts the events of a service named `$service`.
+     */
+    public const function covers(const string& $service) : bool
+    {
+        if ($this->services->empty()) {
+            return true;
+        }
+        foreach ($this->services as const &$s) {
+            if ($s == $service) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

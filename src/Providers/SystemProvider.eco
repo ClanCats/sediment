@@ -1,16 +1,19 @@
 namespace Sediment::Providers;
 
-use container::Container;
 use Sediment::Actions::System::Health;
+use Sediment::Transformers::HealthTransformer;
+use Sediment::Types::Alive;
+use container::Container;
 
 /**
- * Health and the server's own state.
+ * Whether the server answers.
  */
 public class SystemProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
-        $app->bindAction<Health>((Container $c) => Health())
+        $app->bindTransformer<Alive, HealthTransformer>();
+        $app->bindAction<Health>((Container $c) => Health($c->get<HealthTransformer>()))
             ->route([.get], '/v1/health');
     }
 }

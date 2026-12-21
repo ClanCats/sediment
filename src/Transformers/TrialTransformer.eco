@@ -1,0 +1,45 @@
+namespace Sediment::Transformers;
+
+use Sediment::Codec::Clock;
+use Sediment::Types::TrialResult;
+
+/**
+ * What a rule trial found: each strike it would have made (actor, when, evidence), how much it
+ * read, whether it stopped early and why, from when, and what it could not read.
+ */
+#[atomic]
+public class TrialTransformer : nexus::rest::Transformer<TrialResult>
+{
+    public function name() : string
+    {
+        return 'trial';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const TrialResult& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        json::Value $strikes = json::arr();
+        foreach ($t->strikes as const &$s) {
+            $strikes[] = json::object(['kind' => $s->kind, 'value' => $s->value, 'at' => $s->at, 'evidence' => $s->evidence]);
+        }
+        $item->value('strikes', $strikes);
+        $item->int('scanned', $t->scanned);
+        $item->int('actors', $t->actors);
+        $item->int('allowed', $t->allowed);
+        $item->bool('partial', !$t->stopped->empty());
+        $item->text('stopped', $t->stopped);
+        $item->text('from', Clock::format($t->from));
+        $item->texts('problems', $t->problems, item: 'problem');
+    }
+}

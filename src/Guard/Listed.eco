@@ -1,0 +1,14 @@
+namespace Sediment::Guard;
+
+/**
+ * The blocklist of one kind as it is served: one value a line, gzipped too, and a tag of its
+ * bytes, so an unchanged list gives the same tag (the ETag) across restarts.
+ */
+public struct Listed
+{
+    public int64 $version;
+    public string $body;
+    public string $gzip;
+    public string $tag;
+    public int64 $count;
+}

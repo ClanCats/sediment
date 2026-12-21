@@ -1,0 +1,86 @@
+namespace Sediment::Meter;
+
+use std::thread;
+use Sediment::DB::Model::MetricModel;
+use Sediment::Types::{Bucket, Resolution, Series};
+
+/**
+ * The learned rates read back from `metric_models`, one per metric, kept until a newer one is
+ * learned. Shared by every thread: a rate answers one caller at a time.
+ */
+#[atomic]
+public class Forecasts
+{
+    private thread::mutex<map<int64, Forecast>> $held = thread::mutex<map<int64, Forecast>>(map<int64, Forecast>());
+
+    /**
+     * What `$m`'s rate expects at each of `$at` (unix seconds).
+     */
+    public function at(const MetricModel& $m, const array<int64>& $at) : result<Expected, ForecastError>
+    {
+        $g = $this->held->lock();
+        bool $fresh = !$g->value->has($m->metricId);
+        if (!$fresh) {
+            Forecast $have = $g->value->get($m->metricId);
+            $fresh = $have->trainedAt != $m->trainedAt || $have->generation != $m->generation;
+        }
+        if ($fresh) {
+            Forecast $loaded = try Forecast::load($m);
+            $g->value[$m->metricId] = $loaded;
+        }
+        Forecast $f = $g->value->get($m->metricId);
+        return .ok(Expected($f->rates($at), $f->sigma));
+    }
+
+    public function forget(int64 $metric) : void
+    {
+        $g = $this->held->lock();
+        $g->value->remove($metric);
+    }
+
+    /**
+     * Fills in what each bucket of `$s` was expected to hold, and its band, from `$m`'s rate.
+     */
+    public function fill(const MetricModel& $m, Series& $s) : status<ForecastError>
+    {
+        int64 $step = $s->res->secs();
+        // a day is the sum of its hours, the rest are asked at their middle
+        int64 $points = 1;
+        if ($s->res == Resolution::day) {
+            $points = 24;
+        }
+        array<int64> $at = arr::room<int64>($s->buckets->count() * ($points as usize));
+        foreach ($s->buckets as const &$b) {
+            if ($points == 1) {
+                $at[] = $b->t + $step / 2;
+                continue;
+            }
+            int64 $h = 0;
+            while ($h < $points) {
+                $at[] = $b->t + $h * 3600 + 1800;
+                $h++;
+            }
+        }
+        Expected $e = try $this->at($m, $at);
+        usize $i = 0;
+        foreach ($s->buckets as &$b) {
+            float64 $sum = 0.0;
+            int64 $k = 0;
+            while ($k < $points) {
+                $sum = $sum + $e->rates[$i];
+                $i++;
+                $k++;
+            }
+            if ($s->res == Resolution::minute) {
+                $sum = $sum / 60.0;
+            }
+            float64 $wide = Forecast::BAND * Forecast::spread($e->sigma, $sum);
+            $b->expects = true;
+            $b->expected = $sum;
+            $b->low = std::math::max(0.0, $sum - $wide);
+            $b->high = $sum + $wide;
+        }
+        $s->trainedAt = $m->trainedAt;
+        return .ok;
+    }
+}

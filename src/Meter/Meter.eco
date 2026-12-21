@@ -1,0 +1,175 @@
+namespace Sediment::Meter;
+
+use std::fs;
+use Sediment::Config::MeterConfig;
+use Sediment::Lifecycle::Worker;
+use Sediment::Logs::MeterClockUnstarted;
+use Sediment::Metrics::Metrics;
+use Sediment::Services::Directory;
+use Sediment::Store::Readers;
+
+/**
+ * Keeps the metrics' counts: what the encoders matched in each published block, handed over by the
+ * coordinator (`take`), and what it reads from the stored blocks to catch up. One thread of its own
+ * writes it every `SEDIMENT_METER_FLUSH`, in one transaction on a session of its own on the app's
+ * database. More than `SEDIMENT_METER_QUEUE` blocks waiting are not waited for: their counts are
+ * read from the store later, so metrics never hold up publishing.
+ */
+#[atomic]
+public class Meter
+{
+    private nexus::Logger $log;
+    private Metrics $metrics;
+    private MeterState $state;
+    private nexus::Mailbox<MeterJob> $mail;
+    private Worker $clock;
+    private int64 $most;
+    private int64 $flushMs;
+
+    public constructor(carbon::DB $db, Classifier $classifier, Directory $directory, Changes $changes, Scores $scores, Forecasts $forecasts, Readers $readers, Metrics $metrics, const MeterConfig& $config, const fs::path& $catalogFile, nexus::Logger $log)
+    {
+        $this->log = $log;
+        $this->metrics = $metrics;
+        $this->most = $config->meterQueue;
+        $this->flushMs = $config->meterFlush->as_millis() as int64;
+        $state = MeterState($db, $classifier, $directory, $changes, $scores, $forecasts, $readers, $metrics, $config, $catalogFile, $log);
+        $this->state = $state;
+        $mail = nexus::Mailbox<MeterJob>(function[$state](MeterJob $job) : void {
+            $state->run($job);
+        });
+        $this->mail = $mail;
+        $this->clock = Worker(50, settle: function[$mail]() : void {
+            $mail->settle();
+        });
+    }
+
+    /**
+     * A committed round of published blocks: the engine's `published` hook, on the coordinator
+     * thread, before the round shows in the engine's progress. Never waits; past
+     * `SEDIMENT_METER_QUEUE` waiting blocks they are read from the store instead.
+     */
+    public function take(mv array<Matched> $blocks) : void
+    {
+        int64 $n = $blocks->count() as int64;
+        if ($this->state->queued->load() + $n > $this->most) {
+            $this->metrics->meterDropped->add($n);
+            $this->state->behind->store(true);
+            return;
+        }
+        $this->state->queued->add($n);
+        $this->mail->put(.blocks(mv $blocks));
+    }
+
+    /**
+     * Starts counting: a session and a catalog connection of its own, and the clock that scores
+     * every minute, writes every `SEDIMENT_METER_FLUSH`, catches up a step at a time and prunes
+     * every hour.
+     */
+    public function start() : void
+    {
+        if ($this->clock->alive()) {
+            return;
+        }
+        $this->mail->put(.open);
+        nexus::Mailbox<MeterJob> $mail = $this->mail;
+        MeterState $state = $this->state;
+        $this->clock->every(60000, function[$mail](int64 $now) : void {
+            $mail->put(.score($now / 1000000000));
+        });
+        $this->clock->every($this->flushMs, function[$mail](int64 $now) : void {
+            $mail->put(.flush);
+        });
+        // one step of catching up at a time, between the blocks that arrive
+        $this->clock->every(50, function[$mail, $state](int64 $now) : void {
+            Meter::nudge($mail, $state);
+        });
+        $this->clock->every(3600000, function[$mail](int64 $now) : void {
+            $mail->put(.prune($now / 1000000000));
+        });
+        guard $this->clock->start() else ($e) {
+            $this->log->emit<MeterClockUnstarted>($e->message());
+            return;
+        };
+    }
+
+    // a step of catching up when one is due and none is waiting yet
+    private static function nudge(nexus::Mailbox<MeterJob> $mail, MeterState $state) : void
+    {
+        if (!$state->catching->load() && !$state->behind->load()) {
+            return;
+        }
+        if ($state->stepping->load()) {
+            return;
+        }
+        $state->stepping->store(true);
+        $mail->put(.catchup);
+    }
+
+    /**
+     * Stops the clock, writes what was counted and lets go of the session. After the engine
+     * stopped publishing, so nothing more arrives.
+     */
+    public function stop() : void
+    {
+        $this->clock->stop();
+        $this->sync();
+        $this->mail->put(.close);
+        $this->mail->settle();
+    }
+
+    /**
+     * Counts everything handed over so far and writes it, then answers: for tests, and at stop.
+     * Every block the engine's progress shows was handed over.
+     */
+    public function sync() : void
+    {
+        $this->mail->settle();
+        $this->mail->put(.flush);
+        $this->mail->settle();
+    }
+
+    /**
+     * Reads the store until every metric counts live (or `$steps` steps ran), writing as it goes,
+     * and answers whether it got there: for tests.
+     */
+    public function catchUp(int64 $steps = 1000) : bool
+    {
+        int64 $i = 0;
+        while ($i < $steps) {
+            $this->sync();
+            $this->mail->put(.catchup);
+            $this->mail->settle();
+            if (!$this->state->catching->load() && !$this->state->behind->load()) {
+                $this->sync();
+                return true;
+            }
+            $i++;
+        }
+        return false;
+    }
+
+    /**
+     * The clock that scores, writes, catches up and prunes, which a test holds and moves ahead
+     * (`advance`) instead of waiting for it.
+     */
+    public function clock() : Worker
+    {
+        return $this->clock;
+    }
+
+    /**
+     * Blocks handed over and not counted yet.
+     */
+    public const function queued() : int64
+    {
+        return $this->state->queued->load();
+    }
+
+    /**
+     * Whether some metric is still reading the store to catch up on a service.
+     */
+    public const function catching() : bool
+    {
+        return $this->state->catching->load();
+    }
+}

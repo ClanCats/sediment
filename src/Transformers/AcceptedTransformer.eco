@@ -1,0 +1,19 @@
+namespace Sediment::Transformers;
+
+use Sediment::Ingest::{Accepted, AcceptedMapping};
+
+/**
+ * What an ingest answers once a batch is in the synced journal: how many events it took, their
+ * first and last sequence numbers, and whether the batch was a repeat of one taken before.
+ */
+#[atomic]
+public class AcceptedTransformer : nexus::rest::Transformer<Accepted>, AcceptedMapping
+{
+    public function transform(const Accepted& $a, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        // no mapping writes a uint64; `duplicate` follows them to keep its place in the answer
+        $item->int('first_seq', $a->first as int64);
+        $item->int('last_seq', $a->last as int64);
+        $item->bool('duplicate', $a->duplicate);
+    }
+}

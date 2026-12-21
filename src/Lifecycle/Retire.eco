@@ -4,30 +4,6 @@ use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 
 /**
- * Why a segment was let go of: its service's age ran out, the disk filled, or compaction wrote its
- * events into a new segment.
- */
-public enum Reason
-{
-    case age;
-    case disk;
-    case compacted;
-}
-
-/**
- * What one retired segment held.
- */
-public struct Retired
-{
-    public int64 $segment;
-    public int64 $service;
-    public int64 $blocks;
-    public int64 $events;
-    public int64 $rawBytes;
-    public int64 $storedBytes;
-}
-
-/**
  * Takes a sealed segment out of the catalog in one step, inside the caller's transaction: its
  * blocks go (so no query that starts after the commit finds them), the running totals lose them,
  * an expiry (but not a compaction) is counted in the day's statistics and in `expired`, and the
@@ -80,15 +56,4 @@ public struct Retire
         };
         return .int($n);
     }
-}
-
-namespace str;
-
-public function from(const Sediment::Lifecycle::Reason& $r) : string
-{
-    return match ($r) {
-        .age => 'age',
-        .disk => 'disk',
-        .compacted => 'compacted',
-    };
 }

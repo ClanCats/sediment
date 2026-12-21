@@ -1,0 +1,12 @@
+namespace Sediment::Types;
+
+use Sediment::Services::Service;
+
+/**
+ * Services to list, with what each holds by service id (a service that holds nothing has none).
+ */
+public struct ServiceList
+{
+    public array<Service> $services = [];
+    public map<int64, Volume> $volumes = map<int64, Volume>();
+}

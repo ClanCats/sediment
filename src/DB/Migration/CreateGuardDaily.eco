@@ -1,0 +1,26 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The events of every actor Guard counted, per day and service.
+ */
+#[carbon::migration: '20261221100150_create_guard_daily']
+public class CreateGuardDaily : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('guard_daily')
+            ->id()
+            ->bigint('actor_id')
+            ->string('day', 10)
+            ->bigint('service_id')
+            ->bigint('events', $default: 0)
+            ->bigint('warnings', $default: 0)
+            ->unique(['actor_id', 'day', 'service_id'])
+            ->index(['day']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_daily');
+    }
+}

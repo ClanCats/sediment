@@ -7,37 +7,12 @@ use Sediment::Native::{Crc, File};
 use Sediment::Store::SegmentPaths;
 
 /**
- * One file of a backup: where it is under the backup folder, its size and its crc32c.
- */
-public struct Copied
-{
-    public string $path;
-    public int64 $bytes;
-    public uint32 $crc;
-}
-
-/**
- * What a backup holds, and what it had to leave out.
- */
-public struct Taken
-{
-    public array<Copied> $files = [];
-    public int64 $segments = 0;
-
-    /**
-     * Segments retired by the running server between the catalog copy and their file's: their
-     * events are missing from this backup.
-     */
-    public array<int64> $vanished = [];
-}
-
-/**
  * A backup of a data folder, taken beside a running server, and its restore.
  *
  * The journal files are copied first, then the catalog (`VACUUM INTO`, one consistent snapshot),
  * then every open and sealed segment it names, each up to the bytes the snapshot gives it (an
- * open segment's unpublished tail is left out), then the service sidecars and `secret.key`, and last a
- * `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
+ * open segment's unpublished tail is left out), then the service sidecars, `secret.key` and Guard's
+ * database (`VACUUM INTO` too), and last a `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
  * plus whatever of the journal was not yet published then, which the first start after a restore
  * replays as recovery always does.
  */
@@ -46,9 +21,10 @@ public struct Backup
     public const string MANIFEST = 'manifest.json';
 
     /**
-     * Backs up data folder `$data`, whose catalog `$live` reads, into the new or empty folder `$to`.
+     * Backs up data folder `$data`, whose catalog `$live` reads, and the app's database at `$app`
+     * (`app.sqlite` in `$data` unless given), into the new or empty folder `$to`.
      */
-    public static function take(Catalog $live, const fs::path& $data, const fs::path& $to) : result<Taken, string>
+    public static function take(Catalog $live, const fs::path& $data, const fs::path& $to, app: fs::path? $app = null) : result<Taken, string>
     {
         try Backup::fresh($to);
         $out = Taken();
@@ -105,6 +81,13 @@ public struct Backup
         if (fs::exists($key)->or(false)) {
             Copied $k = try Backup::copy($key, $to / 'secret.key', 'secret.key', -1);
             $out->files[] = $k;
+        }
+        // the app's database (Guard's rules, bans and counts), from a consistent snapshot of its
+        // own; a restore puts it where the default NEXUS_DATABASE_URL looks
+        fs::path $appFile = $app ?? $data / Sediment::DB::FILE;
+        if (fs::exists($appFile)->or(false)) {
+            Copied $g = try Backup::vacuum($appFile, $to / Sediment::DB::FILE, Sediment::DB::FILE);
+            $out->files[] = $g;
         }
         // the backup's catalog names only what the backup holds, under its own folder
         Catalog $c = $snap;
@@ -191,6 +174,30 @@ public struct Backup
         };
         $c->close();
         return .ok($files);
+    }
+
+    /**
+     * A consistent copy of the SQLite database at `$from`, in use or not, written to `$to` and
+     * named `$name` in the manifest.
+     */
+    private static function vacuum(const fs::path& $from, const fs::path& $to, const string& $name) : result<Copied, string>
+    {
+        $db = guard sqlite::Database::open($from) else ($e) {
+            return .error("{$name} could not be opened: {$e}");
+        };
+        $db->busyTimeout(std::time::duration::secs(10));
+        $st = guard $db->prepare('VACUUM INTO ?') else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        array<sqlite::Value> $args = [.text("{$to}")];
+        guard $st->bind($args) else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        guard $st->run() else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        $db->close();
+        return Backup::sum($to, $name);
     }
 
     /**

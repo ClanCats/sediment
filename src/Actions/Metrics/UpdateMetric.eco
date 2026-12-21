@@ -1,0 +1,29 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Inputs::MetricChanges;
+use Sediment::Services::MetricService;
+use Sediment::Transformers::MetricTransformer;
+
+/**
+ * `PATCH /v1/admin/metrics/{id}`: only what is given changes. A new `when` or `services` starts
+ * its counts again from `backfill_days` back; the rest keeps them.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class UpdateMetric : nexus::Action
+{
+    private MetricService $metrics;
+    private MetricTransformer $transformer;
+
+    public constructor(MetricService $metrics, MetricTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<MetricChanges> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Metric $m = try $this->metrics->update($id, $in->value);
+        return $this->transformer->createResponse($payload, $m);
+    }
+}

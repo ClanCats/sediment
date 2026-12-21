@@ -3,17 +3,6 @@ namespace Sediment::Pipeline;
 use std::thread;
 
 /**
- * Secrets masked and events refused in one service on one day, not yet in `stats_daily`.
- */
-public struct Counted
-{
-    public int64 $service;
-    public string $day;
-    public int64 $redactions = 0;
-    public int64 $rejected = 0;
-}
-
-/**
  * Redaction and rejection counts on their way to `stats_daily`. Ingestion adds to them on request
  * threads; the coordinator takes them into the transaction it publishes blocks in, so counting a
  * batch costs no catalog write of its own. Counts not yet taken are lost in a crash, which only

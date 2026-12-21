@@ -1,0 +1,31 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::ActorService;
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Types::ActorDetail;
+
+/**
+ * `GET /v1/admin/guard/actors/{id}`: one actor with everything Guard knows about it: its totals,
+ * its events per day and service (the last 90 days), the services it was seen in with the
+ * attribute that names it there (for a search of its events), whether it is on the allow list,
+ * and every ban it ever had, each with the strikes that made or extended it: when, which rule,
+ * and the events that matched.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class GetActor : nexus::Action
+{
+    private ActorService $actors;
+    private ActorTransformer $transformer;
+
+    public constructor(ActorService $actors, ActorTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        ActorDetail $found = try $this->actors->one($id);
+        return $this->transformer->createResponse($payload, $found->actor, ActorTransformer::detail($found));
+    }
+}

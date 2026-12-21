@@ -1,69 +1,47 @@
 namespace Sediment::Commands;
 
-use std::io;
-use Sediment::Services::{Keys, User, Users};
+use Sediment::Catalog::Catalog;
+use Sediment::Inputs::TokenAdd;
+use Sediment::Services::{BlocklistTokens, Keys, Users};
 
 /**
- * `token:create`: an ingest token for a producer (`--service`), or a personal token for a user's
- * MCP client or script (`--user`). Neither expires; the text is shown only once.
+ * Makes a token that never expires: an ingest token for a producer (`--service`, made when new),
+ * a personal token for a user's MCP client or script (`--user`), or a list token that reads Guard's
+ * blocklist and nothing else (`--blocklist`). Its text is printed, this once.
  */
-public class TokenCreate : nexus::Command
+public class TokenCreate : nexus::Cli
 {
-    public const function name() : string
+    private Keys $keys;
+    private Users $users;
+    private BlocklistTokens $lists;
+    private Catalog $catalog;
+
+    public constructor(Keys $keys, Users $users, BlocklistTokens $lists, Catalog $catalog)
     {
-        return 'token:create';
+        $this->keys = $keys;
+        $this->users = $users;
+        $this->lists = $lists;
+        $this->catalog = $catalog;
     }
 
-    public const function summary() : string
+    public function handle(nexus::Payload& $payload, command::CLIContext& $out, TokenAdd $in) : status<nexus::Problem>
     {
-        return 'make an ingest token for --service, or a personal token for --user; never expires';
+        try $in->check();
+        try intact($this->catalog);
+        string $token = try $this->make($in);
+        $out->line($token);
+        return .ok;
     }
 
-    public const function options() : array<nexus::CommandOption>
+    // the token `$in` asks for, its text
+    private function make(const TokenAdd& $in) : result<string, nexus::Problem>
     {
-        array<nexus::CommandOption> $out = [];
-        $out[] = nexus::CommandOption(value: 'service', '<name>', 'the service the producer sends as (made when new)');
-        $out[] = nexus::CommandOption(value: 'user', '<email>', 'the user a personal token signs in as');
-        $out[] = nexus::CommandOption(value: 'name', '<name>', 'what the token is for, like billing-prod or claude-code', 'cli');
-        return $out;
-    }
-
-    public function run(nexus::Invocation& $in) : int32
-    {
-        $kernel = guard $in->kernel() else {
-            return 1;
-        };
-        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
-            return 1;
+        if ($in->blocklist) {
+            return $this->lists->issue(0, $in->name);
         }
-        string $service = $in->value('service');
-        string $email = $in->value('user');
-        if ($service->empty() == $email->empty()) {
-            io::eprintln('give either --service or --user');
-            return 2;
+        if (!$in->service->empty()) {
+            return $this->keys->issue($in->service, $in->name);
         }
-        nexus::Payload $payload = $kernel->background('command', 'token:create');
-        result<string, nexus::Problem> $made;
-        if (!$service->empty()) {
-            $made = $payload->get<Keys>()->issue($service, $in->value('name'));
-        } else {
-            Users $users = $payload->get<Users>();
-            User? $u = guard $users->byEmail($email) else ($p) {
-                nexus::Kernel::finish($payload);
-                return nexus::Console::report($in->out, $p, $in->mode);
-            };
-            User $who = guard $u else {
-                nexus::Kernel::finish($payload);
-                io::eprintln("there is no user {$email}");
-                return 1;
-            };
-            $made = $users->token($who->id, $in->value('name'));
-        }
-        nexus::Kernel::finish($payload);
-        string $token = guard $made else ($p) {
-            return nexus::Console::report($in->out, $p, $in->mode);
-        };
-        io::println($token);
-        return 0;
+        return $this->users->tokenFor($in->user, $in->name);
     }
 }

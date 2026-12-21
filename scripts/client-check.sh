@@ -20,7 +20,7 @@ count() {
     for _ in $(seq 40); do
         got=$(curl -s "$URL/v1/events?trace=$1&limit=5000" -H "Authorization: Bearer $USER" | python3 -c '
 import json, sys
-ev = json.load(sys.stdin)["events"]
+ev = json.load(sys.stdin)["data"]
 masked = all(e["attrs"].get("password") == "[redacted]" for e in ev)
 print(len(ev), len({e["attrs"]["i"] for e in ev}), masked)')
         [ "$got" = "$2" ] && break
@@ -35,7 +35,7 @@ $SEND "$URL" "$TOKEN" 2000 "" one >/dev/null
 echo "ok   sent 2000 while up, stored once, masked"
 res=$(curl -s "$URL/v1/events?trace=one&limit=1" -H "Authorization: Bearer $USER" | python3 -c '
 import json, sys
-e = json.load(sys.stdin)["events"][0]
+e = json.load(sys.stdin)["data"][0]
 print(bool(e.get("instance")), "pid" in e["attrs"], "program" in e["attrs"])')
 [ "$res" = "True True True" ] || fail "the resource did not arrive: $res"
 echo "ok   every event carries the resource: instance, pid and program"

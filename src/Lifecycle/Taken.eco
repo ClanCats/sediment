@@ -1,0 +1,16 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * What a backup holds, and what it had to leave out.
+ */
+public struct Taken
+{
+    public array<Copied> $files = [];
+    public int64 $segments = 0;
+
+    /**
+     * Segments retired by the running server between the catalog copy and their file's: their
+     * events are missing from this backup.
+     */
+    public array<int64> $vanished = [];
+}

@@ -1,54 +1,13 @@
 namespace Sediment::Middleware;
 
-use Sediment::Services::{Directory, Service, User, Users};
-
-/**
- * Who is reading, put by `RequireUser`: the user, their credential, and the services they may see.
- */
-public struct Caller
-{
-    public User $user;
-    public nexus::auth::Identity $identity;
-
-    /**
-     * The ids of every service this user may read.
-     */
-    public array<int64> $visible = [];
-
-    public const function sees(int64 $service) : bool
-    {
-        foreach ($this->visible as $v) {
-            if ($v == $service) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Whether this user may read every service in `$services`.
-     */
-    public const function seesAll(const array<int64>& $services) : bool
-    {
-        foreach ($services as $s) {
-            if (!$this->sees($s)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public const function admin() : bool
-    {
-        return $this->user->admin();
-    }
-}
+use Sediment::Services::{Directory, Service, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Caller;
 
 /**
  * Lets through only users' tokens (a browser's, a personal one, or an OAuth client's), and leaves
  * a `Caller`. Ingest tokens are refused: a producer sends logs and reads none.
  */
-#[atomic]
 public class RequireUser : nexus::Middleware
 {
     private nexus::auth::Guards $guards;
@@ -71,7 +30,7 @@ public class RequireUser : nexus::Middleware
             return $payload->fail($p);
         };
         User $u = guard $found else {
-            return nexus::Response(json: json::object(['error' => 'this token does not belong to a user']), status: 403);
+            return $payload->fail(.forbidden('this token does not belong to a user'));
         };
         array<int64> $visible = [];
         foreach ($this->directory->all()->or([]) as const &$s) {
@@ -80,24 +39,6 @@ public class RequireUser : nexus::Middleware
             }
         }
         $payload->put<Caller>(Caller($u, $id, $visible));
-        return $next->run($payload);
-    }
-}
-
-/**
- * Lets through only admins; after `RequireUser`.
- */
-#[atomic]
-public class RequireAdmin : nexus::Middleware
-{
-    public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
-    {
-        $c = guard $payload->state<Caller>() else {
-            return nexus::Response(json: json::object(['error' => 'sign in first']), status: 401);
-        };
-        if (!$c->admin()) {
-            return nexus::Response(json: json::object(['error' => 'only an admin may do this']), status: 403);
-        }
         return $next->run($payload);
     }
 }

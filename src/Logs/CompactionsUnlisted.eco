@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The compactor could not list the segments to compact.
+ */
+#[nexus::log: { level: "warn", message: "segments to compact could not be listed" }]
+public struct CompactionsUnlisted
+{
+    public string $error;
+}

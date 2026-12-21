@@ -1,16 +1,8 @@
 namespace Sediment::Actions::Admin;
 
-use std::fs;
-use Sediment::Catalog::Catalog;
-use Sediment::Codec::Clock;
-use Sediment::Config::SedimentConfig;
-use Sediment::Intake::IntakeStats;
-use Sediment::Metrics::Metrics;
-use Sediment::Lifecycle::{Compacted, Usage};
-use Sediment::Native::Space;
-use Sediment::Pipeline::Engine;
-use Sediment::Query::Render;
-use Sediment::Tail::TailFeed;
+use Sediment::Services::StatusService;
+use Sediment::Transformers::StatusTransformer;
+use Sediment::Types::ServerStatus;
 
 /**
  * `GET /v1/admin/stats`: the server's own state: whether the write path runs, the journal's
@@ -19,115 +11,18 @@ use Sediment::Tail::TailFeed;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class Stats : nexus::Action
 {
-    private Engine $engine;
-    private Catalog $catalog;
-    private TailFeed $tail;
-    private Metrics $metrics;
-    private SedimentConfig $config;
+    private StatusService $status;
+    private StatusTransformer $transformer;
 
-    public constructor(Engine $engine, Catalog $catalog, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    public constructor(StatusService $status, StatusTransformer $transformer)
     {
-        $this->metrics = $metrics;
-        $this->engine = $engine;
-        $this->catalog = $catalog;
-        $this->tail = $tail;
-        $this->config = $config;
+        $this->status = $status;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $o = json::object();
-        $o['running'] = $this->engine->running();
-        $o['fault'] = $this->engine->fault()->tripped();
-        $o['journal_queue'] = $this->engine->journal()?->depth() ?? 0;
-        $o['journal_queue_limit'] = $this->config->journalQueue;
-        array<sqlite::Value> $none = [];
-        // the running totals the publishing keeps, not a pass over every block; stored bytes are
-        // whole blocks on disk: header, payload and Bloom filter
-        $st = try $this->catalog->select('SELECT COALESCE(SUM(blocks), 0), COALESCE(SUM(events), 0), COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes), 0), MAX(last_seq) FROM service_totals', $none);
-        try Catalog::next($st);
-        int64 $raw = $st->int(2) ?? 0;
-        int64 $stored = $st->int(3) ?? 0;
-        $o['blocks'] = $st->int(0) ?? 0;
-        $o['events'] = $st->int(1) ?? 0;
-        $o['raw_bytes'] = $raw;
-        $o['stored_bytes'] = $stored;
-        $o['ratio'] = Render::ratio($raw, $stored);
-        $o['published_seq'] = $st->int(4) ?? 0;
-        // how each codec does: its share of the blocks and its ratio
-        json::Value $codecs = json::arr();
-        $cs = try $this->catalog->select('SELECT codec, blocks, raw_bytes, stored_bytes FROM codec_totals ORDER BY codec', $none);
-        while (true) {
-            bool $row = try Catalog::next($cs);
-            if (!$row) {
-                break;
-            }
-            int64 $craw = $cs->int(2) ?? 0;
-            int64 $cstored = $cs->int(3) ?? 0;
-            $codecs[] = json::object(['codec' => $cs->int(0) ?? 0, 'blocks' => $cs->int(1) ?? 0, 'raw_bytes' => $craw, 'stored_bytes' => $cstored, 'ratio' => Render::ratio($craw, $cstored)]);
-        }
-        $o['codecs'] = $codecs;
-        // what was let go of in the last 30 days, by why
-        json::Value $expired = json::arr();
-        array<sqlite::Value> $since = [.int(Clock::now() / 1000000000 - 30 * 86400)];
-        $ex = try $this->catalog->select('SELECT reason, COUNT(*), COALESCE(SUM(events), 0), COALESCE(SUM(stored_bytes), 0) FROM expired WHERE at >= ? GROUP BY reason ORDER BY reason', $since);
-        while (true) {
-            bool $row = try Catalog::next($ex);
-            if (!$row) {
-                break;
-            }
-            $expired[] = json::object(['reason' => $ex->text(0) ?? '', 'segments' => $ex->int(1) ?? 0, 'events' => $ex->int(2) ?? 0, 'stored_bytes' => $ex->int(3) ?? 0]);
-        }
-        $o['expired_30d'] = $expired;
-        int64? $segments = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state IN (\'open\', \'sealed\')', $none)->or(null);
-        $o['segments'] = $segments ?? 0;
-        int64? $damaged = $this->catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none)->or(null);
-        $o['damaged_segments'] = $damaged ?? 0;
-        // what the disk guard last saw: sediment's own bytes against DISK_BUDGET, or the file
-        // system's, and what it did about it
-        Usage $u = $this->engine->pressure()->usage();
-        $o['disk_state'] = "{$this->engine->pressure()->fill()}";
-        $o['disk_used'] = $u->used;
-        $o['disk_limit'] = $u->total;
-        $o['disk_budget'] = $this->config->diskBudget;
-        $o['high_water'] = $this->config->highWater;
-        $o['critical'] = $this->config->critical;
-        $data = fs::path($this->config->data);
-        match (Space::of($data)) {
-            .ok($sp) => {
-                $o['disk_free'] = $sp->free;
-                $o['disk_total'] = $sp->total;
-            },
-            .error($e) => {
-                $o['disk_error'] = "{$e}";
-            },
-        }
-        // what the last compaction did, this run
-        Compacted? $last = $this->engine->compactor()?->last();
-        if ($last != null) {
-            Compacted $c = guard $last;
-            $o['compaction'] = json::object(['at' => $c->at, 'service' => $c->service, 'segments' => $c->from->count() as int64, 'blocks_in' => $c->blocksIn, 'blocks_out' => $c->blocksOut, 'bytes_in' => $c->bytesIn, 'bytes_out' => $c->bytesOut]);
-        }
-        $o['tails'] = $this->tail->count();
-        // the line intake's counters, when it runs
-        IntakeStats? $intake = $this->metrics->intake();
-        if ($intake != null) {
-            IntakeStats $i = guard $intake;
-            $o['intake'] = json::object(['connections' => $i->connections, 'open' => $i->open, 'lines' => $i->lines, 'stored' => $i->stored, 'bad_token' => $i->badToken, 'too_long' => $i->tooLong, 'failed' => $i->failed, 'refused' => $i->refused]);
-        }
-        json::Value $settings = json::object();
-        $settings['data'] = $this->config->data;
-        $settings['block_bytes'] = $this->config->blockBytes;
-        $settings['flush_age_ms'] = $this->config->flushAge->as_millis() as int64;
-        $settings['level'] = $this->config->level;
-        $settings['compact_level'] = $this->config->compactLevel;
-        $settings['compact_block_bytes'] = $this->config->compactBlockBytes;
-        $settings['compact_at'] = $this->config->compactAt;
-        $settings['retention_days'] = $this->config->retentionDays;
-        $settings['max_event'] = $this->config->maxEvent;
-        $settings['max_batch'] = $this->config->maxBatch;
-        $settings['tail_bytes'] = $this->config->tailBytes;
-        $o['settings'] = $settings;
-        return .ok(nexus::Response(json: $o));
+        ServerStatus $now = try $this->status->now();
+        return $this->transformer->createResponse($payload, $now);
     }
 }

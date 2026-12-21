@@ -1,0 +1,16 @@
+namespace Sediment::Types;
+
+/**
+ * A metric's counts over time: every bucket of resolution `res` from `from` to `to` (unix seconds,
+ * `to` excluded), the empty ones as 0, of one service or of all it counts.
+ */
+public struct Series
+{
+    public int64 $metricId;
+    public Resolution $res;
+    public int64 $from;
+    public int64 $to;
+    public string $service = '';
+    public array<Bucket> $buckets = [];
+    public int64 $trainedAt = 0;
+}

@@ -1,0 +1,30 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Inputs::ActorListing;
+use Sediment::Services::ActorService;
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Types::ActorList;
+
+/**
+ * `GET /v1/admin/guard/actors?kind=ip&q=203.0&sort=last_seen|events|strikes|recent&days=1&limit=100`:
+ * the actors Guard counted. `recent` is each one's events in the last `days` days (1 to 90), and
+ * `sort=recent` lists the busiest of those days first.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListActors : nexus::Action
+{
+    private ActorService $actors;
+    private ActorTransformer $transformer;
+
+    public constructor(ActorService $actors, ActorTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->actors = $actors;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::QueryOf<ActorListing> $q) : result<nexus::Response, nexus::Problem>
+    {
+        ActorList $found = try $this->actors->list($q->value);
+        return $this->transformer->createCollectionResponse($payload, $found->actors, nexus::rest::Meta(), ActorTransformer::listed($found));
+    }
+}

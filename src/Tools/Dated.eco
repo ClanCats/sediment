@@ -1,0 +1,50 @@
+namespace Sediment::Tools;
+
+use Sediment::Codec::Clock;
+
+/**
+ * Times as people read them, for the text answers of the tools.
+ */
+public struct Dated
+{
+    /**
+     * `$doc` with the unix-second values of the keys `$times` as `2026-12-16 09:12:03` UTC, nested
+     * ones too. Guard's `evidence` is kept as it is: its events' times are text already.
+     */
+    public static function of(const json::Value& $doc, const array<string>& $times) : json::Value
+    {
+        if ($doc->isArray()) {
+            json::Value $out = json::arr();
+            foreach ($doc->asArray() ?? array<json::Value>() as const &$item) {
+                $out[] = Dated::of($item, $times);
+            }
+            return $out;
+        }
+        if (!$doc->isObject()) {
+            return $doc->clone();
+        }
+        json::Value $o = json::object();
+        foreach ($doc->members() as $k => const &$v) {
+            int64? $secs = $v->asInt();
+            if ($secs != null && Dated::named($times, $k)) {
+                int64 $s = guard $secs;
+                $o[$k] = json::str(EventTable::time(Clock::format($s * 1000000000), false));
+            } else if ($k == 'evidence') {
+                $o[$k] = $v->clone();
+            } else {
+                $o[$k] = Dated::of($v, $times);
+            }
+        }
+        return $o;
+    }
+
+    private static function named(const array<string>& $times, const string& $k) : bool
+    {
+        foreach ($times as const &$t) {
+            if ($t == $k) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

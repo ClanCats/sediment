@@ -1,0 +1,51 @@
+namespace Sediment::Config;
+
+/**
+ * What sediment takes and keeps: the largest event and batch, how long events are kept, and how
+ * much of the disk they may use. Sizes are bytes.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct LimitsConfig
+{
+    /**
+     * The largest event taken; bigger ones are refused, never truncated.
+     */
+    #[nexus::env: 'MAX_EVENT']
+    public int64 $maxEvent = 1048576;
+
+    /**
+     * The largest batch taken, inflated; bigger ones are refused, never truncated.
+     */
+    #[nexus::env: 'MAX_BATCH']
+    public int64 $maxBatch = LimitsConfig::BATCH;
+
+    /**
+     * The largest batch taken when `SEDIMENT_MAX_BATCH` says nothing: 8 MiB, the same as nexus's
+     * own body limit.
+     */
+    public const int64 BATCH = 8388608;
+
+    /**
+     * How long a service's events are kept when the service has no retention of its own.
+     */
+    #[nexus::env: 'RETENTION_DAYS']
+    public int64 $retentionDays = 90;
+
+    /**
+     * The most bytes sediment may use on disk; zero means the whole file system.
+     */
+    #[nexus::env: 'DISK_BUDGET']
+    public int64 $diskBudget = 0;
+
+    /**
+     * The percent of `DISK_BUDGET` (or of the file system) at which the oldest segments expire.
+     */
+    #[nexus::env: 'HIGH_WATER']
+    public int64 $highWater = 85;
+
+    /**
+     * The percent of `DISK_BUDGET` (or of the file system) at which ingestion answers 503.
+     */
+    #[nexus::env: 'CRITICAL']
+    public int64 $critical = 95;
+}

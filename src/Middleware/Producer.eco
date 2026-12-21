@@ -1,0 +1,9 @@
+namespace Sediment::Middleware;
+
+/**
+ * Who is sending logs, put by `RequireProducer`: the service its token names.
+ */
+public struct Producer
+{
+    public int64 $service;
+}

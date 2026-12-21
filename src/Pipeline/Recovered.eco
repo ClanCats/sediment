@@ -1,0 +1,26 @@
+namespace Sediment::Pipeline;
+
+use Sediment::Journal::Record;
+use Sediment::Store::OpenSegment;
+
+/**
+ * What recovery found and fixed before anything runs.
+ */
+public struct Recovered
+{
+    public map<int64, uint64> $progress = map<int64, uint64>();
+    public map<int64, OpenSegment> $open = map<int64, OpenSegment>();
+    public int64 $nextBlock = 1;
+    public int64 $nextSegment = 1;
+    public uint64 $nextSeq = 1;
+    public int64 $nextJournal = 1;
+    public array<Record> $replay = [];
+    public int64 $replayed = 0;
+    public int64 $cut = 0;
+
+    /**
+     * Segment rows that named another data folder (moved, copied or restored) and now name this.
+     */
+    public int64 $moved = 0;
+    public array<string> $problems = [];
+}

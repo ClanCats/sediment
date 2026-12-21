@@ -1,0 +1,40 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Metric, MetricMapping};
+use Sediment::Meter::Scores;
+use Sediment::Types::MetricScore;
+
+/**
+ * A metric as the API shows it: what `Metric` exposes, its condition as `when`, then how its rate
+ * stands as the meter last judged it: `state` (`learning`, `catching_up`, `normal`, `abnormal`,
+ * `disabled`) and, once it learned a rate, what it counted over its window against what it
+ * expected.
+ */
+#[atomic]
+public class MetricTransformer : nexus::rest::Transformer<Metric>, MetricMapping
+{
+    private Scores $scores;
+
+    public constructor(Scores $scores)
+    {
+        $this->scores = $scores;
+    }
+
+    public function transform(const Metric& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        MetricScore $s = $this->scores->of($m->id);
+        if (!$m->enabled) {
+            $s->state = 'disabled';
+        }
+        $item->text('state', $s->state);
+        json::Value $now = json::object();
+        $now['actual'] = $s->actual;
+        $now['expected'] = json::Value::float($s->expected);
+        $now['ratio'] = json::Value::float($s->ratio);
+        $now['z'] = json::Value::float($s->z);
+        $now['window_mins'] = $s->window;
+        $now['at'] = $s->at;
+        $item->value('now', $now);
+        $item->int('trained_at', $s->trainedAt);
+    }
+}

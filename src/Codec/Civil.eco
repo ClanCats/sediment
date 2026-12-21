@@ -1,0 +1,8 @@
+namespace Sediment::Codec;
+
+public struct Civil
+{
+    public int64 $year;
+    public int64 $month;
+    public int64 $day;
+}

@@ -1,0 +1,12 @@
+namespace Sediment::Logs;
+
+/**
+ * The disk is past its critical mark: ingestion answers 503 until it is under it again.
+ */
+#[nexus::log: { level: "error", message: "the disk is full: ingestion answers 503 until it is under the critical mark" }]
+public struct DiskFull
+{
+    public int64 $used;
+    public int64 $total;
+    public int64 $critical;
+}

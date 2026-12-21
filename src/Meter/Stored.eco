@@ -1,0 +1,87 @@
+namespace Sediment::Meter;
+
+use std::fs;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::Event;
+use Sediment::Native::{Decompressor, File};
+use Sediment::Store::{Blocks, StoreError};
+
+/**
+ * The published blocks the metrics read back: to catch up on a service, and to find the events a
+ * metric matched by their sequence numbers. Only blocks of segments still in use; the caller holds
+ * a `Readers` ticket while it reads their files.
+ */
+public struct Stored
+{
+    public const string SELECT = 'SELECT b.service_id, s.path, b.offset, b.length, b.first_seq, b.last_seq, b.min_t, b.max_t FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id = ?';
+
+    /**
+     * Service `$service`'s blocks holding events past sequence number `$seq`, oldest first, at
+     * most `$limit`.
+     */
+    public static function after(Catalog $catalog, int64 $service, uint64 $seq, int64 $limit) : result<array<StoredBlock>, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($service), .int($seq as int64), .int($limit)];
+        return $catalog->rows<StoredBlock>(Stored::SELECT->concat(' AND b.last_seq > ? ORDER BY b.first_seq LIMIT ?'), $args, (const sqlite::Statement& $st) => Stored::row($st));
+    }
+
+    /**
+     * The blocks holding any event of any of `$ranges`, in one query, by service and then oldest
+     * first.
+     */
+    public static function holding(Catalog $catalog, const array<SeqRange>& $ranges) : result<array<StoredBlock>, CatalogError>
+    {
+        array<StoredBlock> $none = [];
+        if ($ranges->empty()) {
+            return .ok($none);
+        }
+        string $sql = 'SELECT b.service_id, s.path, b.offset, b.length, b.first_seq, b.last_seq, b.min_t, b.max_t FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND (';
+        array<sqlite::Value> $args = arr::room<sqlite::Value>($ranges->count() * 3);
+        bool $first = true;
+        foreach ($ranges as const &$r) {
+            if (!$first) {
+                $sql->append(' OR ');
+            }
+            $first = false;
+            $sql->append('(b.service_id = ? AND b.last_seq >= ? AND b.first_seq <= ?)');
+            $args[] = .int($r->service);
+            $args[] = .int($r->from as int64);
+            $args[] = .int($r->to as int64);
+        }
+        $sql->append(') ORDER BY b.service_id, b.first_seq');
+        return $catalog->rows<StoredBlock>($sql, $args, (const sqlite::Statement& $st) => Stored::row($st));
+    }
+
+    /**
+     * The lowest sequence number service `$service` still holds; null when it holds no block.
+     */
+    public static function lowest(Catalog $catalog, int64 $service) : result<uint64?, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($service)];
+        int64? $low = try $catalog->scalar('SELECT MIN(b.first_seq) FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND b.service_id = ?', $args);
+        if ($low == null) {
+            return .ok(null);
+        }
+        return .ok(($low ?? 0) as uint64);
+    }
+
+    /**
+     * The events of `$b`, its segment file opened once per caller through `$files`.
+     */
+    public static function events(const StoredBlock& $b, map<string, File>& $files, Decompressor $zstd) : result<array<Event>, StoreError>
+    {
+        if (!$files->has($b->path)) {
+            File $f = guard File::open(fs::path($b->path), .read) else ($e) {
+                return .error(.io($e));
+            };
+            $files[$b->path] = $f;
+        }
+        File $file = $files->get($b->path);
+        return Blocks::events($file, $b->offset, $b->length, $zstd);
+    }
+
+    private static function row(const sqlite::Statement& $st) : StoredBlock
+    {
+        return StoredBlock($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, ($st->int(4) ?? 0) as uint64, ($st->int(5) ?? 0) as uint64, $st->int(6) ?? 0, $st->int(7) ?? 0);
+    }
+}

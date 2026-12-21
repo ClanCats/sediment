@@ -1,0 +1,50 @@
+namespace Sediment::Codec;
+
+/**
+ * How serious an event is. The numbers are stored, so they never change.
+ */
+public enum Severity : uint8
+{
+    case trace = 0;
+    case debug = 1;
+    case info = 2;
+    case warn = 3;
+    case error = 4;
+    case fatal = 5;
+
+    /**
+     * The severity a producer's level names, case ignored, with the usual aliases (warning, err,
+     * critical, panic); null for a level that is none of them, which is kept as it came.
+     */
+    public static function parse(const string& $level) : Severity?
+    {
+        string $l = str::lower($level);
+        if ($l == 'trace') { return Severity::trace; }
+        if ($l == 'debug') { return Severity::debug; }
+        if ($l == 'info' || $l == 'information' || $l == 'notice') { return Severity::info; }
+        if ($l == 'warn' || $l == 'warning') { return Severity::warn; }
+        if ($l == 'error' || $l == 'err') { return Severity::error; }
+        if ($l == 'fatal' || $l == 'critical' || $l == 'crit' || $l == 'panic' || $l == 'emergency' || $l == 'emerg' || $l == 'alert') { return Severity::fatal; }
+        return null;
+    }
+
+    public const function name() : string
+    {
+        return match ($this) {
+            .trace => 'trace',
+            .debug => 'debug',
+            .info => 'info',
+            .warn => 'warn',
+            .error => 'error',
+            .fatal => 'fatal',
+        };
+    }
+
+    /**
+     * This severity's bit in a block's severity mask.
+     */
+    public const function bit() : uint8
+    {
+        return (1 << $this->value()) as uint8;
+    }
+}

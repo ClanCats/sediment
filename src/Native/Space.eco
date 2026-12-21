@@ -1,0 +1,23 @@
+namespace Sediment::Native;
+
+use std::fs;
+
+/**
+ * Free and total bytes of the file system that holds a path.
+ */
+public struct Space
+{
+    public int64 $free;
+    public int64 $total;
+
+    public static function of(const fs::path& $path) : result<Space, FileError>
+    {
+        string $p = "{$path}";
+        int64 $total = 0;
+        int64 $free = sed_free_bytes($p->cstr(), &$total);
+        if ($free < 0) {
+            return .error(FileError('statvfs', $p, (0 - $free) as int32));
+        }
+        return .ok(Space($free, $total));
+    }
+}

@@ -1,0 +1,23 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The people who read logs.
+ */
+#[carbon::migration: '20261221110000_create_users']
+public class CreateUsers : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('users')
+            ->id()
+            ->string('email', 190, $unique: true)
+            ->string('pw_hash', 255)
+            ->string('role', 16, $default: 'reader')
+            ->bigint('created_at'));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('users');
+    }
+}

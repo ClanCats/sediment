@@ -1,0 +1,19 @@
+namespace Sediment::Inputs;
+
+/**
+ * Changes to a metric, named by `metric`; only what `changes` gives changes. A new `when` or `services` starts its counts again from `backfill_days` back.
+ */
+#[nexus::input]
+public struct MetricChangeArgs
+{
+    /**
+     * The metric's name (list_metrics).
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 64 }]
+    public string $metric;
+
+    /**
+     * What to change: `name`, `title`, `when`, `services`, `enabled`, `keep_hits`, `window_mins`, `sensitivity`, `min_delta`, `backfill_days` or `note`.
+     */
+    public MetricChanges $changes = MetricChanges();
+}

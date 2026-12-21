@@ -1,0 +1,11 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::{Training, TrainingMapping};
+
+/**
+ * A rate a metric just learned: from which hours, how many, and how good its guesses were.
+ */
+#[atomic]
+public class TrainingTransformer : nexus::rest::Transformer<Training>, TrainingMapping
+{
+}

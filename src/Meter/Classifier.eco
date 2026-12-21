@@ -1,0 +1,88 @@
+namespace Sediment::Meter;
+
+use std::thread;
+use Sediment::Codec::Event;
+use Sediment::Pipeline::Job;
+use Sediment::Services::Directory;
+
+/**
+ * Sorts the events of every block the encoders make into the metrics that count them, on the
+ * encoder threads, from the `ClassSet` current when the job began. The meter swaps in a new set when
+ * the metrics change; a block an older set looked at is caught up from the store later.
+ */
+#[atomic]
+public class Classifier
+{
+    private Directory $directory;
+    private thread::mutex<ClassSet> $set = thread::mutex<ClassSet>(ClassSet(0, []));
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public const function current() : ClassSet
+    {
+        $g = $this->set->lock();
+        return $g->value;
+    }
+
+    public function swap(ClassSet $set) : void
+    {
+        $g = $this->set->lock();
+        $g->value = $set;
+    }
+
+    /**
+     * What the metrics match in `$job`'s events; null when no metric counts its service.
+     */
+    public function run(const Job& $job) : Matched?
+    {
+        ClassSet $set = $this->current();
+        if ($job->events->empty() || !$set->covers($job->service)) {
+            return null;
+        }
+        string $name = $this->directory->nameOf($job->service);
+        $out = Matched($job->service);
+        bool $first = true;
+        foreach ($job->events as const &$e) {
+            if ($first || $e->seq < $out->firstSeq) {
+                $out->firstSeq = $e->seq;
+            }
+            if ($first || $e->seq > $out->lastSeq) {
+                $out->lastSeq = $e->seq;
+            }
+            $first = false;
+        }
+        foreach ($set->watches as const &$w) {
+            if (!$w->covers($job->service)) {
+                continue;
+            }
+            $out->evaluated[$w->metricId] = $w->generation;
+            MetricMatch $m = Classifier::find($w, $job->events, $name, 0 as uint64, 0);
+            if ($m->n > 0) {
+                $out->matches[] = $m;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * What `$w` matches among `$events` of the service named `$service`: only events past sequence
+     * number `$after` and from `$cutoff` on (unix nanoseconds; 0 for any time).
+     */
+    public static function find(const Watch& $w, const array<Event>& $events, const string& $service, uint64 $after, int64 $cutoff) : MetricMatch
+    {
+        $m = MetricMatch($w->metricId);
+        foreach ($events as const &$e) {
+            if ($e->seq <= $after || $e->t < $cutoff) {
+                continue;
+            }
+            if ($w->matches($e, $service)) {
+                $m->add($e->t, $e->ingest, $e->seq, $w->keepHits);
+            }
+        }
+        $m->seqs->sort();
+        return $m;
+    }
+}

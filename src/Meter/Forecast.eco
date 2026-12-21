@@ -1,0 +1,205 @@
+namespace Sediment::Meter;
+
+use Sediment::DB::Model::MetricModel;
+
+/**
+ * A metric's expected rate: a small network that learned the log of each hour's count from the hour
+ * of the day and the day of the week, and the spread of its guesses. It answers how many events an
+ * hour to expect at any moment, and how far a count may lie from what it expected before that is
+ * unusual. Not for several threads at once (libann's layers keep state while they run); `Forecasts`
+ * holds them behind a lock.
+ */
+public class Forecast
+{
+    /**
+     * The fewest hours it learns from, and the most (the most recent ones).
+     */
+    public const int64 LEAST = 168;
+    public const int64 MOST = 1344;
+
+    /**
+     * How many deviations wide the band of the series is.
+     */
+    public const float64 BAND = 2.58;
+
+    private ann::Model $model;
+    public const float64 $mean;
+    public const float64 $deviation;
+    public const float64 $sigma;
+    public const int64 $trainedAt;
+    public const int64 $generation;
+
+    public constructor(ann::Model $model, float64 $mean, float64 $deviation, float64 $sigma, int64 $trainedAt, int64 $generation)
+    {
+        $this->model = $model;
+        $this->mean = $mean;
+        $this->deviation = $deviation;
+        $this->sigma = $sigma;
+        $this->trainedAt = $trainedAt;
+        $this->generation = $generation;
+    }
+
+    /**
+     * The network the rate is learned with: 17 features, two hidden layers, one output.
+     */
+    public static function network() : ann::Model
+    {
+        $net = ann::Sequential()
+            ->add(ann::Dense(Features::COUNT, 32, .he))
+            ->add(ann::Act(.relu))
+            ->add(ann::Dense(32, 16, .he))
+            ->add(ann::Act(.relu))
+            ->add(ann::Dense(16, 1));
+        return ann::Model($net, $seed: 7);
+    }
+
+    /**
+     * Learns a rate from `$counts`, the count of each hour from unix second `$from` on (an hour's
+     * start), the most recent `MOST` of them, recent weeks weighing more.
+     */
+    public static function train(const array<int64>& $counts, int64 $from) : result<Trained, ForecastError>
+    {
+        int64 $n = $counts->count() as int64;
+        if ($n < Forecast::LEAST) {
+            return .error(.tooFew($n));
+        }
+        int64 $skip = 0;
+        if ($n > Forecast::MOST) {
+            $skip = $n - Forecast::MOST;
+        }
+        int64 $used = $n - $skip;
+        // the log of each hour's count, standardized
+        float64 $sum = 0.0;
+        int64 $i = $skip;
+        while ($i < $n) {
+            $sum = $sum + std::math::log(1.0 + ($counts[$i as usize] as float64));
+            $i++;
+        }
+        float64 $mean = $sum / ($used as float64);
+        float64 $sq = 0.0;
+        $i = $skip;
+        while ($i < $n) {
+            float64 $d = std::math::log(1.0 + ($counts[$i as usize] as float64)) - $mean;
+            $sq = $sq + $d * $d;
+            $i++;
+        }
+        float64 $deviation = std::math::sqrt($sq / ($used as float64));
+        if ($deviation < 0.000001) {
+            $deviation = 1.0;
+        }
+        array<array<float64>> $rows = arr::room<array<float64>>($used as usize);
+        array<float64> $targets = arr::room<float64>($used as usize);
+        array<float64> $weights = arr::room<float64>($used as usize);
+        $i = $skip;
+        while ($i < $n) {
+            int64 $at = $from + $i * 3600 + 1800;
+            array<float64> $f = arr::room<float64>(Features::COUNT);
+            Features::of($at, $f);
+            $rows[] = mv $f;
+            $targets[] = (std::math::log(1.0 + ($counts[$i as usize] as float64)) - $mean) / $deviation;
+            // a week counts half as much four weeks later
+            float64 $age = (($n - 1 - $i) as float64) / 672.0;
+            $weights[] = std::math::pow(0.5, $age);
+            $i++;
+        }
+        $data = ann::Dataset(ann::Tensor(rows: $rows), ann::Tensor(column: $targets), weights: ann::Tensor(column: $weights));
+        ann::DatasetSplit $split = $data->split(0.1, $seed: 11);
+        ann::Model $model = Forecast::network();
+        $trainer = ann::Trainer($epochs: 150, $batchSize: 64, $seed: 5);
+        $trainer->fit($model, ann::Huber(), ann::Adam(0.005), $split->train);
+        // how far it is off on hours it never saw, in log counts and in events an hour
+        ann::Tensor $guess = $model->predict($split->holdout->inputs);
+        usize $held = $split->holdout->count();
+        float64 $spread = 0.0;
+        float64 $off = 0.0;
+        usize $h = 0;
+        while ($h < $held) {
+            float64 $want = $split->holdout->targets->data[$h] * $deviation + $mean;
+            float64 $got = $guess->data[$h] * $deviation + $mean;
+            $spread = $spread + ($want - $got) * ($want - $got);
+            $off = $off + std::math::abs(std::math::exp($want) - std::math::exp($got));
+            $h++;
+        }
+        float64 $sigma = 0.0;
+        float64 $mae = 0.0;
+        if ($held > 0) {
+            $sigma = std::math::sqrt($spread / ($held as float64));
+            $mae = $off / ($held as float64);
+        }
+        return .ok(Trained($model->encode(), $mean, $deviation, $sigma, $mae, $used));
+    }
+
+    /**
+     * The rate `$m` keeps, read back.
+     */
+    public static function load(const MetricModel& $m) : result<Forecast, ForecastError>
+    {
+        ann::Model $model = guard ann::Model::decode($m->weights->data) else ($e) {
+            return .error(.model($e->message()));
+        };
+        json::Value $s = guard json::parse($m->scaler) else {
+            return .error(.scaler);
+        };
+        float64 $mean = $s->get('mean')?->asFloat() ?? 0.0;
+        float64 $deviation = $s->get('deviation')?->asFloat() ?? 0.0;
+        if ($deviation <= 0.0) {
+            return .error(.scaler);
+        }
+        return .ok(Forecast($model, $mean, $deviation, $m->sigma, $m->trainedAt, $m->generation));
+    }
+
+    /**
+     * The scaling of `$t`, as `metric_models` keeps it.
+     */
+    public static function scaler(const Trained& $t) : string
+    {
+        json::Value $o = json::object();
+        $o['mean'] = json::Value::float($t->mean);
+        $o['deviation'] = json::Value::float($t->deviation);
+        return json::dump($o);
+    }
+
+    /**
+     * How many events an hour it expects at each of `$at` (unix seconds).
+     */
+    public function rates(const array<int64>& $at) : array<float64>
+    {
+        array<float64> $out = arr::room<float64>($at->count());
+        if ($at->empty()) {
+            return $out;
+        }
+        array<array<float64>> $rows = arr::room<array<float64>>($at->count());
+        foreach ($at as $t) {
+            array<float64> $f = arr::room<float64>(Features::COUNT);
+            Features::of($t, $f);
+            $rows[] = mv $f;
+        }
+        ann::Tensor $guess = $this->model->predict(ann::Tensor(rows: $rows));
+        foreach ($guess->data as $g) {
+            float64 $rate = std::math::exp($g * $this->deviation + $this->mean) - 1.0;
+            if ($rate < 0.0) {
+                $rate = 0.0;
+            }
+            $out[] = $rate;
+        }
+        return $out;
+    }
+
+    /**
+     * How far a count may lie from `$expected` before it is unusual, as one deviation: what chance
+     * alone spreads (as many as it expects), and how far off its guesses run.
+     */
+    public const function spread(float64 $expected) : float64
+    {
+        return Forecast::spread($this->sigma, $expected);
+    }
+
+    /**
+     * The same for a rate whose guesses spread `$sigma` in log space.
+     */
+    public static function spread(float64 $sigma, float64 $expected) : float64
+    {
+        float64 $relative = $sigma * $expected;
+        return std::math::sqrt($expected + $relative * $relative);
+    }
+}

@@ -1,0 +1,31 @@
+namespace Sediment::Inputs;
+
+/**
+ * Daily numbers of one service.
+ */
+#[nexus::input]
+public struct StatsArgs
+{
+    /**
+     * The service's name (list_services).
+     */
+    #[nexus::rule: { notBlank: true, max: 64 }]
+    public string $service;
+
+    /**
+     * How many days back, 1 to 90.
+     */
+    public int64 $days = 7;
+
+    /**
+     * Fields to show: `day,events` (only these), `+redactions,-raw_bytes`, `all` (the default), or `?` for the field names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    /**
+     * `text` (the default: one table row a day) or `json`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

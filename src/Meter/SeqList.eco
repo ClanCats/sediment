@@ -1,0 +1,40 @@
+namespace Sediment::Meter;
+
+use Sediment::Codec::{In, Out};
+
+/**
+ * Sequence numbers packed for `metric_hits`: rising numbers, each written as its distance from the
+ * one before (the first from `base`) as an unsigned LEB128 varint. A run of neighbouring events
+ * costs a byte each.
+ */
+public struct SeqList
+{
+    public static function pack(const array<uint64>& $seqs, uint64 $base) : string
+    {
+        Out $out = Out();
+        uint64 $last = $base;
+        foreach ($seqs as $s) {
+            $out->uvar($s - $last);
+            $last = $s;
+        }
+        return mv $out->bytes;
+    }
+
+    /**
+     * The numbers `$packed` holds, rising; null when it is cut short.
+     */
+    public static function unpack(const string& $packed, uint64 $base) : array<uint64>?
+    {
+        array<uint64> $out = [];
+        uint64 $last = $base;
+        In $in = In($packed);
+        while (!$in->done()) {
+            $last = $last + $in->uvar();
+            $out[] = $last;
+        }
+        if (!$in->ok()) {
+            return null;
+        }
+        return $out;
+    }
+}

@@ -1,0 +1,67 @@
+namespace Sediment::DB::Model;
+
+/**
+ * A rule: what it looks for (`expr`), over how long (`withinSecs`, for rules with `count` or
+ * `seen`), what it never counts (`unlessExpr`), which actors (`kind`) of which services (none
+ * named: every service of that kind), and what a strike does: `ban` bans the actor until it stayed
+ * quiet for `releaseAfter` seconds (never released when null), `watch` only records the strike.
+ */
+#[carbon::model: 'guard_rules']
+public class Rule : carbon::Model<Rule, RuleRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    #[nexus::expose]
+    public int64 $id = 0;
+    #[nexus::expose]
+    public string $name;
+    #[nexus::expose: { key: 'when' }]
+    public string $expr;
+    #[nexus::expose: { key: 'within' }]
+    public int64 $withinSecs = 0;
+    #[nexus::expose: { key: 'unless' }]
+    public string $unlessExpr = '';
+    #[nexus::expose]
+    public string $kind = 'ip';
+
+    #[carbon::codec: 'csv']
+    #[nexus::expose]
+    public array<string> $services = [];
+    #[nexus::expose]
+    public string $mode = 'ban';
+    #[nexus::expose]
+    public int64? $releaseAfter = null;
+    #[nexus::expose]
+    public bool $enabled = true;
+    #[nexus::expose]
+    public string $note = '';
+    #[nexus::expose]
+    public int64 $createdAt = 0;
+    #[nexus::expose]
+    public int64 $updatedAt = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    /**
+     * Whether it looks at the actors of a service named `$service` whose actors are of `$kind`.
+     */
+    public const function covers(const string& $service, const string& $kind) : bool
+    {
+        if ($kind != $this->kind) {
+            return false;
+        }
+        if ($this->services->empty()) {
+            return true;
+        }
+        foreach ($this->services as const &$s) {
+            if ($s == $service) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

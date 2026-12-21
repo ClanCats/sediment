@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Publishing to the segments stopped: the journal keeps the events until it starts again.
+ */
+#[nexus::log: { level: "error", message: "publishing stopped" }]
+public struct PublishingStopped
+{
+    public string $error;
+}

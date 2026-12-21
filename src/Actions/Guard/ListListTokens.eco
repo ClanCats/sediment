@@ -1,0 +1,26 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Services::BlocklistTokens;
+use Sediment::Transformers::TokenTransformer;
+
+/**
+ * `GET /v1/admin/guard/tokens`: the list tokens, which read the blocklist and nothing else.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListListTokens : nexus::Action
+{
+    private BlocklistTokens $tokens;
+    private TokenTransformer $transformer;
+
+    public constructor(BlocklistTokens $tokens, TokenTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->tokens = $tokens;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        return $this->transformer->createCollectionResponse($payload, $all);
+    }
+}

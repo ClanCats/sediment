@@ -1,0 +1,39 @@
+namespace Sediment::Inputs;
+
+/**
+ * Which bans to list, newest first: the query string of `GET /v1/admin/guard/bans`, and the
+ * `filter` of list_bans.
+ */
+#[nexus::input]
+public struct BanListing
+{
+    /**
+     * `active` (the default: in force now), `released` or `all`.
+     */
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['active', 'released', 'all'] }]
+    public string $state = 'active';
+
+    /**
+     * Only this kind of actor, like `ip`; every kind when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text, like `203.0.113`.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * Only bans older than this id: the `next` of the page before.
+     */
+    #[nexus::rule: { min: 0 }]
+    public int64 $before = 0;
+
+    /**
+     * The most bans to list, 1 to 1000.
+     */
+    #[nexus::rule: { min: 1, max: 1000 }]
+    public int64 $limit = 100;
+}

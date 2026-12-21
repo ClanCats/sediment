@@ -1,7 +1,7 @@
 /**
  * A sediment in process on a data folder in a temp folder, with an admin, an ingest token for
- * service `billing`, and the engine started (a test is `serve` without the socket). `reboot` boots
- * a fresh one on the same folder, the way a restart after a crash would.
+ * service `billing`, and the app started as `serve` starts it (a test is `serve` without the
+ * socket). `reboot` boots a fresh one on the same folder, the way a restart after a crash would.
  */
 
 use std::fs;
@@ -9,7 +9,9 @@ use std::thread;
 use ecotest::http::Api;
 use Sediment::Catalog::Catalog;
 use Sediment::Pipeline::Engine;
-use Sediment::Services::{Directory, Keys, Role, Service, User, Users};
+use Sediment::Services::{Directory, Keys, Service, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 internal class World
 {
@@ -28,14 +30,14 @@ internal class World
         };
         $this->data = $tmp / 'data';
         $this->vars = World::settings($this->data, $extra);
-        $this->app = nexus::testing::TestApp(Sediment::extensions(), $this->vars);
-        Users $users = $this->app->kernel->services->get<Users>();
+        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars);
+        Users $users = $this->scope()->get<Users>();
         array<int64> $none = [];
         $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none);
         string $user = guard $users->token($admin->id, 'test') else {
             die('no user token');
         };
-        string $ingest = guard $this->app->kernel->services->get<Keys>()->issue('billing', 'test') else {
+        string $ingest = guard $this->scope()->get<Keys>()->issue('billing', 'test') else {
             die('no ingest token');
         };
         $this->userToken = $user;
@@ -53,7 +55,7 @@ internal class World
     {
         $this->data = $old->data;
         $this->vars = World::settings($this->data, $extra);
-        $this->app = nexus::testing::TestApp(Sediment::extensions(), $this->vars);
+        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars);
         $this->userToken = $old->userToken;
         $this->ingestToken = $old->ingestToken;
         $this->api = $this->app->api()->bearer($this->userToken);
@@ -72,6 +74,8 @@ internal class World
             // compaction runs when a test says so, never by the clock
             'SEDIMENT_COMPACT_AT' => '',
             'NEXUS_APP_URL' => 'http://app',
+            // sediment's own log stays out of the services a test counts, unless it says otherwise
+            'SEDIMENT_SELF_LOG' => '',
         ];
         foreach ($extra as $k => const &$v) {
             $vars[$k] = $v;
@@ -79,21 +83,36 @@ internal class World
         return $vars;
     }
 
+    /**
+     * A payload of its own, the way a background job gets one: for the scoped services (users,
+     * tokens) outside a request.
+     */
+    public function scope() : nexus::Payload
+    {
+        return $this->app->kernel->background('test', nexus::Kernel::id());
+    }
+
     public function engine() : Engine
     {
         return $this->app->kernel->services->get<Engine>();
     }
 
+    // the start hooks `serve` runs before it listens: the engine, the tail's floor, the intake
     private function start() : void
     {
-        guard $this->engine()->start() else ($e) {
-            die("the engine did not start: {$e}");
+        guard $this->app->kernel->start(nexus::Serve()) else ($e) {
+            string $why = str::join($e->lines(), '; ');
+            die("the app did not start: {$why}");
         };
     }
 
+    /**
+     * The drain hooks `serve` runs once it stopped listening: the intake, the tail, the engine and
+     * the query readers stop.
+     */
     public function stop() : void
     {
-        $this->engine()->stop();
+        $this->app->kernel->drain();
     }
 
     /**
@@ -115,7 +134,9 @@ internal class World
     }
 
     /**
-     * Waits until service `$name` is published up to seq `$seq`; false after ten seconds.
+     * Waits until service `$name` is published up to seq `$seq`; false after ten seconds. Once it
+     * is, the meter was handed every block up to there (and Guard every event once its request was
+     * answered), so their `sync` writes all of it.
      */
     public function settle(const string& $name, int64 $seq) : bool
     {
@@ -149,11 +170,11 @@ internal class World
     }
 
     /**
-     * Sends `$body` (JSON) to /v1/ingest; the answer's document.
+     * Sends `$body` (JSON) to /v1/ingest; what the answer says about it (its `data`).
      */
     public function send(const string& $body) : json::Value
     {
-        return $this->ingest->post('/v1/ingest', json: $body)->status(200)->document();
+        return $this->ingest->post('/v1/ingest', json: $body)->status(200)->document()->get('data') ?? json::object();
     }
 
     /**
@@ -163,6 +184,6 @@ internal class World
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
         json::Value $doc = $this->api->get('/v1/events', query: $q)->status(200)->document();
-        return $doc->get('events') ?? json::arr();
+        return $doc->get('data') ?? json::arr();
     }
 }

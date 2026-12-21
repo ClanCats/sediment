@@ -1,0 +1,19 @@
+namespace Sediment::Expr;
+
+/**
+ * One node; which fields count depends on its kind. `left` and `right` are child nodes (`all`,
+ * `any`, `negate`); `path`, `op` and `pattern` a comparison; `signal` and `op` and `number` a
+ * count compared with a number.
+ */
+public struct Node
+{
+    public Kind $kind;
+    public int64 $left = -1;
+    public int64 $right = -1;
+    public string $path = '';
+    public Op $op = Op::eq;
+    public int64 $pattern = -1;
+    public bool $flag = false;
+    public int64 $signal = -1;
+    public float64 $number = 0.0;
+}

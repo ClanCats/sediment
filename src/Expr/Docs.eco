@@ -1,0 +1,51 @@
+namespace Sediment::Expr;
+
+use Sediment::Codec::Event;
+
+/**
+ * The JSON attributes of one event, each parsed the first time a field path reads into it and kept
+ * for every later read of that event: Guard's actor, each comparison of each rule and a strike's
+ * sample then parse an attribute once between them. Start one per event and hand that event's one
+ * to every read of it; it costs nothing until a path reads into JSON.
+ */
+public struct Docs
+{
+    // per attribute, whether it was parsed yet, and what came of it
+    private array<bool> $read = [];
+    private array<json::Value?> $docs = [];
+
+    /**
+     * Attribute `$i` of `$e` parsed; null when it holds no JSON, or JSON that does not parse.
+     */
+    public function doc(const Event& $e, usize $i) : json::Value?
+    {
+        if ($this->read->empty()) {
+            usize $n = $e->attrs->count();
+            $this->read = arr::room<bool>($n);
+            $this->docs = arr::room<json::Value?>($n);
+            while ($this->read->count() < $n) {
+                $this->read[] = false;
+                $this->docs[] = null;
+            }
+        }
+        if (!$this->read[$i]) {
+            $this->read[$i] = true;
+            $this->docs[$i] = match ($e->attrs[$i]->value) {
+                .json($raw) => Docs::parse($raw),
+                else => null,
+            };
+        }
+        return $this->docs[$i];
+    }
+
+    private static function parse(const string& $raw) : json::Value?
+    {
+        if ($raw->empty()) {
+            return null;
+        }
+        json::Value $doc = guard json::parse($raw) else {
+            return null;
+        };
+        return $doc;
+    }
+}

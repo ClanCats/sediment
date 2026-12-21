@@ -1,0 +1,33 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::{Metric, MetricEpisode};
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Transformers::EpisodeTransformer;
+use Sediment::Types::Caller;
+
+/**
+ * `GET /v1/metrics/{id}/episodes`: the stretches of time the metric's rate was unusual, newest
+ * first, the last 200.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListEpisodes : nexus::Action
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private EpisodeTransformer $transformer;
+
+    public constructor(MetricService $metrics, SeriesService $series, EpisodeTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Metric $m = try $this->metrics->get($id, $c);
+        array<MetricEpisode> $found = try $this->series->episodes($m, 200);
+        return $this->transformer->createCollectionResponse($payload, $found);
+    }
+}

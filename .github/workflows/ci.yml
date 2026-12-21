@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-26]
     steps:
       - uses: actions/checkout@v5
 
@@ -42,6 +42,13 @@ jobs:
         run: |
           epm install
           (cd client && epm install)
+
+      # .nexus/ and .carbon/ are committed: a commit must carry the generated code of its sources
+      - name: The generated code is current
+        run: epm run nexus gen --check
+
+      - name: Build
+        run: echoc build && echoc build --define SEDIMENT_DEV --target sediment-dev
 
       - name: Test
         run: scripts/test.sh --all

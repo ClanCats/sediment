@@ -1,0 +1,20 @@
+namespace Sediment::Lifecycle;
+
+/**
+ * What one compaction did.
+ */
+public struct Compacted
+{
+    public int64 $service;
+    public int64 $segment;
+    public array<int64> $from = [];
+    public int64 $blocksIn = 0;
+    public int64 $bytesIn = 0;
+    public int64 $blocksOut = 0;
+    public int64 $bytesOut = 0;
+
+    /**
+     * When it was swapped in, unix seconds.
+     */
+    public int64 $at = 0;
+}

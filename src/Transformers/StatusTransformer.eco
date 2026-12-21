@@ -1,0 +1,100 @@
+namespace Sediment::Transformers;
+
+use Sediment::Config::{JournalConfig, LimitsConfig, Setting};
+use Sediment::Lifecycle::Compacted;
+use Sediment::Intake::IntakeStats;
+use Sediment::Native::Space;
+use Sediment::Query::Render;
+use Sediment::Types::ServerStatus;
+
+/**
+ * The server's own state as the admin page shows it, with the settings it runs with (every one
+ * the config structs read, secrets left out).
+ */
+#[atomic]
+public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
+{
+    private JournalConfig $journal;
+    private LimitsConfig $limits;
+    private array<Setting> $settings;
+
+    public constructor(JournalConfig $journal, LimitsConfig $limits, array<Setting> $settings)
+    {
+        $this->journal = $journal;
+        $this->limits = $limits;
+        $this->settings = $settings;
+    }
+
+    public function name() : string
+    {
+        return 'status';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const ServerStatus& $s, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->bool('running', $s->running);
+        $item->bool('fault', $s->fault);
+        $item->int('journal_queue', $s->journalQueue);
+        $item->int('journal_queue_limit', $this->journal->journalQueue);
+        $item->int('blocks', $s->total->blocks);
+        $item->int('events', $s->total->events);
+        $item->int('raw_bytes', $s->total->raw);
+        $item->int('stored_bytes', $s->total->stored);
+        $item->value('ratio', Render::ratio($s->total->raw, $s->total->stored));
+        $item->int('published_seq', $s->total->lastSeq);
+        // how each codec does: its share of the blocks and its ratio
+        json::Value $codecs = json::arr();
+        foreach ($s->codecs as const &$c) {
+            $codecs[] = json::object(['codec' => str::int($c->label) ?? 0, 'blocks' => $c->count, 'raw_bytes' => $c->raw, 'stored_bytes' => $c->stored, 'ratio' => Render::ratio($c->raw, $c->stored)]);
+        }
+        $item->value('codecs', $codecs);
+        json::Value $expired = json::arr();
+        foreach ($s->expired as const &$e) {
+            $expired[] = json::object(['reason' => $e->label, 'segments' => $e->count, 'events' => $e->events, 'stored_bytes' => $e->stored]);
+        }
+        $item->value('expired_30d', $expired);
+        $item->int('segments', $s->segments);
+        $item->int('damaged_segments', $s->damaged);
+        // what the disk guard last saw: sediment's own bytes against DISK_BUDGET, or the file
+        // system's
+        $item->text('disk_state', $s->diskState);
+        $item->int('disk_used', $s->usage->used);
+        $item->int('disk_limit', $s->usage->total);
+        $item->int('disk_budget', $this->limits->diskBudget);
+        $item->int('high_water', $this->limits->highWater);
+        $item->int('critical', $this->limits->critical);
+        if ($s->space != null) {
+            Space $sp = guard $s->space;
+            $item->int('disk_free', $sp->free);
+            $item->int('disk_total', $sp->total);
+        } else {
+            $item->text('disk_error', $s->spaceError);
+        }
+        if ($s->compaction != null) {
+            Compacted $c = guard $s->compaction;
+            $item->value('compaction', json::object(['at' => $c->at, 'service' => $c->service, 'segments' => $c->from->count() as int64, 'blocks_in' => $c->blocksIn, 'blocks_out' => $c->blocksOut, 'bytes_in' => $c->bytesIn, 'bytes_out' => $c->bytesOut]));
+        }
+        $item->int('tails', $s->tails);
+        if ($s->intake != null) {
+            IntakeStats $i = guard $s->intake;
+            $item->value('intake', json::object(['connections' => $i->connections, 'open' => $i->open, 'lines' => $i->lines, 'stored' => $i->stored, 'bad_token' => $i->badToken, 'too_long' => $i->tooLong, 'failed' => $i->failed, 'refused' => $i->refused]));
+        }
+        json::Value $settings = json::object();
+        foreach ($this->settings as const &$one) {
+            $settings[$one->key] = $one->value->json();
+        }
+        $item->value('settings', $settings);
+    }
+}

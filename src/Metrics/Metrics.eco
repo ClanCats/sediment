@@ -39,6 +39,29 @@ public class Metrics
     public atomic<int64> $blocksSkipped = atomic<int64>(0);
     public atomic<int64> $partial = atomic<int64>(0);
 
+    /**
+     * Guard: events it looked at, those whose actor attribute named no actor, those dropped
+     * because too many waited, strikes its rules made, and blocklist fetches (and the ones
+     * answered 304, unchanged).
+     */
+    public atomic<int64> $guardEvents = atomic<int64>(0);
+    public atomic<int64> $guardUnnamed = atomic<int64>(0);
+    public atomic<int64> $guardDropped = atomic<int64>(0);
+    public atomic<int64> $guardStrikes = atomic<int64>(0);
+    public atomic<int64> $blocklistFetches = atomic<int64>(0);
+    public atomic<int64> $blocklistUnchanged = atomic<int64>(0);
+
+    /**
+     * Metrics: published blocks counted as they came, blocks dropped because too many waited (and
+     * counted later from the store), stored blocks read to catch up, events matched, and the
+     * rates learned.
+     */
+    public atomic<int64> $meterBlocks = atomic<int64>(0);
+    public atomic<int64> $meterDropped = atomic<int64>(0);
+    public atomic<int64> $meterCatchupBlocks = atomic<int64>(0);
+    public atomic<int64> $meterMatched = atomic<int64>(0);
+    public atomic<int64> $meterTrainings = atomic<int64>(0);
+
     private thread::mutex<LineIntake?> $intake = thread::mutex<LineIntake?>(null);
 
     /**

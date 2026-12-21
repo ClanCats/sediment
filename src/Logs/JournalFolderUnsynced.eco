@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The journal folder could not be synced after its published files were deleted.
+ */
+#[nexus::log: { level: "warn", message: "the journal folder could not be synced after deleting files" }]
+public struct JournalFolderUnsynced
+{
+    public string $error;
+}

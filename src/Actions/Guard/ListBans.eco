@@ -1,0 +1,31 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Inputs::BanListing;
+use Sediment::Services::ActorService;
+use Sediment::Transformers::BanTransformer;
+use Sediment::Types::BanList;
+
+/**
+ * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
+ * bans, newest first. `next` is the `before` of the next page, null on the last.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListBans : nexus::Action
+{
+    private ActorService $actors;
+    private BanTransformer $transformer;
+
+    public constructor(ActorService $actors, BanTransformer $transformer)
+    {
+        $this->actors = $actors;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::QueryOf<BanListing> $q) : result<nexus::Response, nexus::Problem>
+    {
+        BanList $found = try $this->actors->bans($q->value);
+        $meta = nexus::rest::Meta();
+        $meta->with('next', $found->nextValue());
+        return $this->transformer->createCollectionResponse($payload, $found->bans, $meta, BanTransformer::listed($found));
+    }
+}

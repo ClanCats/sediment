@@ -33,4 +33,31 @@ public struct Views
      * An ingest token: never its text, which is shown once when it is made.
      */
     public const string TOKEN = 'id,name,service,created_at';
+
+    /**
+     * A ban in `list_bans`: what is banned, why, and until when. Who made or released it, and the
+     * notes in full, are in `all`.
+     */
+    public const string BAN = 'id,kind,value,source,state,banned_at,releases_at,note';
+
+    /**
+     * An actor in `list_actors`: what it is, how busy, whether it is banned.
+     */
+    public const string ACTOR = 'id,kind,value,events,recent,strikes,banned,last_seen';
+
+    /**
+     * A rule in `list_guard_rules`.
+     */
+    public const string RULE = 'id,name,when,within,unless,mode,release_after,enabled';
+
+    /**
+     * A metric in `list_metrics`: what it counts and how its rate stands now. Its settings
+     * (sensitivity, window, backfill) are in `all`.
+     */
+    public const string METRIC = 'name,state,actual,expected,ratio,z,when,services';
+
+    /**
+     * A bucket of `metric_series`: when, what it counted, and what it expected with its band.
+     */
+    public const string BUCKET = 't,n,expected,low,high';
 }

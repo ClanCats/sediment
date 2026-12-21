@@ -39,6 +39,8 @@
         { text: "Retention, quotas and disk", link: "/guide/storage" },
         { text: "Watching it", link: "/guide/monitoring" },
         { text: "Backups and restores", link: "/guide/backups" },
+        { text: "Guard and blocklists", link: "/guide/guard" },
+        { text: "Metrics and the unusual", link: "/guide/metrics" },
         { text: "Upgrading", link: "/guide/upgrades" },
         { text: "When something goes wrong", link: "/guide/troubleshooting" }
     ] },
@@ -47,7 +49,8 @@
         { text: "Commands", link: "/guide/commands" }
     ] },
     { text: "Project", items: [
-        { text: "Working on sediment", link: "/guide/contributing" }
+        { text: "Working on sediment", link: "/guide/contributing" },
+        { text: "How the code is laid out", link: "/guide/architecture" }
     ] }
 ] }]]
 #[docs::footer: { message: "MIT. Built with ecodoc." }]

@@ -1,0 +1,27 @@
+namespace Sediment::Actions::Admin;
+
+use Sediment::DB::Model::User;
+use Sediment::Services::Users;
+use Sediment::Transformers::UserTransformer;
+
+/**
+ * `GET /v1/admin/users`: every user, with the services a reader is limited to.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListUsers : nexus::Action
+{
+    private Users $users;
+    private UserTransformer $transformer;
+
+    public constructor(Users $users, UserTransformer $transformer)
+    {
+        $this->users = $users;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<User> $all = try $this->users->all();
+        return $this->transformer->createCollectionResponse($payload, $all);
+    }
+}

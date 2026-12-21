@@ -14,7 +14,7 @@ internal struct Q
     public static function messages(World $w, const string& $query) : string
     {
         json::Value $doc = $w->api->get("/v1/events?service=billing&order=asc&{$query}")->status(200)->document();
-        return Q::of($doc->get('events') ?? json::arr());
+        return Q::of($doc->get('data') ?? json::arr());
     }
 
     public static function of(const json::Value& $events) : string
@@ -60,7 +60,7 @@ test events_are_filtered_by_time_severity_and_text
     expect(Q::messages($w, 'q=Error&exact=true'))->is('late Error');
     // newest first by default
     json::Value $desc = $w->api->get('/v1/events?service=billing')->status(200)->document();
-    expect(Q::of($desc->get('events') ?? json::arr()))->is('late Error,middle warn,early info');
+    expect(Q::of($desc->get('data') ?? json::arr()))->is('late Error,middle warn,early info');
     $w->stop();
 }
 
@@ -79,7 +79,7 @@ test bad_parameters_are_refused_with_what_is_wrong
     $w->api->get('/v1/export?from=yesterday')->status(400);
     // a limit outside its range is brought into it
     json::Value $one = $w->api->get('/v1/events?service=billing&limit=0')->status(200)->document();
-    expect(($one->get('events') ?? json::arr())->count())->is(1);
+    expect(($one->get('data') ?? json::arr())->count())->is(1);
     $w->stop();
 }
 
@@ -108,7 +108,7 @@ test pages_follow_their_cursor_to_the_end_without_repeating
         }
         json::Value $page = $w->api->get($q)->status(200)->document();
         array<json::Value> $none = [];
-        foreach (($page->get('events') ?? json::arr())->asArray() ?? $none as const &$e) {
+        foreach (($page->get('data') ?? json::arr())->asArray() ?? $none as const &$e) {
             $seen[] = $e->get('message')?->asStr() ?? '';
         }
         $pages++;
@@ -142,7 +142,7 @@ test a_query_over_its_byte_budget_answers_a_partial_page_and_counts_it
     json::Value $page = $w->api->get('/v1/events?service=billing')->status(200)->document();
     expect($page->get('partial')?->asBool() ?? false)->yes();
     expect(($page->get('reason')?->asStr() ?? '')->contains('SEDIMENT_QUERY_MAX_BYTES'))->yes();
-    expect(($page->get('events') ?? json::arr())->count() < 6)->yes();
+    expect(($page->get('data') ?? json::arr())->count() < 6)->yes();
     $w->api->get('/metrics')->status(200)->has('sediment_query_partial_total 1');
     $w->stop();
 }
@@ -224,14 +224,14 @@ test ingest_refuses_what_is_no_batch_and_takes_every_line_type
     string $long = str::repeat('p', 201);
     $w->ingest->post('/v1/ingest', json: "{\"producer\":\"{$long}\",\"batch\":1,\"events\":[{\"msg\":\"x\"}]}")->status(400)->has('a producer name is at most');
     // nothing to store is no error
-    $w->ingest->post('/v1/ingest', json: '{"events":[]}')->status(200)->json('accepted', 0);
+    $w->ingest->post('/v1/ingest', json: '{"events":[]}')->status(200)->json('data.accepted', 0);
     // a bare array, and lines under every type that means lines
-    $w->ingest->post('/v1/ingest', json: '[{"msg":"bare one"}]')->status(200)->json('accepted', 1);
-    $w->ingest->post('/v1/ingest', body: "{\"msg\":\"plain one\"}\n{\"msg\":\"plain two\"}\n", type: 'text/plain')->status(200)->json('accepted', 2);
-    $w->ingest->post('/v1/ingest', body: "{\"msg\":\"jsonl one\"}\n", type: 'application/jsonlines')->status(200)->json('accepted', 1);
-    $w->ingest->with('Content-Encoding', 'identity')->post('/v1/ingest', json: '{"events":[{"msg":"identity"}]}')->status(200)->json('accepted', 1);
+    $w->ingest->post('/v1/ingest', json: '[{"msg":"bare one"}]')->status(200)->json('data.accepted', 1);
+    $w->ingest->post('/v1/ingest', body: "{\"msg\":\"plain one\"}\n{\"msg\":\"plain two\"}\n", type: 'text/plain')->status(200)->json('data.accepted', 2);
+    $w->ingest->post('/v1/ingest', body: "{\"msg\":\"jsonl one\"}\n", type: 'application/jsonlines')->status(200)->json('data.accepted', 1);
+    $w->ingest->with('Content-Encoding', 'identity')->post('/v1/ingest', json: '{"events":[{"msg":"identity"}]}')->status(200)->json('data.accepted', 1);
     string $packed = Sediment::Native::Gzip::deflate('{"events":[{"msg":"x-gzip"}]}', 1)->or('');
-    $w->ingest->with('Content-Encoding', 'x-gzip')->post('/v1/ingest', body: $packed, type: 'application/json')->status(200)->json('accepted', 1);
+    $w->ingest->with('Content-Encoding', 'x-gzip')->post('/v1/ingest', body: $packed, type: 'application/json')->status(200)->json('data.accepted', 1);
     int64 $last = $w->send('{"events":[{"msg":"last"}]}')->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $last))->yes();
     expect(Q::messages($w, 'limit=100'))->is('bare one,plain one,plain two,jsonl one,identity,x-gzip,last');

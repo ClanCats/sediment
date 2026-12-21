@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
-# Local development: builds sediment, runs it on var/ (port 3290) and the web UI with hot reload
-# (vite, proxying to it). The first run makes an admin and an ingest token for service `dev` and
+# Local development: builds sediment with the debug console (target sediment-dev, at
+# /__nexus/ for admins), runs it on var/ (port 3290) and the web UI with hot reload (vite, proxying
+# to it). The first run makes an admin and an ingest token for service `dev` and
 # keeps them in var/dev.env. Ctrl-C stops both.
 #
 #   scripts/dev.sh            # server and UI
 #   scripts/dev.sh --no-web   # server only
 #
-# SEDIMENT_DATA, PORT and SEDIMENT_FLUSH_AGE override the defaults.
+# SEDIMENT_DATA, PORT, SEDIMENT_FLUSH_AGE and NEXUS_DEBUG_ENABLED override the defaults.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,13 +18,14 @@ WEB=1
 
 export SEDIMENT_DATA=${SEDIMENT_DATA:-var}
 export SEDIMENT_FLUSH_AGE=${SEDIMENT_FLUSH_AGE:-200ms}   # stored events are searchable at once
+export NEXUS_DEBUG_ENABLED=${NEXUS_DEBUG_ENABLED:-true}   # the console at /__nexus/
 PORT=${PORT:-3290}
 URL=http://127.0.0.1:$PORT
-S=./ecobuild/sediment
+S=./ecobuild/sediment-dev
 ENV=$SEDIMENT_DATA/dev.env
 
 echo "== build"
-echoc build
+echoc build --define SEDIMENT_DEV --target sediment-dev
 
 if [ ! -f "$ENV" ]; then
     echo "== first run: admin and ingest token"

@@ -1,0 +1,56 @@
+namespace Sediment::Meter;
+
+/**
+ * What the network sees of a moment: where it lies in its day and its week, as waves (three per day,
+ * two per week) and as the day of the week. Every one is continuous in time, so the rate it learned
+ * from hours can be asked for any minute. There is deliberately nothing about the counts just
+ * before: the expected rate must not follow the very burst it should find unusual.
+ */
+public struct Features
+{
+    public const usize COUNT = 17;
+
+    /**
+     * The features of unix second `$secs`.
+     */
+    public static function of(int64 $secs, array<float64>& $out) : void
+    {
+        float64 $tau = 2.0 * std::math::PI;
+        int64 $days = $secs / 86400;
+        int64 $into = $secs - $days * 86400;
+        if ($into < 0) {
+            $into = $into + 86400;
+            $days = $days - 1;
+        }
+        float64 $day = ($into as float64) / 86400.0;
+        // 1970-01-01 was a Thursday: Monday is 0
+        int64 $weekday = ($days + 3) % 7;
+        if ($weekday < 0) {
+            $weekday = $weekday + 7;
+        }
+        float64 $week = (($weekday as float64) + $day) / 7.0;
+        int32 $k = 1;
+        while ($k <= 3) {
+            float64 $a = $tau * ($k as float64) * $day;
+            $out[] = std::math::sin($a);
+            $out[] = std::math::cos($a);
+            $k++;
+        }
+        $k = 1;
+        while ($k <= 2) {
+            float64 $a = $tau * ($k as float64) * $week;
+            $out[] = std::math::sin($a);
+            $out[] = std::math::cos($a);
+            $k++;
+        }
+        int64 $d = 0;
+        while ($d < 7) {
+            if ($d == $weekday) {
+                $out[] = 1.0;
+            } else {
+                $out[] = 0.0;
+            }
+            $d++;
+        }
+    }
+}

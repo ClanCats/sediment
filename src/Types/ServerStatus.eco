@@ -1,0 +1,30 @@
+namespace Sediment::Types;
+
+use Sediment::Intake::IntakeStats;
+use Sediment::Lifecycle::{Compacted, Usage};
+use Sediment::Native::Space;
+
+/**
+ * The server's own state, as `/v1/admin/stats` shows it: whether the write path runs, the
+ * journal's queue, what is stored and how each codec does, what expired in the last 30 days, the
+ * segments, what the disk guard last saw and the file system's space (or why it could not be
+ * read), the last compaction of this run, open tails and the line intake's counters.
+ */
+public struct ServerStatus
+{
+    public bool $running = false;
+    public bool $fault = false;
+    public int64 $journalQueue = 0;
+    public Volume $total = Volume(0);
+    public array<Tally> $codecs = [];
+    public array<Tally> $expired = [];
+    public int64 $segments = 0;
+    public int64 $damaged = 0;
+    public string $diskState = '';
+    public Usage $usage;
+    public Space? $space = null;
+    public string $spaceError = '';
+    public Compacted? $compaction = null;
+    public int64 $tails = 0;
+    public IntakeStats? $intake = null;
+}

@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The journal could not start its next file.
+ */
+#[nexus::log: { level: "error", message: "the next journal file could not be started" }]
+public struct JournalFileUnstarted
+{
+    public string $error;
+}

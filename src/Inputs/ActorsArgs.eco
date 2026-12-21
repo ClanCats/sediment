@@ -1,0 +1,19 @@
+namespace Sediment::Inputs;
+
+/**
+ * The actors to list.
+ */
+#[nexus::input]
+public struct ActorsArgs
+{
+    /**
+     * Which actors: `kind`, `q`, `sort`, `days` and `limit`; the most recently seen first when left out.
+     */
+    public ActorListing $filter = ActorListing();
+
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}

@@ -1,0 +1,31 @@
+namespace Sediment::Guard;
+
+use std::time;
+use Sediment::Expr::ExprError;
+
+/**
+ * Why a rule is refused, naming the field.
+ */
+public enum RuleError
+{
+    case when(ExprError $e);
+    case unless(ExprError $e);
+    case unlessCounts;
+    case window;
+    case mode(string $mode);
+    case kind;
+}
+
+namespace str;
+
+public function from(const Sediment::Guard::RuleError& $e) : string
+{
+    return match ($e) {
+        .when($x) => "{$x}",
+        .unless($x) => "{$x}",
+        .unlessCounts => 'unless looks at one event at a time: it takes no count() or seen()',
+        .window => 'a rule with count() or seen() needs a window: within like 10m or 1d',
+        .mode($m) => "'{$m}' is no mode: ban or watch",
+        .kind => Sediment::Guard::Actors::KIND_RULE,
+    };
+}

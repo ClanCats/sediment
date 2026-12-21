@@ -1,0 +1,81 @@
+namespace Sediment::DB::Model;
+
+use Sediment::DB::Repository::BanRepository;
+
+/**
+ * One ban of an actor (or, made by hand, of a range of addresses). A ban is never deleted: a
+ * released one stays, so an actor's history says every time it was banned and why. Times are
+ * unix seconds.
+ */
+#[carbon::model: 'guard_bans']
+public class Ban : carbon::Model<Ban, BanRepository>
+{
+    public const string ACTIVE = 'active';
+    public const string RELEASED = 'released';
+
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    #[nexus::expose]
+    public int64 $id = 0;
+    #[nexus::expose]
+    public string $kind;
+    #[nexus::expose]
+    public string $value;
+
+    /**
+     * `manual`, or `rule` for one a rule made.
+     */
+    #[nexus::expose]
+    public string $source;
+    #[nexus::expose]
+    public int64? $ruleId = null;
+
+    /**
+     * `active` or `released`.
+     */
+    #[nexus::expose]
+    public string $state = Ban::ACTIVE;
+    #[nexus::expose]
+    public int64 $bannedAt;
+
+    /**
+     * The newest strike that made or extended it; `bannedAt` for a manual ban.
+     */
+    #[nexus::expose]
+    public int64 $lastStrikeAt;
+
+    /**
+     * Seconds without a strike after which it is released; null never releases it on its own.
+     */
+    #[nexus::expose]
+    public int64? $releaseAfter = null;
+    #[nexus::expose]
+    public int64? $releasesAt = null;
+    #[nexus::expose]
+    public int64? $releasedAt = null;
+
+    /**
+     * Why it was released: `quiet` (no strike for `releaseAfter`) or `manual`; empty while active.
+     */
+    #[nexus::expose]
+    public string $releaseReason = '';
+    #[nexus::expose]
+    public int64? $byUser = null;
+    #[nexus::expose]
+    public int64? $releasedBy = null;
+    #[nexus::expose]
+    public string $note = '';
+    #[nexus::expose]
+    public string $releaseNote = '';
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    public const function active() : bool
+    {
+        return $this->state == Ban::ACTIVE;
+    }
+}

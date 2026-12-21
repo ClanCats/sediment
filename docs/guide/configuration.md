@@ -34,6 +34,10 @@ The public address a proxy serves sediment on, like `https://logs.example.com`. 
 
 The server secret browser sessions are signed with, at least 32 characters. Without it, sediment makes one at its first start and keeps it in `secret.key` in the data folder. Changing it signs everyone out.
 
+#### NEXUS_DATABASE_URL
+
+Where the app's database is: everything sediment keeps beside the log store itself, like [Guard](./guard.md)'s rules and bans. An SQLite file, written `sqlite:/var/lib/sediment/app.sqlite`. Default `app.sqlite` in the data folder. sediment brings it up to date by itself at every start; `sediment migrate:status` shows what ran.
+
 #### NEXUS_AUTH_TOKENS
 
 How long a login token lives. Default `720h` (30 days). Personal and ingest tokens never expire.
@@ -62,7 +66,7 @@ The lowest level sediment writes to its own log (default `info`), and its format
 
 #### SEDIMENT_DATA
 
-The folder that holds everything: the catalog, the journal, the segments and the secret key. Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
+The folder that holds everything: the catalog, the journal, the segments, the secret key and the app's database (`app.sqlite`). Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
 
 #### SEDIMENT_BLOCK_BYTES
 
@@ -90,7 +94,7 @@ When a service's open segment is sealed and a new one started: at this size, or 
 
 #### SEDIMENT_SNAPSHOT_EVERY
 
-How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take users, tokens and services from. Default `24h`; `0` takes none.
+How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take services and their settings from. Default `24h`; `0` takes none.
 
 ## Ingestion
 
@@ -152,6 +156,50 @@ What one search may cost: raw bytes decompressed, and time. Defaults `2147483648
 
 How many raw bytes of recent events the live tail keeps for clients that resume. Default `67108864` (64 MiB).
 
+## Guard
+
+[Guard](./guard.md) runs only for services with an actor attribute. These settings tune it.
+
+#### SEDIMENT_GUARD_FLUSH
+
+How often Guard writes what it counted, and the strikes and bans its rules made. Default `2s`.
+
+#### SEDIMENT_GUARD_QUEUE
+
+The most events that may wait for Guard. Beyond it, Guard skips events (they are stored all the same), so it never holds up ingestion. Default `100000`.
+
+#### SEDIMENT_GUARD_ACTORS
+
+The most actors whose rule windows Guard keeps in memory. The idlest are forgotten first. Default `200000`.
+
+#### SEDIMENT_GUARD_KEEP_DAYS
+
+How many days of daily statistics per actor Guard keeps. Bans and strikes are kept for good. Default `90`.
+
+## Metrics
+
+[Metrics](./metrics.md) count on a thread of their own. These settings tune them.
+
+#### SEDIMENT_METER_FLUSH
+
+How often what the metrics counted is written. Default `1s`.
+
+#### SEDIMENT_METER_QUEUE
+
+The most published blocks whose counts may wait. Beyond it, their counts are read from the store a moment later instead, so metrics never hold up publishing and nothing is missed. Default `20000`.
+
+#### SEDIMENT_METER_STEP
+
+How many stored blocks one step of catching up reads: a new metric's backfill, or after a restart. Default `64`.
+
+#### SEDIMENT_METER_MINUTE_DAYS and SEDIMENT_METER_HOUR_DAYS
+
+How many days of minute counts and of hour counts are kept. Day counts are kept for good. Defaults `14` and `400`.
+
+#### SEDIMENT_METER_TRAIN_AT
+
+When, in UTC, every metric learns its rate again each day, as `HH:MM`. Default `00:15`.
+
 ## The line intake
 
 #### SEDIMENT_INTAKE
@@ -161,6 +209,16 @@ Where the [TCP line intake](./line-intake.md) listens, such as `127.0.0.1:3291`.
 #### SEDIMENT_INTAKE_CONNS
 
 The most connections the line intake keeps open at once. Default `1024`.
+
+## The self log
+
+#### SEDIMENT_SELF_LOG
+
+The service sediment keeps [its own log](./monitoring.md#the-log) in while it serves, as well as writing it to stdout or stderr. sediment makes the service when it does not exist yet. Default `sediment`. Empty turns it off.
+
+#### SEDIMENT_SELF_LOG_LEVEL
+
+The least level of sediment's own log that goes into that service: `trace`, `debug`, `info`, `warn` or `error`. The access line of every request answered below 500 is left out at any level, so producer traffic doesn't fill the service. A 5xx access line is a warning and is kept. Default `info`.
 
 ## Testing
 

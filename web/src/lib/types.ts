@@ -30,8 +30,9 @@ export type LogEvent = {
 /** A host (an events' `instance`) a service sent from, and when it last did. */
 export type Instance = { name: string; last_seen: string | null }
 
+/** One page of `/v1/events`: the events under `data`, what the search says about itself next to it. */
 export type EventPage = {
-  events: LogEvent[]
+  data: LogEvent[]
   next: string | null
   partial: boolean
   reason?: string
@@ -60,6 +61,9 @@ export type Service = {
   last_event: string | null
   /** Bytes retention and the disk guard took from this service, ever. */
   expired_bytes: number
+  /** The attribute Guard tells this service's actors apart by (`http.ip`); empty: not watched. */
+  actor_attr: string
+  actor_kind: string
 }
 
 export type User = {
@@ -110,4 +114,182 @@ export type ServerStats = {
   compaction?: { at: number; service: number; segments: number; blocks_in: number; blocks_out: number; bytes_in: number; bytes_out: number }
   tails: number
   settings: Record<string, string | number>
+}
+
+// ---- guard --------------------------------------------------------------------------------------
+
+/** A ban of an actor or a range; times are unix seconds. */
+export type GuardBan = {
+  id: number
+  kind: string
+  value: string
+  source: 'manual' | 'rule'
+  rule_id: number | null
+  state: 'active' | 'released'
+  banned_at: number
+  last_strike_at: number
+  release_after: number | null
+  releases_at: number | null
+  released_at: number | null
+  release_reason: '' | 'quiet' | 'manual'
+  by_user: number | null
+  released_by: number | null
+  note: string
+  release_note: string
+  /** In lists: the actor it bans, null for a range or one Guard never saw. */
+  actor_id?: number | null
+}
+
+/** One event a strike kept as evidence. */
+export type GuardSample = { service: string; time: string; seq: number; trace?: string; message: string; attrs: Record<string, string> }
+
+/** What one part of a rule counted when it struck. */
+export type GuardSignal = { expr: string; count: number; estimate?: number; first: GuardSample[]; newest: GuardSample[] }
+
+export type GuardStrike = {
+  id: number
+  ban_id: number | null
+  rule_id: number | null
+  rule: string
+  expr: string
+  mode: 'ban' | 'watch'
+  at: number
+  evidence: { within?: number; signals?: GuardSignal[] }
+}
+
+export type GuardActor = {
+  id: number
+  kind: string
+  value: string
+  first_seen: number
+  last_seen: number
+  events: number
+  strikes: number
+  banned: boolean
+  recent: number
+  allowed?: boolean
+}
+
+/** One actor with its days, the services it was seen in, its bans with their strikes, and the strikes of rules that only watch. */
+export type GuardActorDetail = GuardActor & {
+  daily: { day: string; service: string; events: number; warnings: number }[]
+  services: Service[]
+  bans: (GuardBan & { strikes: GuardStrike[] })[]
+  watched: GuardStrike[]
+}
+
+export type GuardRule = {
+  id: number
+  name: string
+  when: string
+  within: number
+  unless: string
+  kind: string
+  services: string[]
+  mode: 'ban' | 'watch'
+  release_after: number | null
+  enabled: boolean
+  note: string
+  created_at: number
+  updated_at: number
+}
+
+export type GuardAllowed = { id: number; kind: string; value: string; note: string; created_at: number }
+
+/** A rule replayed over stored events. */
+export type GuardTrial = {
+  strikes: { kind: string; value: string; at: number; evidence: GuardStrike['evidence'] }[]
+  scanned: number
+  actors: number
+  allowed: number
+  partial: boolean
+  stopped: string
+  from: string
+  problems: string[]
+}
+
+/** How a metric's rate stands now, over its window. */
+export type MetricNow = {
+  actual: number
+  expected: number
+  ratio: number
+  z: number
+  window_mins: number
+  at: number
+}
+
+export type MetricState = 'learning' | 'catching_up' | 'normal' | 'abnormal' | 'disabled'
+
+export type Metric = {
+  id: number
+  name: string
+  title: string
+  when: string
+  services: string[]
+  enabled: boolean
+  keep_hits: boolean
+  window_mins: number
+  sensitivity: number
+  min_delta: number
+  generation: number
+  backfill_days: number
+  note: string
+  created_at: number
+  updated_at: number
+  state: MetricState
+  now: MetricNow
+  trained_at: number
+}
+
+/** One bucket of a series; `expected`, `low` and `high` once the metric learned its rate. */
+export type SeriesBucket = {
+  t: number
+  n: number
+  expected?: number
+  low?: number
+  high?: number
+}
+
+export type Resolution = 'minute' | 'hour' | 'day'
+
+export type MetricSeries = {
+  metric: number
+  res: Resolution
+  step: number
+  from: number
+  to: number
+  service: string
+  trained_at: number
+  buckets: SeriesBucket[]
+}
+
+export type MetricEpisode = {
+  id: number
+  started_at: number
+  ended_at: number | null
+  direction: 'up' | 'down'
+  peak_ratio: number
+  peak_z: number
+  actual: number
+  expected: number
+}
+
+export type MetricTrial = {
+  matched: number
+  scanned: number
+  partial: boolean
+  stopped: string
+  from: string
+  problems: string[]
+  samples: LogEvent[]
+}
+
+export type MetricTraining = {
+  metric: number
+  trained_at: number
+  from: number
+  to: number
+  hours: number
+  sigma: number
+  mae: number
 }

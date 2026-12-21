@@ -1,0 +1,31 @@
+namespace Sediment::Guard;
+
+/**
+ * The allow list's entries of one kind at one version of `Changes::allow`, never changed once
+ * made: every thread that asks shares it by its handle rather than copying the entries.
+ */
+#[atomic]
+public class AllowedKind
+{
+    public const string $kind;
+    public const array<AllowedEntry> $entries;
+
+    public constructor(const string& $kind, array<AllowedEntry> $entries)
+    {
+        $this->kind = $kind;
+        $this->entries = mv $entries;
+    }
+
+    /**
+     * Whether actor `$value` is allowed, itself or in a range.
+     */
+    public const function holds(const string& $value) : bool
+    {
+        foreach ($this->entries as const &$a) {
+            if ($a->holds($value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

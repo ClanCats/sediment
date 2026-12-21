@@ -1,0 +1,233 @@
+namespace Sediment::DB;
+
+use std::fs;
+use std::time;
+use Sediment::Catalog::Catalog;
+use Sediment::DB::Model::{UserRepository, UserService, UserServiceRepository};
+use nexus::auth::carbon::{AuthToken, AuthTokenRepository};
+use nexus::oauth::carbon::{ClientRow, ClientRowRepository, GrantRow, GrantRowRepository};
+use Sediment::Logs::CatalogRecordsMoved;
+
+/**
+ * Moves what sediment 0.1 kept in the catalog and now keeps in the app's database (users, the
+ * services readers are limited to, every token, OAuth clients and grants) across, once, with the
+ * ids they had: tokens name their user by id, and readers their services. It runs at every boot
+ * and does nothing once the catalog has none of those tables any more.
+ *
+ * A catalog that did not open is read from its daily snapshot instead, so a server upgraded while
+ * its catalog is broken keeps its users; the rebuild that follows makes a catalog without them.
+ */
+public struct Upgrade
+{
+    /**
+     * The catalog tables that moved, in the order they are dropped.
+     */
+    public static function tables() : array<string>
+    {
+        array<string> $all = ['user_services', 'users', 'tokens', 'oauth_grants', 'oauth_clients'];
+        return $all;
+    }
+
+    /**
+     * Copies the moved tables of `$catalog` (or of the snapshot beside it in `$data`, when it is
+     * broken) into `$db` when the app's database holds no user and no token yet, then drops them
+     * from a catalog that opened.
+     */
+    public static function fromCatalog(Catalog $catalog, const fs::path& $data, carbon::DB $db, nexus::Logger $log) : status<string>
+    {
+        bool $broken = !$catalog->broken()->empty();
+        fs::path $file = $data / Catalog::FILE;
+        if ($broken) {
+            $file = $data / Catalog::SNAPSHOT;
+        }
+        if (!fs::exists($file)->or(false)) {
+            return .ok;
+        }
+        sqlite::Database $src = guard sqlite::Database::open($file, mode: .readOnly) else ($e) {
+            if ($broken) {
+                // a snapshot that does not read either: the rebuild says what it lost
+                return .ok;
+            }
+            return .error("{$file} did not open: {$e}");
+        };
+        $src->busyTimeout(time::duration::secs(10));
+        bool $legacy = guard Upgrade::has($src, 'users') else ($e) {
+            $src->close();
+            return .error("{$e}");
+        };
+        if (!$legacy) {
+            $src->close();
+            return .ok;
+        }
+        carbon::Session $s = $db->scoped();
+        UserRepository $users = guard $s->repo<UserRepository>() else ($e) {
+            return .error("{$e}");
+        };
+        AuthTokenRepository $tokens = guard $s->repo<AuthTokenRepository>() else ($e) {
+            return .error("{$e}");
+        };
+        uint64 $haveUsers = guard $users->count() else ($e) {
+            return .error("{$e}");
+        };
+        uint64 $haveTokens = guard $tokens->count() else ($e) {
+            return .error("{$e}");
+        };
+        if ($haveUsers == 0 && $haveTokens == 0) {
+            int64 $moved = guard $users->connection()->transaction<int64>(function[$src, $s]() : result<int64, carbon::Error> {
+                return Upgrade::copy($src, $s);
+            }) else ($e) {
+                $src->close();
+                return .error("{$e}");
+            };
+            $log->emit<CatalogRecordsMoved>($moved);
+        }
+        $src->close();
+        if ($broken) {
+            return .ok;
+        }
+        array<sqlite::Value> $none = [];
+        foreach (Upgrade::tables() as const &$t) {
+            guard $catalog->write("DROP TABLE IF EXISTS {$t}", $none) else ($e) {
+                return .error("the catalog's {$t} could not be dropped: {$e}");
+            };
+        }
+        return .ok;
+    }
+
+    // every moved row from `$src` into `$s`, in its open transaction; the number of rows
+    private static function copy(sqlite::Database $src, carbon::Session $s) : result<int64, carbon::Error>
+    {
+        int64 $n = 0;
+        UserRepository $users = try $s->repo<UserRepository>();
+        // users keep their ids: tokens (`u:<id>`) and grants name them by it
+        sqlite::Statement $u = try Upgrade::read($src, 'SELECT id, email, pw_hash, role, created_at FROM users ORDER BY id');
+        while (true) {
+            bool $more = try Upgrade::step($u);
+            if (!$more) {
+                break;
+            }
+            hydrahon::Values $v = hydrahon::Values();
+            $v[carbon::select::column<int64>('users', 'id')] = $u->int(0) ?? 0;
+            $v[carbon::select::column<string>('users', 'email')] = $u->text(1) ?? '';
+            $v[carbon::select::column<string>('users', 'pw_hash')] = $u->text(2) ?? '';
+            $v[carbon::select::column<string>('users', 'role')] = $u->text(3) ?? 'reader';
+            $v[carbon::select::column<int64>('users', 'created_at')] = $u->int(4) ?? 0;
+            hydrahon::Insert $q = hydrahon::Insert(into: hydrahon::Table(name: 'users'));
+            $q->row(mv $v);
+            try $users->connection()->exec($q);
+            $n++;
+        }
+        UserServiceRepository $access = try $s->repo<UserServiceRepository>();
+        sqlite::Statement $a = try Upgrade::read($src, 'SELECT user_id, service_id FROM user_services ORDER BY user_id, service_id');
+        while (true) {
+            bool $more = try Upgrade::step($a);
+            if (!$more) {
+                break;
+            }
+            try $access->create(UserService($userId: $a->int(0) ?? 0, $serviceId: $a->int(1) ?? 0));
+            $n++;
+        }
+        AuthTokenRepository $tokens = try $s->repo<AuthTokenRepository>();
+        sqlite::Statement $t = try Upgrade::read($src, 'SELECT id, hash, subject, name, scopes, created_at, expires_at FROM tokens');
+        while (true) {
+            bool $more = try Upgrade::step($t);
+            if (!$more) {
+                break;
+            }
+            array<string> $scopes = [];
+            string $raw = $t->text(4) ?? '';
+            if (!$raw->empty()) {
+                $scopes = str::split($raw, ' ')->owned();
+            }
+            time::timestamp? $expires = null;
+            int64? $e = $t->int(6);
+            if ($e != null) {
+                int64 $secs = guard $e;
+                $expires = time::timestamp::from_unix_secs($secs);
+            }
+            $stored = nexus::auth::StoredToken($id: $t->text(0) ?? '', $hash: $t->text(1) ?? '', $subject: $t->text(2) ?? '', $name: $t->text(3) ?? '', $scopes: $scopes, $createdAt: time::timestamp::from_unix_secs($t->int(5) ?? 0), $expiresAt: $expires);
+            try $tokens->create(AuthToken::of($stored));
+            $n++;
+        }
+        bool $hasOauthClients = try Upgrade::has($src, 'oauth_clients');
+        if ($hasOauthClients) {
+            ClientRowRepository $clients = try $s->repo<ClientRowRepository>();
+            sqlite::Statement $c = try Upgrade::read($src, 'SELECT id, doc, created_at, used_at FROM oauth_clients');
+            while (true) {
+            bool $more = try Upgrade::step($c);
+            if (!$more) {
+                break;
+            }
+                json::Value $doc = json::parse($c->text(1) ?? '{}')->or(json::object());
+                array<string> $redirects = [];
+                foreach (($doc->get('redirects')?->asArray() ?? array<json::Value>()) as const &$r) {
+                    $redirects[] = $r->asStr() ?? '';
+                }
+                $client = nexus::oauth::Client($id: $c->text(0) ?? '', $name: ($doc->get('name')?->asStr() ?? ''), $redirects: $redirects);
+                $client->createdAt = time::timestamp::from_unix_millis($c->int(2) ?? 0);
+                int64? $used = $c->int(3);
+                if ($used != null) {
+                    int64 $ms = guard $used;
+                    $client->usedAt = time::timestamp::from_unix_millis($ms);
+                }
+                try $clients->create(ClientRow::of($client));
+                $n++;
+            }
+        }
+        bool $hasOauthGrants = try Upgrade::has($src, 'oauth_grants');
+        if ($hasOauthGrants) {
+            GrantRowRepository $grants = try $s->repo<GrantRowRepository>();
+            sqlite::Statement $g = try Upgrade::read($src, 'SELECT doc FROM oauth_grants');
+            while (true) {
+            bool $more = try Upgrade::step($g);
+            if (!$more) {
+                break;
+            }
+                try $grants->create(GrantRow::of(Upgrade::grant($g->text(0) ?? '{}')));
+                $n++;
+            }
+        }
+        return .ok($n);
+    }
+
+    // whether `$src` has a table `$name`
+    private static function has(sqlite::Database $src, const string& $name) : result<bool, carbon::Error>
+    {
+        sqlite::Statement $st = try Upgrade::read($src, 'SELECT 1 FROM sqlite_master WHERE type = \'table\' AND name = ?');
+        array<sqlite::Value> $args = [.text($name)];
+        guard $st->bind($args) else ($e) {
+            return .error(.invalid("the catalog did not read: {$e}"));
+        };
+        return Upgrade::step($st);
+    }
+
+    private static function read(sqlite::Database $src, const string& $sql) : result<sqlite::Statement, carbon::Error>
+    {
+        sqlite::Statement $st = guard $src->prepare($sql) else ($e) {
+            return .error(.invalid("the catalog did not read: {$e}"));
+        };
+        return .ok($st);
+    }
+
+    private static function step(sqlite::Statement& $st) : result<bool, carbon::Error>
+    {
+        bool $more = guard $st->step() else ($e) {
+            return .error(.invalid("the catalog did not read: {$e}"));
+        };
+        return .ok($more);
+    }
+
+    // a grant as sediment 0.1 kept it, one JSON document a row
+    private static function grant(const string& $text) : nexus::oauth::Grant
+    {
+        json::Value $o = json::parse($text)->or(json::object());
+        return nexus::oauth::Grant(
+            $id: ($o->get('id')?->asStr() ?? ''), $client: ($o->get('client')?->asStr() ?? ''), $subject: ($o->get('subject')?->asStr() ?? ''),
+            $scope: ($o->get('scope')?->asStr() ?? ''), $resource: ($o->get('resource')?->asStr() ?? ''),
+            $accessHash: ($o->get('access_hash')?->asStr() ?? ''), $accessExpiresAt: time::timestamp::from_unix_millis(($o->get('access_expires')?->asInt() ?? 0)),
+            $refreshHash: ($o->get('refresh_hash')?->asStr() ?? ''), $refreshExpiresAt: time::timestamp::from_unix_millis(($o->get('refresh_expires')?->asInt() ?? 0)),
+            $previousHash: ($o->get('previous_hash')?->asStr() ?? ''),
+            $createdAt: time::timestamp::from_unix_millis(($o->get('created')?->asInt() ?? 0)), $usedAt: time::timestamp::from_unix_millis(($o->get('used')?->asInt() ?? 0))
+        );
+    }
+}

@@ -1,0 +1,12 @@
+namespace Sediment::Pipeline;
+
+/**
+ * Secrets masked and events refused in one service on one day, not yet in `stats_daily`.
+ */
+public struct Counted
+{
+    public int64 $service;
+    public string $day;
+    public int64 $redactions = 0;
+    public int64 $rejected = 0;
+}
