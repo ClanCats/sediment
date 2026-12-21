@@ -84,14 +84,20 @@ public class ActorService
             $found = $all;
         }
         map<int64, int64> $recent = try $this->recent($since, $found);
+        map<string, array<AllowedEntry>> $allowed = map<string, array<AllowedEntry>>();
         json::Value $out = json::arr();
         foreach ($found as const &$a) {
+            if (!$allowed->has($a->kind)) {
+                $allowed[$a->kind] = $this->allow->of($a->kind);
+            }
             Ban? $ban = try $this->bans->current($a->kind, $a->value);
             int64 $n = 0;
             if ($recent->has($a->id)) {
                 $n = $recent->get($a->id);
             }
-            $out[] = ActorService::json($a, $ban != null, $n);
+            json::Value $o = ActorService::json($a, $ban != null, $n);
+            $o['allowed'] = AllowList::within($allowed->get($a->kind), $a->kind, $a->value);
+            $out[] = $o;
         }
         return .ok($out);
     }
@@ -110,6 +116,29 @@ public class ActorService
             return .ok(null);
         };
         return .ok($a->id);
+    }
+
+    /**
+     * The actor ids of the values of `$bans` that are actors Guard saw, by "kind\nvalue": a range,
+     * or an address never seen, has none.
+     */
+    public function ids(const array<Ban>& $bans) : result<map<string, int64>, carbon::Error>
+    {
+        map<string, int64> $out = map<string, int64>();
+        map<string, array<string>> $byKind = map<string, array<string>>();
+        foreach ($bans as const &$b) {
+            if (!$byKind->has($b->kind)) {
+                $byKind[$b->kind] = [];
+            }
+            $byKind->at($b->kind)[] = $b->value;
+        }
+        foreach ($byKind as $kind => const &$values) {
+            array<Actor> $found = try $this->actors->find()->where(ActorTable::$kind == $kind)->where(ActorTable::$value in $values)->get();
+            foreach ($found as const &$a) {
+                $out["{$a->kind}\n{$a->value}"] = $a->id;
+            }
+        }
+        return .ok($out);
     }
 
     /**

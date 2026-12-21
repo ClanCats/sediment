@@ -1,6 +1,6 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Guard::{BanFilter, BanService};
+use Sediment::Guard::{ActorService, BanFilter, BanService};
 use Sediment::Guard::DB::Model::Ban;
 use Sediment::Inputs::{BanRelease, NewBan};
 use Sediment::Middleware::Caller;
@@ -14,16 +14,18 @@ use Sediment::Query::Params;
 public class ListBans : nexus::Action
 {
     private BanService $bans;
+    private ActorService $actors;
 
-    public constructor(BanService $bans)
+    public constructor(BanService $bans, ActorService $actors)
     {
         $this->bans = $bans;
+        $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         BanFilter $f = try ListBans::filter($payload->request->query);
-        json::Value $out = try ListBans::page($this->bans, $f);
+        json::Value $out = try ListBans::page($this->bans, $this->actors, $f);
         return .ok(nexus::Response(json: $out));
     }
 
@@ -61,14 +63,23 @@ public class ListBans : nexus::Action
     }
 
     /**
-     * One page of bans as `{"bans": [...], "next": <id>|null}`.
+     * One page of bans as `{"bans": [...], "next": <id>|null}`, each with the id of its actor
+     * (`actor_id`, null for a range or an address Guard never saw).
      */
-    public static function page(BanService $bans, const BanFilter& $f) : result<json::Value, nexus::Problem>
+    public static function page(BanService $bans, ActorService $actors, const BanFilter& $f) : result<json::Value, nexus::Problem>
     {
         array<Ban> $found = try $bans->list($f);
+        map<string, int64> $ids = try $actors->ids($found);
         json::Value $list = json::arr();
         foreach ($found as const &$b) {
-            $list[] = $b->toJson();
+            json::Value $o = $b->toJson();
+            string $key = "{$b->kind}\n{$b->value}";
+            if ($ids->has($key)) {
+                $o['actor_id'] = $ids->get($key);
+            } else {
+                $o['actor_id'] = json::Value::nil();
+            }
+            $list[] = $o;
         }
         json::Value $next = json::Value::nil();
         if (($found->count() as int64) == $f->limit && !$found->empty()) {

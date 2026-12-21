@@ -66,10 +66,12 @@ public struct Guarded
 public class ListBansTool : nexus::mcp::Tool
 {
     private BanService $bans;
+    private ActorService $actors;
 
-    public constructor(BanService $bans)
+    public constructor(BanService $bans, ActorService $actors)
     {
         $this->bans = $bans;
+        $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload, BansArgs $in) : result<nexus::Response, nexus::Problem>
@@ -83,7 +85,7 @@ public class ListBansTool : nexus::mcp::Tool
         $f->q = $in->q;
         $f->before = $in->before;
         $f->limit = $in->limit;
-        json::Value $page = try ListBans::page($this->bans, $f);
+        json::Value $page = try ListBans::page($this->bans, $this->actors, $f);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json($page));
         }

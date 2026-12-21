@@ -35,7 +35,7 @@ public class GuardProvider : nexus::Provider
         $app->bind<RequireListReader>(shared: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
         $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<Blocklist>(), $c->get<Metrics>()))
             ->route([.get], '/v1/guard/blocklist');
-        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>()))
+        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>(), $c->get<ActorService>()))
             ->route([.get], '/v1/admin/guard/bans');
         $app->bindAction<CreateBan>((Container $c) => CreateBan($c->get<BanService>()))
             ->route([.post], '/v1/admin/guard/bans');

@@ -383,6 +383,7 @@ function ServicesTab() {
               <th className={th}>Quota a day</th>
               <th className={th}>Filter</th>
               <th className={th}>Redaction</th>
+              <th className={th}>Guard</th>
               <th className="w-[40px]" />
             </tr>
           </thead>
@@ -394,6 +395,7 @@ function ServicesTab() {
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.quota_bytes_day ? bytes(s.quota_bytes_day) : 'none'}</td>
                 <td className="py-2 pr-4 font-mono text-[12px]">{s.filter}</td>
                 <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.redact.length ? `${s.redact.length} rule${s.redact.length > 1 ? 's' : ''}` : 'none'}</td>
+                <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground">{s.actor_attr ? `${s.actor_kind} by ${s.actor_attr}` : 'off'}</td>
                 <td className="py-1 text-right">
                   <Button variant="ghost" size="icon-sm" className="reveal-soft" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}>
                     <PencilSimple size={13} />
@@ -421,6 +423,8 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
   const [quotaMb, setQuotaMb] = useState(service.quota_bytes_day ? String(Math.round(service.quota_bytes_day / 1048576)) : '')
   const [rules, setRules] = useState<Pair[]>(service.redact.map((r) => ({ name: r.pattern, value: r.replace ?? '[redacted]' })))
   const [filter, setFilter] = useState<FilterLevel>(service.filter)
+  const [actorAttr, setActorAttr] = useState(service.actor_attr ?? '')
+  const [actorKind, setActorKind] = useState(service.actor_kind || 'ip')
   const [error, setError] = useState('')
 
   async function save(e: React.FormEvent) {
@@ -433,6 +437,8 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
         quota_bytes_day: Math.round((Number(quotaMb) || 0) * 1048576),
         redact: rules.filter((r) => r.name.trim()).map((r) => ({ pattern: r.name, replace: r.value })),
         filter,
+        actor_attr: actorAttr.trim(),
+        actor_kind: actorKind.trim() || 'ip',
       })
       onClose()
     } catch (err) {
@@ -468,6 +474,14 @@ function ServiceDialog({ service, onClose }: { service: Service; onClose: () => 
               </SelectContent>
             </Select>
           </Field>
+          <div className="grid grid-cols-[1fr_120px] gap-3">
+            <Field label="Actor attribute" hint="The attribute that names who sent each event, like http.ip on an access log. Guard counts and bans by it; empty leaves the service out of Guard.">
+              <Input className="font-mono" value={actorAttr} onChange={(e) => setActorAttr(e.target.value)} placeholder="http.ip" />
+            </Field>
+            <Field label="Kind" hint="ip, or user, ...">
+              <Input className="font-mono" value={actorKind} onChange={(e) => setActorKind(e.target.value)} placeholder="ip" />
+            </Field>
+          </div>
           <div>
             <span className="mb-1 block text-[12px] font-medium text-foreground">Redaction rules</span>
             <p className="mb-2 text-[12px] text-muted-foreground">Each match in a message or text attribute is replaced before the batch is written, so only the masked form is ever stored. POSIX extended regular expressions.</p>

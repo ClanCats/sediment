@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ago, attrText, bytes, count, eventTime, ratio, stamp } from './format'
+import { ago, attrText, bytes, count, eventTime, ratio, span, stamp } from './format'
 
 describe('format', () => {
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('prints spans in their largest whole unit', () => {
+    expect(span(14 * 86400)).toBe('14d')
+    expect(span(7200)).toBe('2h')
+    expect(span(90)).toBe('90s')
+    expect(span(600)).toBe('10m')
+    expect(span(null)).toBe('never')
   })
 
   it('prints sizes, counts and ratios', () => {

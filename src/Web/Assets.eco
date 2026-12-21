@@ -84,17 +84,17 @@ public struct Assets
         if ($path == 'assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2') {
             return Asset('assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2'), '', '"c634bd5a48b1b289"');
         }
-        if ($path == 'assets/index-8Zf1u1Z8.css') {
-            return Asset('assets/index-8Zf1u1Z8.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-8Zf1u1Z8.css'), std::embed::bytes('../../web/dist/assets/index-8Zf1u1Z8.css.gz'), '"1bbe7ad84eb4f866"');
+        if ($path == 'assets/index-aMt6YBHw.css') {
+            return Asset('assets/index-aMt6YBHw.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-aMt6YBHw.css'), std::embed::bytes('../../web/dist/assets/index-aMt6YBHw.css.gz'), '"ee2de4d5e00a95b2"');
         }
-        if ($path == 'assets/index-CykaCuQw.js') {
-            return Asset('assets/index-CykaCuQw.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-CykaCuQw.js'), std::embed::bytes('../../web/dist/assets/index-CykaCuQw.js.gz'), '"6ac7ea82bc87bffd"');
+        if ($path == 'assets/index-xtFDOka8.js') {
+            return Asset('assets/index-xtFDOka8.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-xtFDOka8.js'), std::embed::bytes('../../web/dist/assets/index-xtFDOka8.js.gz'), '"7e51ca86841c65ad"');
         }
         if ($path == 'favicon.svg') {
             return Asset('favicon.svg', 'image/svg+xml', std::embed::bytes('../../web/dist/favicon.svg'), std::embed::bytes('../../web/dist/favicon.svg.gz'), '"27b86d66fd1f1588"');
         }
         if ($path == 'index.html') {
-            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"ed2f451f472f7625"');
+            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"d64098a519f6c68c"');
         }
         return null;
     }

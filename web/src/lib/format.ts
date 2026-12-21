@@ -57,3 +57,13 @@ export function attrText(v: unknown): string {
   if (typeof v === 'string') return v
   return JSON.stringify(v)
 }
+
+/** Seconds as the largest whole unit Guard's spans use: `14d`, `12h`, `10m`, `30s`; `never` for none. */
+export function span(secs: number | null | undefined): string {
+  if (secs === null || secs === undefined) return 'never'
+  if (secs === 0) return '0s'
+  if (secs % 86400 === 0) return `${secs / 86400}d`
+  if (secs % 3600 === 0) return `${secs / 3600}h`
+  if (secs % 60 === 0) return `${secs / 60}m`
+  return `${secs}s`
+}

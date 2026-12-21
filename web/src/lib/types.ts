@@ -60,6 +60,9 @@ export type Service = {
   last_event: string | null
   /** Bytes retention and the disk guard took from this service, ever. */
   expired_bytes: number
+  /** The attribute Guard tells this service's actors apart by (`http.ip`); empty: not watched. */
+  actor_attr: string
+  actor_kind: string
 }
 
 export type User = {
@@ -110,4 +113,96 @@ export type ServerStats = {
   compaction?: { at: number; service: number; segments: number; blocks_in: number; blocks_out: number; bytes_in: number; bytes_out: number }
   tails: number
   settings: Record<string, string | number>
+}
+
+// ---- guard --------------------------------------------------------------------------------------
+
+/** A ban of an actor or a range; times are unix seconds. */
+export type GuardBan = {
+  id: number
+  kind: string
+  value: string
+  source: 'manual' | 'rule'
+  rule_id: number | null
+  state: 'active' | 'released'
+  banned_at: number
+  last_strike_at: number
+  release_after: number | null
+  releases_at: number | null
+  released_at: number | null
+  release_reason: '' | 'quiet' | 'manual'
+  by_user: number | null
+  released_by: number | null
+  note: string
+  release_note: string
+  /** In lists: the actor it bans, null for a range or one Guard never saw. */
+  actor_id?: number | null
+}
+
+/** One event a strike kept as evidence. */
+export type GuardSample = { service: string; time: string; seq: number; trace?: string; message: string; attrs: Record<string, string> }
+
+/** What one part of a rule counted when it struck. */
+export type GuardSignal = { expr: string; count: number; estimate?: number; first: GuardSample[]; newest: GuardSample[] }
+
+export type GuardStrike = {
+  id: number
+  ban_id: number | null
+  rule_id: number | null
+  rule: string
+  expr: string
+  mode: 'ban' | 'watch'
+  at: number
+  evidence: { within?: number; signals?: GuardSignal[] }
+}
+
+export type GuardActor = {
+  id: number
+  kind: string
+  value: string
+  first_seen: number
+  last_seen: number
+  events: number
+  strikes: number
+  banned: boolean
+  recent: number
+  allowed?: boolean
+}
+
+export type GuardActorDetail = {
+  actor: GuardActor
+  daily: { day: string; service: string; events: number; warnings: number }[]
+  services: { name: string; attr: string }[]
+  bans: (GuardBan & { strikes: GuardStrike[] })[]
+  strikes: GuardStrike[]
+}
+
+export type GuardRule = {
+  id: number
+  name: string
+  when: string
+  within: number
+  unless: string
+  kind: string
+  services: string[]
+  mode: 'ban' | 'watch'
+  release_after: number | null
+  enabled: boolean
+  note: string
+  created_at: number
+  updated_at: number
+}
+
+export type GuardAllowed = { id: number; kind: string; value: string; note: string; created_at: number }
+
+/** A rule replayed over stored events. */
+export type GuardTrial = {
+  strikes: { kind: string; value: string; at: number; evidence: GuardStrike['evidence'] }[]
+  scanned: number
+  actors: number
+  allowed: number
+  partial: boolean
+  stopped: string
+  from: string
+  problems: string[]
 }

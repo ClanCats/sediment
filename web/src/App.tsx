@@ -13,6 +13,8 @@ import { Consent } from '@/screens/Consent'
 import { Explore } from '@/screens/Explore'
 import { Services } from '@/screens/Services'
 import { Admin } from '@/screens/Admin'
+import { Guard } from '@/screens/Guard'
+import { GuardActor } from '@/screens/GuardActor'
 import { Settings } from '@/screens/Settings'
 
 export function App() {
@@ -56,6 +58,8 @@ export function App() {
                 <Route path="/explore" element={<Explore />} />
                 <Route path="/services" element={<Services />} />
                 {admin && <Route path="/admin/:section?" element={<Admin />} />}
+                {admin && <Route path="/guard/actors/:id" element={<GuardActor />} />}
+                {admin && <Route path="/guard/:section?" element={<Guard />} />}
                 <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>

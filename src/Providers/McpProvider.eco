@@ -50,7 +50,7 @@ public class McpProvider : nexus::Provider
             ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
         $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<CatalogTokens>(), $c->get<Directory>()))
             ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
-        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>()))
+        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>()))
             ->offer('list_bans', title: 'List Guard bans', readOnly: true);
         $app->bindTool<ListActorsTool>((Container $c) => ListActorsTool($c->get<ActorService>()))
             ->offer('list_actors', title: 'List Guard actors', readOnly: true);
