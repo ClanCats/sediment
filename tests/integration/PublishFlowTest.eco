@@ -159,7 +159,7 @@ internal struct Codecs
         std::fs::path $file = $w->data / 'check.env';
         guard std::fs::writefile($file, $env);
         array<string> $argv = ['sediment', $command, '--env-file', $file->string()];
-        return nexus::Console::run(Sediment::extensions(), $argv);
+        return nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv);
     }
 }
 

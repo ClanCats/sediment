@@ -26,7 +26,7 @@ internal struct Cli
         }
         $argv[] = '--env-file';
         $argv[] = $file->string();
-        return nexus::Console::run(Sediment::extensions(), $argv);
+        return nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv);
     }
 
     /**

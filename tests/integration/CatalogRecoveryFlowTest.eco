@@ -273,7 +273,7 @@ test rebuild_catalog_works_when_the_catalog_cannot_be_opened
     fs::path $file = $w->data / 'rebuild.env';
     guard fs::writefile($file, $env);
     array<string> $argv = ['sediment', 'rebuild-catalog', '--env-file', $file->string()];
-    expect(nexus::Console::run(Sediment::extensions(), $argv))->is(0);
+    expect(nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv))->is(0);
     expect(Lost::setAside($w->data))->is(1);
     $again = World(reboot: $w, Lost::small());
     expect(Lost::messages($again->api))->is('one,two,three,');

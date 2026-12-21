@@ -1,0 +1,16 @@
+namespace Sediment::Dev;
+
+/**
+ * The debug console at `/__nexus/` once `NEXUS_DEBUG_ENABLED=true`: the requests, the log and the
+ * routes live, for sediment's admins only, signed in with a sediment token. Only the `sediment-dev`
+ * target and the tests compile it; the release binary never does.
+ */
+public function console() : array<nexus::Extension>
+{
+    array<nexus::Extension> $all = [
+        nexus::debug::Extension(gate: nexus::debug::GuardGate()
+            ->through<Sediment::Middleware::RequireUser>()
+            ->through<Sediment::Middleware::RequireAdmin>()),
+    ];
+    return $all;
+}

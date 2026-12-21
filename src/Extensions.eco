@@ -2,9 +2,10 @@ namespace Sediment;
 
 /**
  * Everything sediment is made of, in boot order. `main.eco` runs it; the integration tests boot
- * the same list.
+ * the same list. `$console` is the debug console (`dev/Console.eco`), which only the
+ * `sediment-dev` target and the tests pass, so the release binary never compiles it.
  */
-public function extensions() : array<nexus::Extension>
+public function extensions(console: array<nexus::Extension> $console = []) : array<nexus::Extension>
 {
     array<nexus::Extension> $all = [
         // the HTTP/1.1 server behind `serve`
@@ -22,9 +23,13 @@ public function extensions() : array<nexus::Extension>
 
         // `POST /mcp`: the logs as tools for assistants (and producer setup for admins), behind the same users
         nexus::mcp::Extension(name: 'sediment', title: 'sediment', instructions: Sediment::Providers::McpProvider::INSTRUCTIONS),
-
+    ];
+    // empty in the release binary
+    $all->extend($console);
+    array<nexus::Extension> $rest = [
         // the app: catalog, journal, pipeline, routes
         Sediment::App(),
     ];
+    $all->extend($rest);
     return $all;
 }

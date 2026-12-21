@@ -113,7 +113,7 @@ test a_rebuild_records_each_segment_under_its_own_path_when_others_are_left_out
     fs::path $file = $w->data / 'rebuild.env';
     guard fs::writefile($file, $env);
     array<string> $argv = ['sediment', 'rebuild-catalog', '--env-file', $file->string()];
-    expect(nexus::Console::run(Sediment::extensions(), $argv))->is(0);
+    expect(nexus::Console::run(Sediment::extensions(console: Sediment::Dev::console()), $argv))->is(0);
     $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
     array<sqlite::Value> $none = [];
     $st = guard $catalog->select('SELECT path FROM segments', $none);
