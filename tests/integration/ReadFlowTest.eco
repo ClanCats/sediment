@@ -11,14 +11,19 @@ use Sediment::DB::Model::User;
 use Sediment::Types::Role;
 
 /**
- * A reader limited to service `web`, with a personal token; `web` gets an ingest token too.
+ * A reader limited to service `web`, with a personal token; `web` gets an ingest token too, and
+ * one event (`web event`), published before this answers.
  */
 internal function reader(World $w) : string
 {
     string $web = guard $w->scope()->get<Keys>()->issue('web', 'test') else {
         die('no web token');
     };
-    $w->app->api()->bearer($web)->post('/v1/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200);
+    int64 $sent = $w->app->api()->bearer($web)->post('/v1/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200)->document()->get('data')?->get('last_seq')?->asInt() ?? 0;
+    // searchable before a test reads it, not only accepted
+    if (!$w->settle('web', $sent)) {
+        die('the web event was not published');
+    }
     Users $users = $w->scope()->get<Users>();
     array<int64> $scope = [$w->service('web')];
     $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
