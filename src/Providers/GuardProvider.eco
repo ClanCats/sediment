@@ -2,7 +2,6 @@ namespace Sediment::Providers;
 
 use container::Container;
 use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, CreateRule, DeleteAllowed, DeleteRule, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ListRules, ReleaseBan, RevokeListToken, TestRule, UpdateRule};
-use Sediment::Auth::CatalogTokens;
 use Sediment::Config::SedimentConfig;
 use Sediment::Guard::{ActorService, AllowList, AllowService, BanService, Blocklist, BlocklistTokens, Changes, RuleService};
 use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
@@ -10,7 +9,7 @@ use Sediment::DB::Repository::BanRepository;
 use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Middleware::RequireListReader;
-use Sediment::Services::{Directory, Users};
+use Sediment::Services::{Directory, TokenService, Users};
 
 /**
  * Guard: the actors it counted, bans and the allow list for admins, and the blocklist for list
@@ -32,7 +31,7 @@ public class GuardProvider : nexus::Provider
         $app->bind<AllowService>(scoped: (Container $c) => AllowService($c->get<AllowedRepository>(), $c->get<Changes>()));
         $app->bind<ActorService>(scoped: (Container $c) => ActorService($c->get<ActorRepository>(), $c->get<ActorDayRepository>(), $c->get<StrikeRepository>(), $c->get<BanService>(), $c->get<AllowList>(), $c->get<Directory>()));
 
-        $app->bind<RequireListReader>(shared: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
+        $app->bind<RequireListReader>(scoped: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
         $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<Blocklist>(), $c->get<Metrics>()))
             ->route([.get], '/v1/guard/blocklist');
         $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>(), $c->get<ActorService>()))
@@ -61,11 +60,11 @@ public class GuardProvider : nexus::Provider
             ->route([.post], '/v1/admin/guard/allow');
         $app->bindAction<DeleteAllowed>((Container $c) => DeleteAllowed($c->get<AllowService>()))
             ->route([.delete], '/v1/admin/guard/allow/{id}');
-        $app->bindAction<ListListTokens>((Container $c) => ListListTokens($c->get<CatalogTokens>()))
+        $app->bindAction<ListListTokens>((Container $c) => ListListTokens($c->get<TokenService>()))
             ->route([.get], '/v1/admin/guard/tokens');
         $app->bindAction<CreateListToken>((Container $c) => CreateListToken($c->get<BlocklistTokens>()))
             ->route([.post], '/v1/admin/guard/tokens');
-        $app->bindAction<RevokeListToken>((Container $c) => RevokeListToken($c->get<CatalogTokens>()))
+        $app->bindAction<RevokeListToken>((Container $c) => RevokeListToken($c->get<TokenService>()))
             ->route([.delete], '/v1/admin/guard/tokens/{id}');
     }
 }

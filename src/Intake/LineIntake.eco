@@ -4,7 +4,7 @@ use std::thread;
 use std::time;
 use Sediment::Codec::{Clock, Event};
 use Sediment::Ingest::{Accepted, IngestService, Parse, Parsed};
-use Sediment::Services::Keys;
+use Sediment::Services::{Keys, TokenService};
 
 /**
  * What the intake did since it started, for the log and the admin statistics.
@@ -118,7 +118,8 @@ public class LineIntake
     const uint64 LISTENER = 0;
 
     private IngestService $ingest;
-    private Keys $keys;
+    // ingest tokens are looked up on a session of their own: a connection is no request
+    private carbon::DB $db;
     private nexus::Logger $log;
     private usize $maxLine;
     private int64 $maxConns;
@@ -144,10 +145,10 @@ public class LineIntake
      */
     public int64 $recheckMs = 30000;
 
-    public constructor(IngestService $ingest, Keys $keys, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
+    public constructor(IngestService $ingest, carbon::DB $db, nexus::Logger $log, int64 $maxEvent, int64 $maxConns)
     {
         $this->ingest = $ingest;
-        $this->keys = $keys;
+        $this->db = $db;
         $this->log = $log;
         // the token, a space and a little slack beside the event itself
         $this->maxLine = ($maxEvent as usize) + 1024;
@@ -449,7 +450,7 @@ public class LineIntake
             }
         }
         if (!$fresh) {
-            $service = $this->keys->producerService($token);
+            $service = Keys::producerOf(TokenService($this->db->scoped()), $token);
             // a few tokens per connection at most; a sender trying many is not cached
             if ($c->tokens->has($token) || $c->tokens->count() < 16) {
                 $c->tokens[$token] = Checked($service, $now);

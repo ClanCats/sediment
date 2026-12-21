@@ -2,12 +2,13 @@ namespace Sediment::DB;
 
 use std::fs;
 use std::time;
-use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
+use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository, UserRepository, UserServiceRepository};
 use Sediment::DB::Repository::BanRepository;
 
 /**
- * The app's database: everything sediment keeps that is not the log store itself (Guard's rules,
- * actors, bans, strikes and allow list). An SQLite file, `app.sqlite` in the data folder unless
+ * The app's database: everything sediment keeps that is not the log store itself. Users and the
+ * services they may read, every token (nexus-auth's), OAuth clients and grants (nexus-oauth's),
+ * and Guard's rules, actors, bans, strikes and allow list. An SQLite file, `app.sqlite` in the data folder unless
  * `NEXUS_DATABASE_URL` (`sqlite:/path/to/file.sqlite`) says otherwise. It lives beside the
  * catalog rather than in it, so a catalog rebuilt from the segments leaves it alone.
  */
@@ -55,10 +56,15 @@ public function open(nexus::carbon::DatabaseConfig $config) : result<carbon::DB,
 }
 
 /**
- * Registers the app's repositories on `$db` and checks every one the models need.
+ * Registers the modules' tables and the app's repositories on `$db`, and checks every one the
+ * models need.
  */
 public function wire(carbon::DB $db) : status<carbon::Error>
 {
+    try nexus::auth::carbon::Tables::wire($db);
+    try nexus::oauth::carbon::Tables::wire($db);
+    try $db->register<UserRepository>();
+    try $db->register<UserServiceRepository>();
     try $db->register<RuleRepository>();
     try $db->register<ActorRepository>();
     try $db->register<ActorDayRepository>();
@@ -74,5 +80,8 @@ public function wire(carbon::DB $db) : status<carbon::Error>
  */
 public function migrations() : array<carbon::migrate::Step>
 {
-    return Sediment::DB::Migration::Carbon::migrations();
+    array<carbon::migrate::Step> $all = nexus::auth::carbon::Tables::migrations();
+    $all->extend(nexus::oauth::carbon::Tables::migrations());
+    $all->extend(Sediment::DB::Migration::Carbon::migrations());
+    return $all;
 }

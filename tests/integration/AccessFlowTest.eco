@@ -184,9 +184,8 @@ test a_token_whose_user_is_gone_is_refused
     $w = World();
     int64 $id = Access::reader($w, 'gone@example.com');
     string $token = Access::login($w, 'gone@example.com', 'reader password 1');
-    // the row vanishes behind the API's back (a hand edit, a restored catalog): the token is left
-    array<sqlite::Value> $args = [.int($id)];
-    guard $w->app->kernel->services->get<Catalog>()->write('DELETE FROM users WHERE id = ?', $args) else ($e) {
+    // the row vanishes behind the API's back (a hand edit, a restored database): the token is left
+    guard $w->app->kernel->services->get<carbon::DB>()->run("DELETE FROM users WHERE id = {$id}") else ($e) {
         die("{$e}");
     };
     $w->app->api()->bearer($token)->get('/v1/me')->status(403);

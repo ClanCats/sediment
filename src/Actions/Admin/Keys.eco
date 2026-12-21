@@ -1,6 +1,7 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
+use Sediment::Services::TokenService;
 use Sediment::Inputs::NewKey;
 use Sediment::Services::{Directory, Keys};
 
@@ -31,10 +32,10 @@ public struct TokenJson
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListKeys : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
     private Directory $directory;
 
-    public constructor(CatalogTokens $tokens, Directory $directory)
+    public constructor(TokenService $tokens, Directory $directory)
     {
         $this->tokens = $tokens;
         $this->directory = $directory;
@@ -50,7 +51,7 @@ public class ListKeys : nexus::Action
      * Every ingest token, newest first, with its service's name; only service `$service`'s unless
      * it is 0. What `GET /v1/admin/keys` and the MCP tool `list_ingest_tokens` answer.
      */
-    public static function all(CatalogTokens $tokens, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
+    public static function all(TokenService $tokens, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
     {
         array<nexus::auth::StoredToken> $all = try $tokens->list();
         json::Value $out = json::arr();
@@ -100,9 +101,9 @@ public class CreateKey : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeKey : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }
@@ -117,7 +118,7 @@ public class RevokeKey : nexus::Action
      * Removes ingest token `$id`, the one it was before; a personal token or a sign-in is no
      * ingest token and stays.
      */
-    public static function revoke(CatalogTokens $tokens, const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
+    public static function revoke(TokenService $tokens, const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
     {
         $t = guard $tokens->find($id)->or(null) else {
             return .error(.notFound("token {$id}"));

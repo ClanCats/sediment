@@ -1,0 +1,21 @@
+namespace Sediment::DB::Model;
+
+/**
+ * One service a reader is limited to. `serviceId` names a service of the catalog, the log store's
+ * own index, which lives in a database of its own: there is no foreign key to it.
+ */
+#[carbon::model: 'user_services']
+public class UserService : carbon::Model<UserService, UserServiceRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public int64 $userId;
+    public int64 $serviceId;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+}

@@ -70,7 +70,7 @@ test many_small_blocks_of_two_services_are_published_once_and_the_totals_match_t
     // a block of about two events, so a batch makes dozens of blocks
     map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '256'];
     $w = World($small);
-    string $audit = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+    string $audit = guard $w->scope()->get<Keys>()->issue('audit', 'test') else {
         die('no audit token');
     };
     $other = $w->app->api()->bearer($audit);
@@ -277,7 +277,7 @@ test an_export_streams_two_interleaved_services_in_order_each_event_once
 {
     map<string, string> $small = ['SEDIMENT_BLOCK_BYTES' => '2048'];
     $w = World($small);
-    string $audit = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+    string $audit = guard $w->scope()->get<Keys>()->issue('audit', 'test') else {
         die('no audit token');
     };
     $other = $w->app->api()->bearer($audit);

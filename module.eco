@@ -26,6 +26,9 @@
 #[requires: "echopack/nexus/modules/mcp" { version: "^0.1.4" }]
 // OAuth 2.1 for /mcp, so MCP clients connect with a click; clients and grants kept in the catalog
 #[requires: "echopack/nexus/modules/oauth" { version: "^0.1.4" }]
+// tokens, sessions, OAuth clients and grants kept in the app's database
+#[requires: "echopack/nexus/modules/auth/carbon" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/oauth/carbon" { version: "^0.1.4" }]
 // the app's records (users, services, tokens, OAuth, Guard) in a carbon database beside the catalog
 #[requires: "echopack/nexus/modules/carbon" { version: "^0.1.4" }]
 // every record leaves the app through a transformer

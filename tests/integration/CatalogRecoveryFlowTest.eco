@@ -7,7 +7,8 @@
 use std::fs;
 use ecotest::expect;
 use Sediment::Catalog::Catalog;
-use Sediment::Services::{Directory, Role, Users};
+use Sediment::Services::{Directory, Users};
+use Sediment::Types::Role;
 use Sediment::Store::{SegmentHeader, SegmentPaths};
 
 internal struct Lost
@@ -236,8 +237,8 @@ test service_names_come_back_from_the_sidecar_without_a_snapshot
     };
     expect($s->id)->is($billing);
     expect($s->retentionDays)->is(12 as int64);
-    // the users are gone with the snapshot; a new admin reads everything
-    Users $users = $again->app->kernel->services->get<Users>();
+    // the users live in the app's database, which the rebuild leaves alone; a new admin reads everything too
+    Users $users = $again->scope()->get<Users>();
     array<int64> $none = [];
     $admin = guard $users->create('second@example.com', 'test-password-2', Role::admin, $none);
     string $token = guard $users->token($admin->id, 'test');

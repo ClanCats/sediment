@@ -21,7 +21,7 @@ public class QueryProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
-        $app->bind<RequireUser>(shared: (Container $c) => RequireUser($c->get<nexus::auth::Guards>(), $c->get<Users>(), $c->get<Directory>()));
+        $app->bind<RequireUser>(scoped: (Container $c) => RequireUser($c->get<nexus::auth::Guards>(), $c->get<Users>(), $c->get<Directory>()));
         $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
         $app->bind<Search>(shared: function(Container $c) : Search {
             SedimentConfig $config = $c->get<SedimentConfig>();

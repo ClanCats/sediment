@@ -6,18 +6,20 @@
 
 use ecotest::expect;
 use Sediment::Catalog::Catalog;
-use Sediment::Services::{Keys, Role, User, Users};
+use Sediment::Services::{Keys, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 /**
  * A reader limited to service `web`, with a personal token; `web` gets an ingest token too.
  */
 internal function reader(World $w) : string
 {
-    string $web = guard $w->app->kernel->services->get<Keys>()->issue('web', 'test') else {
+    string $web = guard $w->scope()->get<Keys>()->issue('web', 'test') else {
         die('no web token');
     };
     $w->app->api()->bearer($web)->post('/v1/ingest', json: '{"events":[{"msg":"web event"}]}')->status(200);
-    Users $users = $w->app->kernel->services->get<Users>();
+    Users $users = $w->scope()->get<Users>();
     array<int64> $scope = [$w->service('web')];
     $u = guard $users->create('reader@example.com', 'test-password-2', Role::reader, $scope) else {
         die('no reader');
@@ -160,8 +162,7 @@ test a_reader_whose_limits_cannot_be_read_is_refused_not_let_through
     $w = World();
     string $token = reader($w);
     // the limits are gone from under the reader; empty limits mean every service
-    array<sqlite::Value> $none = [];
-    guard $w->app->kernel->services->get<Catalog>()->write('DROP TABLE user_services', $none);
+    guard $w->app->kernel->services->get<carbon::DB>()->run('DROP TABLE user_services');
     ecotest::http::Api $r = $w->app->api()->bearer($token);
     $r->get('/v1/services')->status(500);
     $r->get('/v1/events')->status(500);

@@ -1,21 +1,20 @@
 namespace Sediment::Services;
 
 use std::time;
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
 
 /**
  * Ingest tokens: each one names exactly one service and carries only the `ingest` scope, so a
  * producer can send logs as its own service and do nothing else.
  */
-#[atomic]
 public class Keys
 {
     public const string SCOPE = 'ingest';
 
     private Directory $directory;
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(Directory $directory, CatalogTokens $tokens)
+    public constructor(Directory $directory, TokenService $tokens)
     {
         $this->directory = $directory;
         $this->tokens = $tokens;
@@ -54,15 +53,15 @@ public class Keys
 
     /**
      * The service the ingest token `$text` sends as, checked the way a bearer token is (known, the
-     * stored one, unexpired); 0 when it is not a valid ingest token. For producers that do not come
-     * through HTTP.
+     * stored one, unexpired), looked up in `$tokens`; 0 when it is not a valid ingest token. For
+     * producers that do not come through HTTP.
      */
-    public function producerService(const string& $text) : int64
+    public static function producerOf(TokenService $tokens, const string& $text) : int64
     {
         $t = guard nexus::auth::Token::parse(Users::PREFIX, $text) else {
             return 0;
         };
-        nexus::auth::StoredToken? $found = $this->tokens->find($t->id)->or(null);
+        nexus::auth::StoredToken? $found = $tokens->find($t->id)->or(null);
         nexus::auth::StoredToken $s = guard $found else {
             return 0;
         };

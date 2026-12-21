@@ -85,7 +85,7 @@ internal struct Life
 
     public static function audit(World $w) : ecotest::http::Api
     {
-        string $token = guard $w->app->kernel->services->get<Keys>()->issue('audit', 'test') else {
+        string $token = guard $w->scope()->get<Keys>()->issue('audit', 'test') else {
             die('no audit token');
         };
         $w->api->patch('/v1/admin/services/audit', json: '{"retention_days":400}')->status(200);

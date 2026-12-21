@@ -30,7 +30,7 @@ It prints how many files, segments and bytes it copied. If it exits with `1`, th
 Remember to run it [as the service user](./installation.md#the-first-admin-and-ingest-token) (`as_sediment sediment backup ...`), so it reads the same settings and data folder as the server.
 
 ::: warning Backups hold secrets
-A backup contains the catalog, with its password and token hashes, and `secret.key`. Keep backups as private as the logs.
+A backup contains `app.sqlite`, with its password and token hashes, and `secret.key`. Keep backups as private as the logs.
 :::
 
 ## Nightly backups

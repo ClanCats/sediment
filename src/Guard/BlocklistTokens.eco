@@ -1,7 +1,8 @@
 namespace Sediment::Guard;
 
 use std::time;
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
+use Sediment::Services::TokenService;
 use Sediment::Services::Users;
 
 /**
@@ -10,14 +11,13 @@ use Sediment::Services::Users;
  * scope is `blocklist`. A token like this sits in cron jobs and firewall configs, where a leak is
  * likely; this is all a leak gives away.
  */
-#[atomic]
 public class BlocklistTokens
 {
     public const string SCOPE = 'blocklist';
 
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }

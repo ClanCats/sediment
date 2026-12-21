@@ -1,7 +1,9 @@
 namespace Sediment::Commands;
 
 use std::io;
-use Sediment::Services::{Directory, Role, Service, User, Users};
+use Sediment::Services::{Directory, Service, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 /**
  * `user:create`: add someone who reads logs, as an admin or as a reader limited to some services.
@@ -57,7 +59,7 @@ public class UserCreate : nexus::Command
         User $u = guard $made else ($p) {
             return nexus::Console::report($in->out, $p, $in->mode);
         };
-        io::println("user {$u->id}: {$u->email} ({$u->role->value()})");
+        io::println("user {$u->id}: {$u->email} ({$u->role})");
         return 0;
     }
 }

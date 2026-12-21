@@ -1,6 +1,7 @@
 namespace Sediment::Middleware;
 
-use Sediment::Services::{User, Users};
+use Sediment::Services::Users;
+use Sediment::DB::Model::User;
 
 /**
  * Keeps the tools that manage services and ingest tokens (`ADMIN`) to admins: anyone else gets a
@@ -12,7 +13,6 @@ use Sediment::Services::{User, Users};
  * It wraps every request (nexus-mcp's endpoint lists the same tools to everybody) and steps in at
  * `POST /mcp` only.
  */
-#[atomic]
 public class AdminToolGate : nexus::Middleware
 {
     /**

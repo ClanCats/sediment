@@ -1,7 +1,8 @@
 namespace Sediment::Actions::Auth;
 
 use Sediment::Actions::Admin::TokenJson;
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
+use Sediment::Services::TokenService;
 use Sediment::Inputs::NewToken;
 use Sediment::Middleware::Caller;
 use Sediment::Services::Users;
@@ -13,9 +14,9 @@ use Sediment::Services::Users;
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class ListTokens : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }
@@ -63,9 +64,9 @@ public class CreateToken : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser"]]
 public class RevokeToken : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }

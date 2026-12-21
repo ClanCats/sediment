@@ -1,6 +1,7 @@
 namespace Sediment::Middleware;
 
-use Sediment::Services::{Directory, Service, User, Users};
+use Sediment::Services::{Directory, Service, Users};
+use Sediment::DB::Model::User;
 
 /**
  * Who is reading, put by `RequireUser`: the user, their credential, and the services they may see.
@@ -48,7 +49,6 @@ public struct Caller
  * Lets through only users' tokens (a browser's, a personal one, or an OAuth client's), and leaves
  * a `Caller`. Ingest tokens are refused: a producer sends logs and reads none.
  */
-#[atomic]
 public class RequireUser : nexus::Middleware
 {
     private nexus::auth::Guards $guards;

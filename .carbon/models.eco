@@ -1756,6 +1756,606 @@ public interface StrikeWiring
 }
 
 /**
+ * The columns of `users` and how `User` maps onto them.
+ */
+#[atomic]
+public class UserTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::User, int64>
+{
+    public static hydrahon::Term<int64> $id = carbon::select::column<int64>('users', 'id');
+    public static hydrahon::Term<string> $email = carbon::select::column<string>('users', 'email');
+    public static hydrahon::Term<string> $pwHash = carbon::select::column<string>('users', 'pw_hash');
+    public static hydrahon::Term<string> $role = carbon::select::column<string>('users', 'role');
+    public static hydrahon::Term<int64> $createdAt = carbon::select::column<int64>('users', 'created_at');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'users');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = UserTable::alias('p');`, then
+     * `$p->id`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : UserTableAlias
+    {
+        return UserTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+
+    public const function fields() : array<hydrahon::Field>
+    {
+        array<hydrahon::Field> $out = [UserTable::$id, UserTable::$email, UserTable::$pwHash, UserTable::$role, UserTable::$createdAt];
+        return $out;
+    }
+
+    public const function keyIs(int64 $key) : hydrahon::Term<bool>
+    {
+        return UserTable::$id == $key;
+    }
+
+    public const function keyIn(const array<int64>& $keys) : hydrahon::Term<bool>
+    {
+        return UserTable::$id in $keys;
+    }
+
+    public const function keyAfter(int64 $key) : hydrahon::Term<bool>
+    {
+        return UserTable::$id > $key;
+    }
+
+    public const function byKey() : hydrahon::Order
+    {
+        return UserTable::$id->asc();
+    }
+
+    public const function keyAt() : usize
+    {
+        return 0;
+    }
+
+    public const function generated() : bool
+    {
+        return true;
+    }
+
+    public const function keyOf(const Sediment::DB::Model::User& $m) : int64
+    {
+        return $m->id;
+    }
+
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::User, carbon::Error>
+    {
+        int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
+        string $c1 = guard $row->text(1) else { return .error(.column('email', carbon::Problem::of($row, 1))); }
+        string $c2 = guard $row->text(2) else { return .error(.column('pw_hash', carbon::Problem::of($row, 2))); }
+        string $c3 = guard $row->text(3) else { return .error(.column('role', carbon::Problem::of($row, 3))); }
+        int64 $c4 = guard $row->int(4) else { return .error(.column('created_at', carbon::Problem::of($row, 4))); }
+        return .ok(Sediment::DB::Model::User($id: $c0, $email: $c1, $pwHash: $c2, $role: $c3, $createdAt: $c4));
+    }
+
+    public const function snapshot(const Sediment::DB::Model::User& $m) : carbon::change::Snapshot
+    {
+        carbon::change::Snapshot $out = carbon::change::Snapshot();
+        int64 $s0 = $m->id;
+        $out->values[] = hydrahon::Value::from($s0);
+        string $s1 = $m->email;
+        $out->values[] = hydrahon::Value::from($s1);
+        string $s2 = $m->pwHash;
+        $out->values[] = hydrahon::Value::from($s2);
+        string $s3 = $m->role;
+        $out->values[] = hydrahon::Value::from($s3);
+        int64 $s4 = $m->createdAt;
+        $out->values[] = hydrahon::Value::from($s4);
+        return $out;
+    }
+
+    public const function write(const Sediment::DB::Model::User& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    {
+        if ($only->has(0)) {
+            int64 $s0 = $m->id;
+            $into[UserTable::$id] = $s0;
+        }
+        if ($only->has(1)) {
+            string $s1 = $m->email;
+            $into[UserTable::$email] = $s1;
+        }
+        if ($only->has(2)) {
+            string $s2 = $m->pwHash;
+            $into[UserTable::$pwHash] = $s2;
+        }
+        if ($only->has(3)) {
+            string $s3 = $m->role;
+            $into[UserTable::$role] = $s3;
+        }
+        if ($only->has(4)) {
+            int64 $s4 = $m->createdAt;
+            $into[UserTable::$createdAt] = $s4;
+        }
+    }
+
+    public const function inserted(Sediment::DB::Model::User& $m, int64 $key) : void
+    {
+        $m->id = $key;
+    }
+
+    public const function link(Sediment::DB::Model::User& $m) : carbon::Link&
+    {
+        return $m->link;
+    }
+
+    public const function stamp(Sediment::DB::Model::User& $m, carbon::Event $event, std::time::timestamp $now) : void
+    {
+    }
+
+    public const function trash(Sediment::DB::Model::User& $m, std::time::timestamp? $at) : bool
+    {
+        return false;
+    }
+
+    public const function trashed(const Sediment::DB::Model::User& $m) : std::time::timestamp?
+    {
+        return null;
+    }
+
+    public const function live() : hydrahon::Term<bool>?
+    {
+        return null;
+    }
+}
+
+/**
+ * `users` under an alias, from `UserTable::alias`.
+ */
+#[atomic]
+public class UserTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $id;
+    public const hydrahon::Term<string> $email;
+    public const hydrahon::Term<string> $pwHash;
+    public const hydrahon::Term<string> $role;
+    public const hydrahon::Term<int64> $createdAt;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'users', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->id = $this->carbonTable->column<int64>('id');
+        $this->email = $this->carbonTable->column<string>('email');
+        $this->pwHash = $this->carbonTable->column<string>('pw_hash');
+        $this->role = $this->carbonTable->column<string>('role');
+        $this->createdAt = $this->carbonTable->column<int64>('created_at');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * What a query for `User` models gathers: the field a query struct keeps.
+ */
+public type UserRows = carbon::Rows<Sediment::DB::Model::User, int64, Sediment::DB::Model::UserTable>;
+
+/**
+ * A query for `User` models. Declare a struct conforming to
+ * `carbon::Query<User, …>` in its place to give it scopes of its own.
+ */
+public struct UserQuery : carbon::Query<Sediment::DB::Model::User, UserQuery>, UserRelations<UserQuery>
+{
+    internal UserRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = UserRows($session);
+    }
+
+    public function rows() : UserRows&
+    {
+        return $this->rows;
+    }
+}
+
+/**
+ * The repository of `User` models: writes and queries, nothing of its own. Declare a
+ * struct conforming to `carbon::Repository<User, …>` in its place for finders and hooks.
+ */
+public struct UserRepository : carbon::Repository<Sediment::DB::Model::User, Sediment::DB::Model::UserQuery, int64>, UserWiring
+{
+    public carbon::Session $session;
+}
+
+/**
+ * The `access` of a batch of `User` models, loaded with one query.
+ */
+public class UserAccessRelation : carbon::Eager<Sediment::DB::Model::User>
+{
+    internal carbon::relation::Loader<Sediment::DB::Model::User, Sediment::DB::Model::UserService, int64, int64, Sediment::DB::Model::UserServiceQuery, Sediment::DB::Model::UserServiceRepository> $loader;
+
+    public constructor()
+    {
+        $this->loader = carbon::relation::Loader<Sediment::DB::Model::User, Sediment::DB::Model::UserService, int64, int64, Sediment::DB::Model::UserServiceQuery, Sediment::DB::Model::UserServiceRepository>(
+            hasMany: 'Sediment::DB::Model::UserServiceRepository',
+            function(Sediment::DB::Model::User $m) : int64? { return $m->id; },
+            function(Sediment::DB::Model::UserService $t) : int64? { return $t->userId; },
+            function(Sediment::DB::Model::UserService $t) : int64 { return $t->id; },
+            function(array<int64> $keys) : hydrahon::Term<bool> { return Sediment::DB::Model::UserServiceTable::$userId in mv $keys; },
+            function(Sediment::DB::Model::User $m, array<Sediment::DB::Model::UserService> $found) : void { $m->access->set(mv $found); }
+        );
+    }
+
+    /**
+     * Start from `$base`, a query of the related model, for its conditions, order and scope.
+     */
+    public function from(Sediment::DB::Model::UserServiceQuery $base) : UserAccessRelation
+    {
+        $this->loader->from($base);
+        return $this;
+    }
+
+    public function where(hydrahon::Term<bool> $condition) : UserAccessRelation
+    {
+        $this->loader->where($condition);
+        return $this;
+    }
+
+    /**
+     * Let `$constrain` change the related query before it runs: order, scope, its own scopes.
+     */
+    public function constrain(function<Sediment::DB::Model::UserServiceQuery(Sediment::DB::Model::UserServiceQuery)> $constrain) : UserAccessRelation
+    {
+        $this->loader->constrain($constrain);
+        return $this;
+    }
+
+    /**
+     * Load `$relation` for the related models too, with one more query.
+     */
+    public function with(carbon::Eager<Sediment::DB::Model::UserService> $relation) : UserAccessRelation
+    {
+        $this->loader->with($relation);
+        return $this;
+    }
+
+    public function load(array<Sediment::DB::Model::User>& $models, carbon::Session $session, carbon::Loaded $seen) : status<carbon::Error>
+    {
+        return $this->loader->load($models, $session, $seen);
+    }
+}
+
+/**
+ * The relations of `User` models as `with…()` methods, for its query and its `load()`.
+ * A query struct written by hand names it:
+ * `UserQuery : carbon::Query<User, UserQuery>, UserRelations<UserQuery>`.
+ */
+public interface UserRelations<S>
+{
+    /**
+     * Load the `access` of every model too, with one more query.
+     */
+    function withAccess() : S
+    {
+        return $this->with(UserAccessRelation());
+    }
+
+    /**
+     * Load the `access` of every model too, its query changed by `$constrain` first:
+     * order, scope, and its own `with…()` for the relations of the related models.
+     */
+    function withAccess(function<Sediment::DB::Model::UserServiceQuery(Sediment::DB::Model::UserServiceQuery)> $constrain) : S
+    {
+        return $this->with(UserAccessRelation()->constrain($constrain));
+    }
+}
+
+/**
+ * The relations to fill on `User` models already in hand:
+ * `$repo->load()->with…()->into($models)`. It has no conditions or order; the models are
+ * the ones given.
+ */
+public struct UserLoad : UserRelations<UserLoad>
+{
+    internal carbon::Fill<Sediment::DB::Model::User> $fill;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->fill = carbon::Fill<Sediment::DB::Model::User>($session);
+    }
+
+    /**
+     * Fill `$relation` too: what the `with…()` methods call, and where a relation written by
+     * hand goes.
+     */
+    public function with(carbon::Eager<Sediment::DB::Model::User> $relation) : UserLoad
+    {
+        UserLoad $copy = $this;
+        $copy->fill->add($relation);
+        return $copy;
+    }
+
+    /**
+     * Fill every relation asked for on `$models`, one query each.
+     */
+    public function into(array<Sediment::DB::Model::User>& $models) : status<carbon::Error>
+    {
+        // the models in hand are the load's first: relations back to them share them
+        carbon::Loaded $seen = carbon::Loaded();
+        foreach ($models as const &$m) {
+            $seen->add<int64, Sediment::DB::Model::User>($m->id, $m);
+        }
+        return $this->fill->into($models, $seen);
+    }
+}
+
+/**
+ * What a repository of `User` models reaches through carbon: its session and the model's
+ * store. A repository written by hand names it and keeps its session in `$session`:
+ * `UserRepository : carbon::Repository<User, …>, UserWiring`.
+ */
+public interface UserWiring
+{
+    /**
+     * The session the repository was built for.
+     */
+    function session() : carbon::Session
+    {
+        return $this->session;
+    }
+
+    /**
+     * The store of `User` models, shared by every session.
+     */
+    function store() : carbon::Store<Sediment::DB::Model::User, int64, Sediment::DB::Model::UserTable>
+    {
+        carbon::Session $s = $this->session();
+        return $s->store<Sediment::DB::Model::User, int64, Sediment::DB::Model::UserTable>();
+    }
+
+    /**
+     * Start filling the relations of models already in hand.
+     */
+    function load() : UserLoad
+    {
+        return UserLoad($this->session());
+    }
+}
+
+/**
+ * The columns of `user_services` and how `UserService` maps onto them.
+ */
+#[atomic]
+public class UserServiceTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::UserService, int64>
+{
+    public static hydrahon::Term<int64> $id = carbon::select::column<int64>('user_services', 'id');
+    public static hydrahon::Term<int64> $userId = carbon::select::column<int64>('user_services', 'user_id');
+    public static hydrahon::Term<int64> $serviceId = carbon::select::column<int64>('user_services', 'service_id');
+    private hydrahon::Table $carbonTable;
+
+    public constructor()
+    {
+        $this->carbonTable = hydrahon::Table(name: 'user_services');
+    }
+
+    /**
+     * The table under `$alias`, to join it, or join it twice: `$p = UserServiceTable::alias('p');`, then
+     * `$p->id`. `$schema` names the database for a table that lives in
+     * another one.
+     */
+    public static function alias(string $alias, schema: string? $schema = null) : UserServiceTableAlias
+    {
+        return UserServiceTableAlias(alias: $alias, schema: $schema);
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+
+    public const function fields() : array<hydrahon::Field>
+    {
+        array<hydrahon::Field> $out = [UserServiceTable::$id, UserServiceTable::$userId, UserServiceTable::$serviceId];
+        return $out;
+    }
+
+    public const function keyIs(int64 $key) : hydrahon::Term<bool>
+    {
+        return UserServiceTable::$id == $key;
+    }
+
+    public const function keyIn(const array<int64>& $keys) : hydrahon::Term<bool>
+    {
+        return UserServiceTable::$id in $keys;
+    }
+
+    public const function keyAfter(int64 $key) : hydrahon::Term<bool>
+    {
+        return UserServiceTable::$id > $key;
+    }
+
+    public const function byKey() : hydrahon::Order
+    {
+        return UserServiceTable::$id->asc();
+    }
+
+    public const function keyAt() : usize
+    {
+        return 0;
+    }
+
+    public const function generated() : bool
+    {
+        return true;
+    }
+
+    public const function keyOf(const Sediment::DB::Model::UserService& $m) : int64
+    {
+        return $m->id;
+    }
+
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::UserService, carbon::Error>
+    {
+        int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
+        int64 $c1 = guard $row->int(1) else { return .error(.column('user_id', carbon::Problem::of($row, 1))); }
+        int64 $c2 = guard $row->int(2) else { return .error(.column('service_id', carbon::Problem::of($row, 2))); }
+        return .ok(Sediment::DB::Model::UserService($id: $c0, $userId: $c1, $serviceId: $c2));
+    }
+
+    public const function snapshot(const Sediment::DB::Model::UserService& $m) : carbon::change::Snapshot
+    {
+        carbon::change::Snapshot $out = carbon::change::Snapshot();
+        int64 $s0 = $m->id;
+        $out->values[] = hydrahon::Value::from($s0);
+        int64 $s1 = $m->userId;
+        $out->values[] = hydrahon::Value::from($s1);
+        int64 $s2 = $m->serviceId;
+        $out->values[] = hydrahon::Value::from($s2);
+        return $out;
+    }
+
+    public const function write(const Sediment::DB::Model::UserService& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    {
+        if ($only->has(0)) {
+            int64 $s0 = $m->id;
+            $into[UserServiceTable::$id] = $s0;
+        }
+        if ($only->has(1)) {
+            int64 $s1 = $m->userId;
+            $into[UserServiceTable::$userId] = $s1;
+        }
+        if ($only->has(2)) {
+            int64 $s2 = $m->serviceId;
+            $into[UserServiceTable::$serviceId] = $s2;
+        }
+    }
+
+    public const function inserted(Sediment::DB::Model::UserService& $m, int64 $key) : void
+    {
+        $m->id = $key;
+    }
+
+    public const function link(Sediment::DB::Model::UserService& $m) : carbon::Link&
+    {
+        return $m->link;
+    }
+
+    public const function stamp(Sediment::DB::Model::UserService& $m, carbon::Event $event, std::time::timestamp $now) : void
+    {
+    }
+
+    public const function trash(Sediment::DB::Model::UserService& $m, std::time::timestamp? $at) : bool
+    {
+        return false;
+    }
+
+    public const function trashed(const Sediment::DB::Model::UserService& $m) : std::time::timestamp?
+    {
+        return null;
+    }
+
+    public const function live() : hydrahon::Term<bool>?
+    {
+        return null;
+    }
+}
+
+/**
+ * `user_services` under an alias, from `UserServiceTable::alias`.
+ */
+#[atomic]
+public class UserServiceTableAlias : hydrahon::Source
+{
+    public const hydrahon::Term<int64> $id;
+    public const hydrahon::Term<int64> $userId;
+    public const hydrahon::Term<int64> $serviceId;
+    private hydrahon::Table $carbonTable;
+
+    public constructor(alias: string $alias, schema: string? $schema = null)
+    {
+        $this->carbonTable = hydrahon::Table(name: 'user_services', alias: $alias, $schema: $schema);
+    }
+
+    init
+    {
+        $this->id = $this->carbonTable->column<int64>('id');
+        $this->userId = $this->carbonTable->column<int64>('user_id');
+        $this->serviceId = $this->carbonTable->column<int64>('service_id');
+    }
+
+    public const function table() : hydrahon::Table
+    {
+        return $this->carbonTable;
+    }
+}
+
+/**
+ * What a query for `UserService` models gathers: the field a query struct keeps.
+ */
+public type UserServiceRows = carbon::Rows<Sediment::DB::Model::UserService, int64, Sediment::DB::Model::UserServiceTable>;
+
+/**
+ * A query for `UserService` models. Declare a struct conforming to
+ * `carbon::Query<UserService, …>` in its place to give it scopes of its own.
+ */
+public struct UserServiceQuery : carbon::Query<Sediment::DB::Model::UserService, UserServiceQuery>
+{
+    internal UserServiceRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = UserServiceRows($session);
+    }
+
+    public function rows() : UserServiceRows&
+    {
+        return $this->rows;
+    }
+}
+
+/**
+ * The repository of `UserService` models: writes and queries, nothing of its own. Declare a
+ * struct conforming to `carbon::Repository<UserService, …>` in its place for finders and hooks.
+ */
+public struct UserServiceRepository : carbon::Repository<Sediment::DB::Model::UserService, Sediment::DB::Model::UserServiceQuery, int64>, UserServiceWiring
+{
+    public carbon::Session $session;
+}
+
+/**
+ * What a repository of `UserService` models reaches through carbon: its session and the model's
+ * store. A repository written by hand names it and keeps its session in `$session`:
+ * `UserServiceRepository : carbon::Repository<UserService, …>, UserServiceWiring`.
+ */
+public interface UserServiceWiring
+{
+    /**
+     * The session the repository was built for.
+     */
+    function session() : carbon::Session
+    {
+        return $this->session;
+    }
+
+    /**
+     * The store of `UserService` models, shared by every session.
+     */
+    function store() : carbon::Store<Sediment::DB::Model::UserService, int64, Sediment::DB::Model::UserServiceTable>
+    {
+        carbon::Session $s = $this->session();
+        return $s->store<Sediment::DB::Model::UserService, int64, Sediment::DB::Model::UserServiceTable>();
+    }
+}
+
+/**
  * The wiring of the models of this namespace, registered and checked in one go.
  */
 public struct Carbon
@@ -1771,6 +2371,8 @@ public struct Carbon
         guard $db->register<Sediment::DB::Model::AllowedRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::RuleRepository>() else ($e) { return .error($e); }
         guard $db->register<Sediment::DB::Model::StrikeRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::UserRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::UserServiceRepository>() else ($e) { return .error($e); }
         return .ok();
     }
 
@@ -1802,6 +2404,12 @@ public struct Carbon
         if (!$db->has<Sediment::DB::Model::StrikeRepository>()) {
             $missing[] = 'Sediment::DB::Model::StrikeRepository';
         }
+        if (!$db->has<Sediment::DB::Model::UserRepository>()) {
+            $missing[] = 'Sediment::DB::Model::UserRepository';
+        }
+        if (!$db->has<Sediment::DB::Model::UserServiceRepository>()) {
+            $missing[] = 'Sediment::DB::Model::UserServiceRepository';
+        }
         if ($missing->count() > 0) {
             return .error(.unregistered(str::join($missing, ', ')));
         }
@@ -1811,6 +2419,8 @@ public struct Carbon
         $db->store<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>();
         $db->store<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>();
         $db->store<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>();
+        $db->store<Sediment::DB::Model::User, int64, Sediment::DB::Model::UserTable>();
+        $db->store<Sediment::DB::Model::UserService, int64, Sediment::DB::Model::UserServiceTable>();
         return .ok();
     }
 }
@@ -1834,6 +2444,8 @@ public struct Carbon
             carbon::migrate::Step('20261221100200_create_guard_bans', Sediment::DB::Migration::CreateGuardBans(), true),
             carbon::migrate::Step('20261221100250_create_guard_strikes', Sediment::DB::Migration::CreateGuardStrikes(), true),
             carbon::migrate::Step('20261221100300_create_guard_allowed', Sediment::DB::Migration::CreateGuardAllowed(), true),
+            carbon::migrate::Step('20261221110000_create_users', Sediment::DB::Migration::CreateUsers(), true),
+            carbon::migrate::Step('20261221110100_create_user_services', Sediment::DB::Migration::CreateUserServices(), true),
         ];
         return $out;
     }

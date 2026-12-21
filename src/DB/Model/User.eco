@@ -1,0 +1,83 @@
+namespace Sediment::DB::Model;
+
+use Sediment::Types::Role;
+
+/**
+ * Someone who reads logs: an email and a password to sign in a browser with, a role, and for a
+ * reader the services they are limited to (`access`, none meaning every service). Times are unix
+ * seconds.
+ */
+#[carbon::model: 'users']
+public class User : carbon::Model<User, UserRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public string $email;
+    public string $pwHash;
+    /**
+     * `admin` or `reader`: see `role()`.
+     */
+    public string $role = 'reader';
+    public int64 $createdAt = 0;
+
+    /**
+     * The services a reader is limited to, loaded with `withAccess()`.
+     */
+    #[carbon::hasMany: 'userId']
+    public carbon::Many<UserService> $access = .unloaded();
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    /**
+     * What this user may do; a role this version does not know reads as a reader.
+     */
+    public const function role() : Role
+    {
+        return Role::parse($this->role) ?? Role::reader;
+    }
+
+    public const function admin() : bool
+    {
+        return $this->role() == Role::admin;
+    }
+
+    /**
+     * The ids of the services a reader is limited to; empty means every service.
+     */
+    public const function services() : array<int64>
+    {
+        array<int64> $out = [];
+        foreach ($this->access->get() as const &$a) {
+            $out[] = $a->serviceId;
+        }
+        return $out;
+    }
+
+    /**
+     * Whether this user may read service `$id`. A reader whose limits were not loaded reads
+     * nothing: limits that were never read must not read as "no limits", which means every service.
+     */
+    public const function sees(int64 $id) : bool
+    {
+        if ($this->admin()) {
+            return true;
+        }
+        if (!$this->access->loaded()) {
+            return false;
+        }
+        if ($this->access->count() == 0) {
+            return true;
+        }
+        foreach ($this->access->get() as const &$a) {
+            if ($a->serviceId == $id) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

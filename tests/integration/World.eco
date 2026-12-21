@@ -9,7 +9,9 @@ use std::thread;
 use ecotest::http::Api;
 use Sediment::Catalog::Catalog;
 use Sediment::Pipeline::Engine;
-use Sediment::Services::{Directory, Keys, Role, Service, User, Users};
+use Sediment::Services::{Directory, Keys, Service, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 internal class World
 {
@@ -29,13 +31,13 @@ internal class World
         $this->data = $tmp / 'data';
         $this->vars = World::settings($this->data, $extra);
         $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars);
-        Users $users = $this->app->kernel->services->get<Users>();
+        Users $users = $this->scope()->get<Users>();
         array<int64> $none = [];
         $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none);
         string $user = guard $users->token($admin->id, 'test') else {
             die('no user token');
         };
-        string $ingest = guard $this->app->kernel->services->get<Keys>()->issue('billing', 'test') else {
+        string $ingest = guard $this->scope()->get<Keys>()->issue('billing', 'test') else {
             die('no ingest token');
         };
         $this->userToken = $user;
@@ -77,6 +79,15 @@ internal class World
             $vars[$k] = $v;
         }
         return $vars;
+    }
+
+    /**
+     * A payload of its own, the way a background job gets one: for the scoped services (users,
+     * tokens) outside a request.
+     */
+    public function scope() : nexus::Payload
+    {
+        return $this->app->kernel->background('test', nexus::Kernel::id());
     }
 
     public function engine() : Engine

@@ -5486,8 +5486,6 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Actions::Services::Seen>('Sediment::Actions::Services::Seen');
     $g->name<Sediment::Actions::Services::Volume>('Sediment::Actions::Services::Volume');
     $g->name<Sediment::App>('Sediment::App');
-    $g->name<Sediment::Auth::CatalogOAuth>('Sediment::Auth::CatalogOAuth');
-    $g->name<Sediment::Auth::CatalogTokens>('Sediment::Auth::CatalogTokens');
     $g->name<Sediment::Auth::SecretKey>('Sediment::Auth::SecretKey');
     $g->name<Sediment::Catalog::Catalog>('Sediment::Catalog::Catalog');
     $g->name<Sediment::Codec::Out>('Sediment::Codec::Out');
@@ -5520,6 +5518,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::DB::Migration::CreateGuardDaily>('Sediment::DB::Migration::CreateGuardDaily');
     $g->name<Sediment::DB::Migration::CreateGuardRules>('Sediment::DB::Migration::CreateGuardRules');
     $g->name<Sediment::DB::Migration::CreateGuardStrikes>('Sediment::DB::Migration::CreateGuardStrikes');
+    $g->name<Sediment::DB::Migration::CreateUserServices>('Sediment::DB::Migration::CreateUserServices');
+    $g->name<Sediment::DB::Migration::CreateUsers>('Sediment::DB::Migration::CreateUsers');
     $g->name<Sediment::DB::Model::Actor>('Sediment::DB::Model::Actor');
     $g->name<Sediment::DB::Model::ActorDay>('Sediment::DB::Model::ActorDay');
     $g->name<Sediment::DB::Model::Allowed>('Sediment::DB::Model::Allowed');
@@ -5527,8 +5527,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::DB::Model::Json>('Sediment::DB::Model::Json');
     $g->name<Sediment::DB::Model::Rule>('Sediment::DB::Model::Rule');
     $g->name<Sediment::DB::Model::Strike>('Sediment::DB::Model::Strike');
+    $g->name<Sediment::DB::Model::User>('Sediment::DB::Model::User');
+    $g->name<Sediment::DB::Model::UserService>('Sediment::DB::Model::UserService');
     $g->name<Sediment::DB::Query::BanQuery>('Sediment::DB::Query::BanQuery');
     $g->name<Sediment::DB::Repository::BanRepository>('Sediment::DB::Repository::BanRepository');
+    $g->name<Sediment::DB::Upgrade>('Sediment::DB::Upgrade');
     $g->name<Sediment::Guard::ActorFilter>('Sediment::Guard::ActorFilter');
     $g->name<Sediment::Guard::ActorService>('Sediment::Guard::ActorService');
     $g->name<Sediment::Guard::Actors>('Sediment::Guard::Actors');
@@ -5683,7 +5686,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Services::Service>('Sediment::Services::Service');
     $g->name<Sediment::Services::Directory>('Sediment::Services::Directory');
     $g->name<Sediment::Services::Keys>('Sediment::Services::Keys');
-    $g->name<Sediment::Services::User>('Sediment::Services::User');
+    $g->name<Sediment::Services::TokenService>('Sediment::Services::TokenService');
     $g->name<Sediment::Services::Users>('Sediment::Services::Users');
     $g->name<Sediment::Shape::Fields>('Sediment::Shape::Fields');
     $g->name<Sediment::Shape::Shaped>('Sediment::Shape::Shaped');

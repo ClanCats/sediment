@@ -13,7 +13,7 @@ use Sediment::Services::Keys;
 
 internal function intake(World $w, int64 $maxEvent) : LineIntake
 {
-    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<Keys>(), $w->app->kernel->log, $maxEvent, 8);
+    LineIntake $i = LineIntake($w->app->kernel->services->get<IngestService>(), $w->app->kernel->services->get<carbon::DB>(), $w->app->kernel->log, $maxEvent, 8);
     guard $i->start('127.0.0.1:0') else ($e) {
         die("the intake did not start: {$e}");
     };
@@ -62,7 +62,7 @@ internal function stored(World $w, const string& $name, usize $n) : json::Value
 test lines_go_into_their_tokens_services_and_bad_ones_are_counted
 {
     World $w = World();
-    Keys $keys = $w->app->kernel->services->get<Keys>();
+    Keys $keys = $w->scope()->get<Keys>();
     string $shop = guard $keys->issue('shop', 'intake') else {
         die('no shop token');
     };
@@ -72,7 +72,7 @@ test lines_go_into_their_tokens_services_and_bad_ones_are_counted
     nexus::auth::Token $t = guard nexus::auth::Token::parse('sed', $gone) else {
         die('not a token');
     };
-    guard $w->app->kernel->services->get<Sediment::Auth::CatalogTokens>()->remove($t->id) else {
+    guard $w->scope()->get<Sediment::Services::TokenService>()->remove($t->id) else {
         die('not revoked');
     };
     LineIntake $i = intake($w, 300);
@@ -161,7 +161,7 @@ test a_sender_of_too_many_bad_tokens_is_cut_off
 test a_token_revoked_while_connected_stops_working
 {
     World $w = World();
-    Keys $keys = $w->app->kernel->services->get<Keys>();
+    Keys $keys = $w->scope()->get<Keys>();
     string $shop = guard $keys->issue('shop', 'intake') else {
         die('no shop token');
     };
@@ -173,7 +173,7 @@ test a_token_revoked_while_connected_stops_working
     nexus::auth::Token $t = guard nexus::auth::Token::parse('sed', $shop) else {
         die('not a token');
     };
-    guard $w->app->kernel->services->get<Sediment::Auth::CatalogTokens>()->remove($t->id) else {
+    guard $w->scope()->get<Sediment::Services::TokenService>()->remove($t->id) else {
         die('not revoked');
     };
     thread::sleep(100);

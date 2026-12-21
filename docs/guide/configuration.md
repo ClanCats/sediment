@@ -94,7 +94,7 @@ When a service's open segment is sealed and a new one started: at this size, or 
 
 #### SEDIMENT_SNAPSHOT_EVERY
 
-How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take users, tokens and services from. Default `24h`; `0` takes none.
+How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take services and their settings from. Default `24h`; `0` takes none.
 
 ## Ingestion
 

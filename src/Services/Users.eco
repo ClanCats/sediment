@@ -1,91 +1,14 @@
 namespace Sediment::Services;
 
 use std::time;
-use Sediment::Auth::{CatalogTokens, Subject};
-use Sediment::Catalog::{Catalog, CatalogError};
-
-public enum Role : string
-{
-    /**
-     * Sees every service and manages users, services, tokens and retention.
-     */
-    case admin = 'admin';
-
-    /**
-     * Reads logs: of every service, or only of the services the user is limited to.
-     */
-    case reader = 'reader';
-
-    /**
-     * The role spelled `$text`; null for anything else.
-     */
-    public static function parse(const string& $text) : Role?
-    {
-        if ($text == 'admin') {
-            return .admin;
-        }
-        if ($text == 'reader') {
-            return .reader;
-        }
-        return null;
-    }
-}
-
-public struct User
-{
-    public int64 $id;
-    public string $email;
-    public Role $role;
-
-    /**
-     * The services a reader is limited to; empty means every service.
-     */
-    public array<int64> $services = [];
-
-    public int64 $createdAt = 0;
-
-    public const function admin() : bool
-    {
-        return $this->role == Role::admin;
-    }
-
-    /**
-     * Whether this user may read service `$id`.
-     */
-    public const function sees(int64 $id) : bool
-    {
-        if ($this->role == Role::admin || $this->services->empty()) {
-            return true;
-        }
-        foreach ($this->services as $s) {
-            if ($s == $id) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public const function toJson() : json::Value
-    {
-        json::Value $services = json::arr();
-        foreach ($this->services as $s) {
-            $services[] = $s;
-        }
-        return json::object([
-            'id' => $this->id,
-            'email' => $this->email,
-            'role' => $this->role->value(),
-            'services' => $services,
-            'created_at' => $this->createdAt,
-        ]);
-    }
-}
+use Sediment::Auth::Subject;
+use Sediment::DB::Model::{User, UserRepository, UserService, UserServiceRepository, UserServiceTable, UserTable};
+use Sediment::Types::Role;
 
 /**
  * The people who read logs, with their roles, and what they sign in with: an email and a password
  * for a browser token, personal tokens for MCP clients and scripts.
  */
-#[atomic]
 public class Users
 {
     /**
@@ -93,8 +16,9 @@ public class Users
      */
     public const string PREFIX = 'sed';
 
-    private Catalog $catalog;
-    private CatalogTokens $tokens;
+    private UserRepository $users;
+    private UserServiceRepository $access;
+    private TokenService $tokens;
     private nexus::auth::Passwords $passwords;
 
     /**
@@ -102,9 +26,16 @@ public class Users
      */
     private nexus::auth::Endings $endings;
 
-    public constructor(Catalog $catalog, CatalogTokens $tokens, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings)
+    /**
+     * Where the assistants a user connected keep their grants.
+     */
+    private nexus::oauth::OAuthStore $oauth;
+
+    public constructor(UserRepository $users, UserServiceRepository $access, TokenService $tokens, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings, nexus::oauth::OAuthStore $oauth)
     {
-        $this->catalog = $catalog;
+        $this->oauth = $oauth;
+        $this->users = $users;
+        $this->access = $access;
         $this->tokens = $tokens;
         $this->passwords = $passwords;
         $this->endings = $endings;
@@ -122,41 +53,37 @@ public class Users
         }
         try $this->passwords->acceptable($password);
         string $hash = try $this->passwords->hash($password);
-        Catalog $catalog = $this->catalog;
-        int64 $now = time::timestamp::now()->unix_secs();
+        UserRepository $users = $this->users;
+        UserServiceRepository $access = $this->access;
+        User $fresh = User($email: $address, $pwHash: $hash, $role: $role->value(), $createdAt: time::timestamp::now()->unix_secs());
         array<int64> $scoped = $services;
-        guard $this->catalog->transaction(function[$catalog, $address, $hash, $role, $now, $scoped]() : status<CatalogError> {
-            array<sqlite::Value> $args = [.text($address), .text($hash), .text($role->value()), .int($now)];
-            try $catalog->run('INSERT INTO users (email, pw_hash, role, created_at) VALUES (?, ?, ?, ?)', $args);
-            int64 $id = $catalog->lastId();
+        User $made = try $this->users->connection()->transaction<User>(function[$users, $access, $fresh, $scoped]() : result<User, carbon::Error> {
+            User $u = try $users->create($fresh);
+            array<UserService> $rows = [];
             foreach ($scoped as $s) {
-                array<sqlite::Value> $link = [.int($id), .int($s)];
-                try $catalog->run('INSERT INTO user_services (user_id, service_id) VALUES (?, ?)', $link);
+                UserService $row = try $access->create(UserService($userId: $u->id, $serviceId: $s));
+                $rows[] = $row;
             }
-            return .ok;
-        }) else ($e) {
-            return .error($e);
-        };
-        User? $read = try $this->byEmail($address);
-        User $made = guard $read else {
-            return .error(.server('the new user did not read back'));
-        };
+            $u->access->set($rows);
+            return .ok($u);
+        });
         return .ok($made);
     }
 
     /**
-     * The user with id `$id`; null when there is none, an error when the catalog cannot say.
+     * The user with id `$id`, with the services they may read; null when there is none.
      */
     public function byId(int64 $id) : result<User?, nexus::Problem>
     {
-        array<sqlite::Value> $args = [.int($id)];
-        return $this->one('SELECT id, email, role, created_at FROM users WHERE id = ?', $args);
+        User? $u = try $this->users->find()->readonly()->withAccess()->where(UserTable::$id == $id)->first();
+        return .ok($u);
     }
 
     public function byEmail(const string& $email) : result<User?, nexus::Problem>
     {
-        array<sqlite::Value> $args = [.text(Users::normal($email))];
-        return $this->one('SELECT id, email, role, created_at FROM users WHERE email = ?', $args);
+        string $address = Users::normal($email);
+        User? $u = try $this->users->find()->readonly()->withAccess()->where(UserTable::$email == $address)->first();
+        return .ok($u);
     }
 
     /**
@@ -170,14 +97,12 @@ public class Users
         };
     }
 
-    public function all() : result<array<User>, CatalogError>
+    /**
+     * Every user by email, with the services they may read.
+     */
+    public function all() : result<array<User>, nexus::Problem>
     {
-        array<sqlite::Value> $none = [];
-        array<User> $out = try $this->catalog->rows<User>('SELECT id, email, role, created_at FROM users ORDER BY email', $none, (const sqlite::Statement& $st) => Users::row($st));
-        foreach ($out as &$u) {
-            array<int64> $scoped = try $this->scopes($u->id);
-            $u->services = mv $scoped;
-        }
+        array<User> $out = try $this->users->find()->readonly()->withAccess()->order(asc: UserTable::$email)->get();
         return .ok($out);
     }
 
@@ -187,23 +112,15 @@ public class Users
      */
     public function login(const string& $email, const string& $password, nexus::auth::Tokens $tokens) : result<string, nexus::Problem>
     {
-        array<sqlite::Value> $args = [.text(Users::normal($email))];
-        $st = try $this->catalog->select('SELECT id, pw_hash FROM users WHERE email = ?', $args);
-        bool $row = try Catalog::next($st);
-        if (!$row) {
+        User? $found = try $this->users->find()->readonly()->where(UserTable::$email == Users::normal($email))->first();
+        User $u = guard $found else {
             $this->passwords->decoy($password);
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
-        }
-        int64 $id = $st->int(0) ?? 0;
-        string $hash = $st->text(1) ?? '';
-        // done reading: a statement left on its row keeps this connection's read snapshot open
-        // through the slow password check, and once the pipeline commits meanwhile, the token
-        // write below is refused busy for as long as it stays open
-        $st->reset();
-        if (!$this->passwords->verify($password, $hash)) {
+        };
+        if (!$this->passwords->verify($password, $u->pwHash)) {
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
         }
-        $issued = try $tokens->issue(Subject::ofUser($id), 'web');
+        $issued = try $tokens->issue(Subject::ofUser($u->id), 'web');
         return .ok($issued->token);
     }
 
@@ -211,8 +128,9 @@ public class Users
     {
         try $this->passwords->acceptable($password);
         string $hash = try $this->passwords->hash($password);
-        array<sqlite::Value> $args = [.text($hash), .int($id)];
-        try $this->catalog->write('UPDATE users SET pw_hash = ? WHERE id = ?', $args);
+        User $u = try $this->existing($id);
+        $u->pwHash = $hash;
+        try $this->users->save($u);
         // every browser signed in as this user signs in again, and every connected assistant
         return $this->endAll($id);
     }
@@ -222,29 +140,37 @@ public class Users
      */
     public function setAccess(int64 $id, Role $role, const array<int64>& $services) : status<nexus::Problem>
     {
-        Catalog $catalog = $this->catalog;
+        User $u = try $this->existing($id);
+        UserRepository $users = $this->users;
+        UserServiceRepository $access = $this->access;
         array<int64> $scoped = $services;
-        guard $this->catalog->transaction(function[$catalog, $id, $role, $scoped]() : status<CatalogError> {
-            array<sqlite::Value> $args = [.text($role->value()), .int($id)];
-            try $catalog->run('UPDATE users SET role = ? WHERE id = ?', $args);
-            array<sqlite::Value> $who = [.int($id)];
-            try $catalog->run('DELETE FROM user_services WHERE user_id = ?', $who);
+        try $this->users->connection()->transaction<bool>(function[$users, $access, $u, $role, $scoped]() : result<bool, carbon::Error> {
+            $u->role = $role->value();
+            try $users->save($u);
+            try $access->find()->where(UserServiceTable::$userId == $u->id)->purge();
             foreach ($scoped as $s) {
-                array<sqlite::Value> $link = [.int($id), .int($s)];
-                try $catalog->run('INSERT INTO user_services (user_id, service_id) VALUES (?, ?)', $link);
+                try $access->create(UserService($userId: $u->id, $serviceId: $s));
             }
-            return .ok;
-        }) else ($e) {
-            return .error($e);
-        };
+            return .ok(true);
+        });
         return .ok;
     }
 
+    /**
+     * Removes user `$id`, every token they had, and the assistants they connected: a refresh
+     * token would still mint access tokens.
+     */
     public function remove(int64 $id) : status<nexus::Problem>
     {
         try $this->endAll($id);
-        array<sqlite::Value> $args = [.int($id)];
-        try $this->catalog->write('DELETE FROM users WHERE id = ?', $args);
+        try $this->oauth->dropAll(Subject::ofUser($id));
+        UserRepository $users = $this->users;
+        UserServiceRepository $access = $this->access;
+        try $this->users->connection()->transaction<bool>(function[$users, $access, $id]() : result<bool, carbon::Error> {
+            try $access->find()->where(UserServiceTable::$userId == $id)->purge();
+            try $users->find()->where(UserTable::$id == $id)->purge();
+            return .ok(true);
+        });
         return .ok;
     }
 
@@ -261,6 +187,33 @@ public class Users
     }
 
     /**
+     * The JSON of `$u`. Until the transformers take over.
+     */
+    public static function json(const User& $u) : json::Value
+    {
+        json::Value $services = json::arr();
+        foreach ($u->services() as $s) {
+            $services[] = $s;
+        }
+        return json::object([
+            'id' => $u->id,
+            'email' => $u->email,
+            'role' => $u->role,
+            'services' => $services,
+            'created_at' => $u->createdAt,
+        ]);
+    }
+
+    private function existing(int64 $id) : result<User, nexus::Problem>
+    {
+        User? $found = try $this->users->find()->where(UserTable::$id == $id)->first();
+        User $u = guard $found else {
+            return .error(.notFound('there is no such user'));
+        };
+        return .ok($u);
+    }
+
+    /**
      * Removes every token of user `$id` and says so on `Endings`, as `nexus::auth::Tokens::revokeAll`
      * does: nexus-oauth listens and drops the user's grants, which a bare token delete would leave.
      */
@@ -270,32 +223,6 @@ public class Users
         try $this->tokens->removeAll($subject);
         $this->endings->ended(nexus::auth::Ending::subject(nexus::auth::BearerGuard::NAME, $subject));
         return .ok;
-    }
-
-    private function one(const string& $sql, const array<sqlite::Value>& $args) : result<User?, nexus::Problem>
-    {
-        $st = try $this->catalog->select($sql, $args);
-        bool $row = try Catalog::next($st);
-        if (!$row) {
-            return .ok(null);
-        }
-        User $u = Users::row($st);
-        // a reader's limits that cannot be read must not read as "no limits", which means every service
-        array<int64> $scoped = try $this->scopes($u->id);
-        $u->services = mv $scoped;
-        return .ok($u);
-    }
-
-    private function scopes(int64 $id) : result<array<int64>, CatalogError>
-    {
-        array<sqlite::Value> $args = [.int($id)];
-        return $this->catalog->rows<int64>('SELECT service_id FROM user_services WHERE user_id = ? ORDER BY service_id', $args, (const sqlite::Statement& $st) => $st->int(0) ?? 0);
-    }
-
-    private static function row(const sqlite::Statement& $st) : User
-    {
-        Role $role = Role::parse($st->text(2) ?? '') ?? Role::reader;
-        return User($st->int(0) ?? 0, $st->text(1) ?? '', $role, [], $st->int(3) ?? 0);
     }
 
     /**

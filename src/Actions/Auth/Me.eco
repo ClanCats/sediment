@@ -1,6 +1,7 @@
 namespace Sediment::Actions::Auth;
 
 use Sediment::Middleware::Caller;
+use Sediment::Services::Users;
 
 /**
  * `GET /v1/me`: who is signed in, and which services they see.
@@ -11,7 +12,7 @@ public class Me : nexus::Action
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        json::Value $o = $c->user->toJson();
+        json::Value $o = Users::json($c->user);
         json::Value $visible = json::arr();
         foreach ($c->visible as $v) {
             $visible[] = $v;

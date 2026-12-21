@@ -1,7 +1,8 @@
 namespace Sediment::Commands;
 
 use std::io;
-use Sediment::Services::{Keys, User, Users};
+use Sediment::Services::{Keys, Users};
+use Sediment::DB::Model::User;
 
 /**
  * `token:create`: an ingest token for a producer (`--service`), a personal token for a user's MCP

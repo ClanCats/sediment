@@ -3,12 +3,11 @@ namespace Sediment::Providers;
 use container::Container;
 use Sediment::Actions::Admin::{CreateKey, CreateService, CreateUser, DeleteUser, ListKeys, ListUsers, RevokeKey, Scrape, Stats, UpdateService, UpdateUser};
 use Sediment::Actions::Auth::{CreateToken, ListTokens, RevokeToken};
-use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
-use Sediment::Services::{Directory, Keys, Users};
+use Sediment::Services::{Directory, Keys, TokenService, Users};
 use Sediment::Tail::TailFeed;
 
 /**
@@ -29,23 +28,23 @@ public class AdminProvider : nexus::Provider
             ->route([.post], '/v1/admin/users');
         $app->bindAction<UpdateUser>((Container $c) => UpdateUser($c->get<Users>(), $c->get<Directory>()))
             ->route([.patch], '/v1/admin/users/{id}');
-        $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>(), $c->get<CatalogOAuth>()))
+        $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>()))
             ->route([.delete], '/v1/admin/users/{id}');
-        $app->bindAction<ListKeys>((Container $c) => ListKeys($c->get<CatalogTokens>(), $c->get<Directory>()))
+        $app->bindAction<ListKeys>((Container $c) => ListKeys($c->get<TokenService>(), $c->get<Directory>()))
             ->route([.get], '/v1/admin/keys');
         $app->bindAction<CreateKey>((Container $c) => CreateKey($c->get<Keys>()))
             ->route([.post], '/v1/admin/keys');
-        $app->bindAction<RevokeKey>((Container $c) => RevokeKey($c->get<CatalogTokens>()))
+        $app->bindAction<RevokeKey>((Container $c) => RevokeKey($c->get<TokenService>()))
             ->route([.delete], '/v1/admin/keys/{id}');
         $app->bindAction<Stats>((Container $c) => Stats($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
             ->route([.get], '/v1/admin/stats');
         $app->bindAction<Scrape>((Container $c) => Scrape($c->get<Engine>(), $c->get<Catalog>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
             ->route([.get], '/metrics');
-        $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<CatalogTokens>()))
+        $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<TokenService>()))
             ->route([.get], '/v1/tokens');
         $app->bindAction<CreateToken>((Container $c) => CreateToken($c->get<Users>()))
             ->route([.post], '/v1/tokens');
-        $app->bindAction<RevokeToken>((Container $c) => RevokeToken($c->get<CatalogTokens>()))
+        $app->bindAction<RevokeToken>((Container $c) => RevokeToken($c->get<TokenService>()))
             ->route([.delete], '/v1/tokens/{id}');
     }
 }

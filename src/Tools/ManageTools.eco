@@ -1,7 +1,8 @@
 namespace Sediment::Tools;
 
 use Sediment::Actions::Admin::{ListKeys, RevokeKey, ServiceEdit};
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
+use Sediment::Services::TokenService;
 use Sediment::Codec::Clock;
 use Sediment::Middleware::Caller;
 use Sediment::Services::{Directory, Keys, Service};
@@ -134,10 +135,10 @@ public class UpdateServiceTool : nexus::mcp::Tool
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListIngestTokensTool : nexus::mcp::Tool
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
     private Directory $directory;
 
-    public constructor(CatalogTokens $tokens, Directory $directory)
+    public constructor(TokenService $tokens, Directory $directory)
     {
         $this->tokens = $tokens;
         $this->directory = $directory;
@@ -212,10 +213,10 @@ public class CreateIngestTokenTool : nexus::mcp::Tool
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeIngestTokenTool : nexus::mcp::Tool
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
     private Directory $directory;
 
-    public constructor(CatalogTokens $tokens, Directory $directory)
+    public constructor(TokenService $tokens, Directory $directory)
     {
         $this->tokens = $tokens;
         $this->directory = $directory;

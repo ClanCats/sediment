@@ -2,7 +2,6 @@ namespace Sediment;
 
 use std::fs;
 use container::Container;
-use Sediment::Auth::{CatalogOAuth, CatalogTokens};
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
@@ -10,7 +9,8 @@ use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
 use Sediment::Guard::{AllowList, Blocklist, BlocklistTokens, Changes, Guard, RuleBook};
 use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
-use Sediment::Services::{Directory, Keys, Users};
+use Sediment::DB::Model::{UserRepository, UserServiceRepository};
+use Sediment::Services::{Directory, Keys, TokenService, Users};
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
@@ -48,17 +48,17 @@ public class App : nexus::Extension
         if (!$catalog->broken()->empty()) {
             nexus::Logger::process()->error('the catalog did not open: serve rebuilds it, or run rebuild-catalog', ['error' => $catalog->broken()]);
         }
-        $tokens = CatalogTokens($catalog);
+        carbon::DB $db = $s->get<carbon::DB>();
+        // users, tokens and OAuth that a catalog of an older sediment still holds move to the
+        // app's database, once
+        guard Sediment::DB::Upgrade::fromCatalog($catalog, $data, $db) else ($e) {
+            return .error(.extension('sediment', "the users, tokens and OAuth grants of the catalog did not move to the app's database: {$e}"));
+        };
         $directory = Directory($catalog, $data);
         $s->bind<Catalog>(put: $catalog);
-        $s->bind<CatalogTokens>(put: $tokens);
-        $s->alias<nexus::auth::TokenStore, CatalogTokens>();
-        $s->bind<CatalogOAuth>(put: CatalogOAuth($catalog));
-        $s->alias<nexus::oauth::OAuthStore, CatalogOAuth>();
-        $s->bind<nexus::auth::MemorySessions>(put: nexus::auth::MemorySessions());
-        $s->alias<nexus::auth::SessionStore, nexus::auth::MemorySessions>();
         $s->bind<Directory>(put: $directory);
-        $s->bind<Keys>(put: Keys($directory, $tokens));
+        $app->bind<TokenService>(scoped: (Container $c) => TokenService($c->get<carbon::Session>()));
+        $app->bind<Keys>(scoped: (Container $c) => Keys($c->get<Directory>(), $c->get<TokenService>()));
         // the queries reading blocks, which retired segments' files wait for
         $readers = Readers();
         $s->bind<Readers>(put: $readers);
@@ -74,7 +74,6 @@ public class App : nexus::Extension
         $s->bind<Metrics>(put: $metrics);
         // Guard counts actors and judges them on the same groups as the tail, and writes to the
         // app's database while the engine runs
-        carbon::DB $db = $s->get<carbon::DB>();
         $changes = Changes();
         $allow = AllowList($db, $changes);
         $rules = RuleBook($db, $changes);
@@ -92,7 +91,7 @@ public class App : nexus::Extension
         $s->bind<RuleBook>(put: $rules);
         $s->bind<Guard>(put: $guard);
         $s->bind<Blocklist>(put: Blocklist($db, $changes));
-        $s->bind<BlocklistTokens>(put: BlocklistTokens($tokens));
+        $app->bind<BlocklistTokens>(scoped: (Container $c) => BlocklistTokens($c->get<TokenService>()));
         $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
         $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
@@ -102,9 +101,9 @@ public class App : nexus::Extension
             $http->maxBody = $config->maxBatch as uint64;
             $s->replace<nexus::http::HttpConfig>(put: $http);
         }
-        $app->bind<Users>(shared: function(Container $c) : Users {
-            return Users($c->get<Catalog>(), $c->get<CatalogTokens>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>());
-        });
+        $app->bindRepository<UserRepository>();
+        $app->bindRepository<UserServiceRepository>();
+        $app->bind<Users>(scoped: (Container $c) => Users($c->get<UserRepository>(), $c->get<UserServiceRepository>(), $c->get<TokenService>(), $c->get<nexus::auth::Passwords>(), $c->get<nexus::auth::Endings>(), $c->get<nexus::oauth::OAuthStore>()));
         foreach ($this->providers() as const &$p) {
             $app->register($p);
         }
@@ -120,7 +119,7 @@ public class App : nexus::Extension
         $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
         SedimentConfig $config = $kernel->services->get<SedimentConfig>();
         if (!$config->intake->empty()) {
-            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<Keys>(), $kernel->log, $config->maxEvent, $config->intakeConns);
+            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<carbon::DB>(), $kernel->log, $config->maxEvent, $config->intakeConns);
             guard $intake->start($config->intake) else ($e) {
                 return .error(.extension('sediment', $e));
             };

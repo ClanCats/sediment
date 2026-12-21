@@ -1,7 +1,8 @@
 namespace Sediment::Actions::Guard;
 
 use Sediment::Actions::Admin::TokenJson;
-use Sediment::Auth::{CatalogTokens, Subject};
+use Sediment::Auth::Subject;
+use Sediment::Services::TokenService;
 use Sediment::Guard::{Actors, Blocklist, BlocklistTokens, Listed};
 use Sediment::Inputs::NewToken;
 use Sediment::Metrics::Metrics;
@@ -66,9 +67,9 @@ public class GetBlocklist : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListListTokens : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }
@@ -113,9 +114,9 @@ public class CreateListToken : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class RevokeListToken : nexus::Action
 {
-    private CatalogTokens $tokens;
+    private TokenService $tokens;
 
-    public constructor(CatalogTokens $tokens)
+    public constructor(TokenService $tokens)
     {
         $this->tokens = $tokens;
     }

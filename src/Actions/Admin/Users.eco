@@ -1,9 +1,11 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Auth::{CatalogOAuth, Subject};
+use Sediment::Auth::Subject;
 use Sediment::Inputs::{NewUser, UserChange};
 use Sediment::Middleware::Caller;
-use Sediment::Services::{Directory, Role, Service, User, Users};
+use Sediment::Services::{Directory, Service, Users};
+use Sediment::DB::Model::User;
+use Sediment::Types::Role;
 
 /**
  * Role and service names from an admin's request, checked.
@@ -35,9 +37,9 @@ internal struct Access
      */
     public static function json(const User& $u, Directory $directory) : json::Value
     {
-        json::Value $o = $u->toJson();
+        json::Value $o = Users::json($u);
         json::Value $names = json::arr();
-        foreach ($u->services as $id) {
+        foreach ($u->services() as $id) {
             $s = guard $directory->byId($id) else {
                 continue;
             };
@@ -123,7 +125,7 @@ public class UpdateUser : nexus::Action
         User $u = guard $found else {
             return .error(.notFound("user {$id}"));
         };
-        Role $role = $u->role;
+        Role $role = $u->role();
         if ($in->value->role != null) {
             string $r = guard $in->value->role;
             $asked = try Access::role($r);
@@ -132,7 +134,7 @@ public class UpdateUser : nexus::Action
         if ($id == $c->user->id && $role != Role::admin) {
             return .error(.conflict('you cannot take away your own admin role'));
         }
-        array<int64> $services = $u->services;
+        array<int64> $services = $u->services();
         if ($in->value->services != null) {
             array<string> $names = guard $in->value->services;
             array<int64> $ids = try Access::services($this->directory, $names);
@@ -158,12 +160,10 @@ public class UpdateUser : nexus::Action
 public class DeleteUser : nexus::Action
 {
     private Users $users;
-    private CatalogOAuth $oauth;
 
-    public constructor(Users $users, CatalogOAuth $oauth)
+    public constructor(Users $users)
     {
         $this->users = $users;
-        $this->oauth = $oauth;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
@@ -177,8 +177,6 @@ public class DeleteUser : nexus::Action
             return .error(.notFound("user {$id}"));
         }
         try $this->users->remove($id);
-        // the assistants they connected go too: a refresh token would still mint access tokens
-        try $this->oauth->dropAll(Subject::ofUser($id));
         return .ok(nexus::Response::noContent());
     }
 }

@@ -34,9 +34,11 @@ sediment-update --version v0.2.0     # a specific release
 sediment-update --rollback           # back to the binary the last update replaced
 ```
 
-## The catalog only moves forward
+## The catalog and the app's database only move forward
 
-At its first start, a new release may move the catalog's schema forward. It does that by itself; there is nothing to run. An older binary cannot read a newer catalog, though, so `--rollback` after such a change may not start.
+At its first start, a new release may move the catalog's schema forward, and run the migrations of the app's database (`app.sqlite`). It does both by itself; there is nothing to run. `sediment migrate:status` shows which migrations ran. An older binary cannot read a newer catalog, though, so `--rollback` after such a change may not start.
+
+The release that brought `app.sqlite` moves users, the services readers are limited to, every token and every connected assistant out of the catalog into it, with the ids they had, at its first start. Tokens and passwords keep working. A binary from before that cannot find them any more, so take a backup before that upgrade.
 
 That is why `--backup` exists. If an upgrade is a big step, or you think you might want to go back, take a backup first:
 

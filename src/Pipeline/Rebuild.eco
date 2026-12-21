@@ -59,10 +59,12 @@ internal struct Scanned
  * its Bloom filter sits behind its payload), the new catalog is written to a file of its own, and
  * only then put in place of the old one, which is kept beside it as `catalog.broken-<ns>.sqlite`.
  *
- * Users, tokens, OAuth, services, producers, instances, dedup rows and statistics are copied table by table
- * from the old catalog, or, for each table that does not read there, from the snapshot. The service
+ * Services, producers, instances, dedup rows and statistics are copied table by table from the old
+ * catalog, or, for each table that does not read there, from the snapshot. The service
  * sidecars (`segments/<id>/service.json`) then put back every service's name and settings, and a
  * service that is in the segments and nowhere else is named `service-<id>`.
+ *
+ * Users, tokens and OAuth live in the app's database (`app.sqlite`), which a rebuild leaves alone.
  *
  * Nothing may hold the old catalog open while it runs: `rebuild-catalog` and the engine close
  * their connections first.
@@ -74,7 +76,7 @@ public struct Rebuild
      */
     public static function kept() : array<string>
     {
-        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
+        array<string> $tables = ['services', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
         return $tables;
     }
 

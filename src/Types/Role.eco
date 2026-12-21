@@ -1,0 +1,31 @@
+namespace Sediment::Types;
+
+/**
+ * What a user may do.
+ */
+public enum Role : string
+{
+    /**
+     * Sees every service and manages users, services, tokens and retention.
+     */
+    case admin = 'admin';
+
+    /**
+     * Reads logs: of every service, or only of the services the user is limited to.
+     */
+    case reader = 'reader';
+
+    /**
+     * The role spelled `$text`; null for anything else.
+     */
+    public static function parse(const string& $text) : Role?
+    {
+        if ($text == 'admin') {
+            return .admin;
+        }
+        if ($text == 'reader') {
+            return .reader;
+        }
+        return null;
+    }
+}

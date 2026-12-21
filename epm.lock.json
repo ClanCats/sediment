@@ -2,40 +2,6 @@
   "lockVersion": 3,
   "packages": [
     {
-      "name": "echolang/libhttp",
-      "version": "0.2.11",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "382feefc608d44a51b6fbee5c9560f86b64c9385",
-      "sha256": "55ae981ca262ea2cf8eeebe437907af386e35bdaba82e15c4f6518f7556fb932",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echolang/libhttp/0.2.11",
-        "sha256": "b4994d7369908f946ae7daf6a013abef197a1b25b314ffeed2f4f2fe7bf16e4c",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
-      "name": "echopack/container",
-      "version": "0.1.0",
-      "source": {
-        "kind": "repository",
-        "name": "pack",
-        "url": "https://pack.echoc.dev"
-      },
-      "rev": "3264ab412767f43f2857cff91b828ac858cb54ba",
-      "sha256": "09d258f5eb5482b4c5123a46605df7f25e10a5d602d7b62be92d04ae331c6327",
-      "dist": {
-        "url": "https://pack.echoc.dev/dl/echopack/container/0.1.0",
-        "sha256": "526ffc6482718c55f15af33dbcdbcd6e478cfb66dade9d7b67b077d24c9bbe09",
-        "path": ""
-      },
-      "requires": []
-    },
-    {
       "name": "echolang/libtcp",
       "version": "0.2.3",
       "source": {
@@ -53,6 +19,23 @@
       "requires": []
     },
     {
+      "name": "echolang/libhttp",
+      "version": "0.2.11",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "382feefc608d44a51b6fbee5c9560f86b64c9385",
+      "sha256": "55ae981ca262ea2cf8eeebe437907af386e35bdaba82e15c4f6518f7556fb932",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echolang/libhttp/0.2.11",
+        "sha256": "b4994d7369908f946ae7daf6a013abef197a1b25b314ffeed2f4f2fe7bf16e4c",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
       "name": "echolang/libcrypto",
       "version": "0.3.3",
       "source": {
@@ -65,6 +48,23 @@
       "dist": {
         "url": "https://pack.echoc.dev/dl/echolang/libcrypto/0.3.3",
         "sha256": "885723f0973749e5eb969f4af3260498b6b4e2bafeb60329c7963e2d62e99412",
+        "path": ""
+      },
+      "requires": []
+    },
+    {
+      "name": "echopack/container",
+      "version": "0.1.0",
+      "source": {
+        "kind": "repository",
+        "name": "pack",
+        "url": "https://pack.echoc.dev"
+      },
+      "rev": "3264ab412767f43f2857cff91b828ac858cb54ba",
+      "sha256": "09d258f5eb5482b4c5123a46605df7f25e10a5d602d7b62be92d04ae331c6327",
+      "dist": {
+        "url": "https://pack.echoc.dev/dl/echopack/container/0.1.0",
+        "sha256": "526ffc6482718c55f15af33dbcdbcd6e478cfb66dade9d7b67b077d24c9bbe09",
         "path": ""
       },
       "requires": []
@@ -101,6 +101,8 @@
         "modules/auth",
         "modules/mcp",
         "modules/oauth",
+        "modules/auth/carbon",
+        "modules/oauth/carbon",
         "modules/carbon",
         "modules/rest",
         "modules/debug",
