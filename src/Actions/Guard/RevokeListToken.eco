@@ -2,12 +2,6 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Services::BlocklistTokens;
 
-
-
-
-
-
-
 /**
  * `DELETE /v1/admin/guard/tokens/{id}`: whatever fetches the list with it gets 401 from then on.
  */

@@ -1,0 +1,38 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::IssuedToken;
+
+/**
+ * A token just made: its text, shown this once, its name and, for an ingest token, its service.
+ */
+#[atomic]
+public class IssuedTokenTransformer : nexus::rest::Transformer<IssuedToken>
+{
+    public function name() : string
+    {
+        return 'token';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const IssuedToken& $t, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('token', $t->token);
+        if (!$t->name->empty()) {
+            $item->text('name', $t->name);
+        }
+        if (!$t->service->empty()) {
+            $item->text('service', $t->service);
+        }
+    }
+}

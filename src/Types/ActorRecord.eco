@@ -1,0 +1,23 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::{ActorDay, Ban, Strike};
+use Sediment::Services::Service;
+
+/**
+ * What `ActorTransformer` nests under one actor: its days, services, bans and loose strikes.
+ */
+public class ActorRecord
+{
+    public array<ActorDay> $days;
+    public array<Service> $services;
+    public array<Ban> $bans;
+    public array<Strike> $loose;
+
+    public constructor(array<ActorDay> $days, array<Service> $services, array<Ban> $bans, array<Strike> $loose)
+    {
+        $this->days = $days;
+        $this->services = $services;
+        $this->bans = $bans;
+        $this->loose = $loose;
+    }
+}

@@ -3,6 +3,7 @@ namespace Sediment::Actions::Guard;
 use Sediment::Services::RuleService;
 
 use Sediment::DB::Model::Rule;
+use Sediment::Transformers::RuleTransformer;
 
 /**
  * `GET /v1/admin/guard/rules`: every rule, by name.
@@ -11,19 +12,17 @@ use Sediment::DB::Model::Rule;
 public class ListRules : nexus::Action
 {
     private RuleService $rules;
+    private RuleTransformer $transformer;
 
-    public constructor(RuleService $rules)
+    public constructor(RuleService $rules, RuleTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->rules = $rules;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         array<Rule> $all = try $this->rules->all();
-        json::Value $out = json::arr();
-        foreach ($all as const &$r) {
-            $out[] = $r->toJson();
-        }
-        return .ok(nexus::Response(json: json::object(['rules' => $out])));
+        return $this->transformer->createCollectionResponse($payload, $all);
     }
 }

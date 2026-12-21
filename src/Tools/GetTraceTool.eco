@@ -5,6 +5,7 @@ use Sediment::Types::Caller;
 use Sediment::Query::{Params, Search};
 use Sediment::Services::Directory;
 use Sediment::Inputs::TraceArgs;
+use Sediment::Transformers::EventTransformer;
 
 /**
  * Every event of one trace (a request, job or build), oldest first, across services, over all time unless `at` or `window` narrow it. Each block's Bloom filter says whether it can hold the trace, so only blocks that may are read.
@@ -14,9 +15,13 @@ public class GetTraceTool : nexus::mcp::Tool
 {
     private Search $search;
     private Directory $directory;
+    private EventTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Search $search, Directory $directory)
+    public constructor(Search $search, Directory $directory, EventTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->search = $search;
         $this->directory = $directory;
     }
@@ -49,6 +54,6 @@ public class GetTraceTool : nexus::mcp::Tool
         $p->add('order', 'asc');
         $p->add('limit', '500');
         SearchLogsTool::put($p, 'service', $in->service);
-        return SearchLogsTool::run($p, $this->search, $this->directory, $c, $in->full, $in->fields, $in->format);
+        return SearchLogsTool::run($p, $this->search, $this->directory, $this->transformer, $this->network, $c, $in->full, $in->fields, $in->format);
     }
 }

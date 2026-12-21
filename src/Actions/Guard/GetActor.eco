@@ -1,9 +1,8 @@
 namespace Sediment::Actions::Guard;
 
 use Sediment::Services::ActorService;
-
-
-
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Types::ActorDetail;
 
 /**
  * `GET /v1/admin/guard/actors/{id}`: one actor with everything Guard knows about it: its totals,
@@ -16,15 +15,17 @@ use Sediment::Services::ActorService;
 public class GetActor : nexus::Action
 {
     private ActorService $actors;
+    private ActorTransformer $transformer;
 
-    public constructor(ActorService $actors)
+    public constructor(ActorService $actors, ActorTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try $this->actors->one($id);
-        return .ok(nexus::Response(json: $out));
+        ActorDetail $found = try $this->actors->one($id);
+        return $this->transformer->createResponse($payload, $found->actor, ActorTransformer::detail($found));
     }
 }

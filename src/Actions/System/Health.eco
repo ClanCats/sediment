@@ -1,12 +1,22 @@
 namespace Sediment::Actions::System;
 
+use Sediment::Transformers::HealthTransformer;
+use Sediment::Types::Alive;
+
 /**
  * `GET /v1/health`: up, for a load balancer or systemd's watchdog. No token needed.
  */
 public class Health : nexus::Action
 {
+    private HealthTransformer $transformer;
+
+    public constructor(HealthTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+    }
+
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        return .ok(nexus::Response(json: json::object(['ok' => true])));
+        return $this->transformer->createResponse($payload, Alive());
     }
 }

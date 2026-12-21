@@ -5,6 +5,8 @@ use Sediment::DB::Model::Ban;
 use Sediment::Types::Caller;
 use Sediment::Shape::{Shaped, Shaper};
 use Sediment::Inputs::ReleaseArgs;
+use Sediment::Transformers::BanTransformer;
+use Sediment::Transformers::Documents;
 
 /**
  * Releases a ban by hand (its id, from list_bans): the actor leaves the blocklist, and the ban
@@ -14,9 +16,13 @@ use Sediment::Inputs::ReleaseArgs;
 public class ReleaseBanTool : nexus::mcp::Tool
 {
     private BanService $bans;
+    private BanTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(BanService $bans)
+    public constructor(BanService $bans, BanTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->bans = $bans;
     }
 
@@ -24,6 +30,6 @@ public class ReleaseBanTool : nexus::mcp::Tool
     {
         $c = try $payload->state<Caller>();
         Ban $b = try $this->bans->release($c->user, $in->id, $in->note);
-        return .ok(Shaped::one(Guarded::dated($b->toJson()), 'all', '', Shaper(0), ''));
+        return .ok(Shaped::one(Guarded::dated(Documents::one<Ban>($this->transformer, $b, $this->network)), 'all', '', Shaper(0), ''));
     }
 }

@@ -1,0 +1,15 @@
+namespace Sediment::Types;
+
+/**
+ * The facts of the actors an answer shows, by actor id, as an action hands them to
+ * `ActorTransformer`.
+ */
+public class ActorFacts
+{
+    public map<int64, ActorFact> $of;
+
+    public constructor(map<int64, ActorFact> $of)
+    {
+        $this->of = $of;
+    }
+}

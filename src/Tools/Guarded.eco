@@ -2,9 +2,6 @@ namespace Sediment::Tools;
 
 use Sediment::Codec::Clock;
 
-
-
-
 /**
  * What the Guard tools share: times as people read them.
  */

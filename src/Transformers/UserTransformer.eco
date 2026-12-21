@@ -1,0 +1,50 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{User, UserMapping};
+use Sediment::Services::Directory;
+use Sediment::Types::Visible;
+
+/**
+ * A user as the API shows them: what `User` exposes (never the password hash), the services a
+ * reader is limited to by id and by name (none: every service), and on `/v1/me` the ids of the
+ * services they read (`visible`).
+ */
+#[atomic]
+public class UserTransformer : nexus::rest::Transformer<User>, UserMapping
+{
+    private Directory $directory;
+
+    public constructor(Directory $directory)
+    {
+        $this->directory = $directory;
+    }
+
+    public function transform(const User& $u, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        array<int64> $ids = $u->services();
+        array<string> $names = [];
+        foreach ($ids as $id) {
+            $s = guard $this->directory->byId($id) else {
+                continue;
+            };
+            $names[] = $s->name;
+        }
+        $item->ints('services', $ids, item: 'service');
+        $item->texts('service_names', $names, item: 'service');
+        Visible? $visible = $ctx->find<Visible>();
+        if ($visible != null) {
+            Visible $v = guard $visible;
+            $item->ints('visible', $v->ids, item: 'service');
+        }
+    }
+
+    /**
+     * `$u` as the answer to themselves, with the services they read: what `/v1/me` answers.
+     */
+    public function own(nexus::Payload& $payload, const User& $u, const array<int64>& $visible) : result<nexus::Response, nexus::Problem>
+    {
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<Visible>($ids: $visible);
+        return $this->createResponse($payload, $u, $ctx);
+    }
+}

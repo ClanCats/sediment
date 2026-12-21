@@ -1,14 +1,9 @@
 namespace Sediment::Actions::Services;
 
-use Sediment::Services::StatsService;
-use Sediment::Types::Volume;
-use Sediment::Types::Caller;
-use Sediment::Query::Render;
-use Sediment::Services::{Directory, Service};
+use Sediment::Services::{Directory, Service, StatsService};
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Types::{Caller, Volume, Volumes};
 
-/**
- * What one service has stored.
- */
 /**
  * `GET /v1/services`: the services this user sees, with what they sent and what it takes on
  * disk: events, raw bytes, stored bytes (every block byte, headers included), the ratio between
@@ -19,47 +14,22 @@ public class ListServices : nexus::Action
 {
     private Directory $directory;
     private StatsService $stats;
+    private ServiceTransformer $transformer;
 
-    public constructor(Directory $directory, StatsService $stats)
+    public constructor(Directory $directory, StatsService $stats, ServiceTransformer $transformer)
     {
         $this->directory = $directory;
         $this->stats = $stats;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ListServices::list($this->directory, $this->stats, $c);
-        return .ok(nexus::Response(json: json::object(['services' => $out])));
-    }
-
-    /**
-     * The services `$c` sees, with their volume and ratio; `/v1/services` and the MCP tool
-     * `list_services` answer it.
-     */
-    public static function list(Directory $directory, StatsService $stats, const Caller& $c) : result<json::Value, nexus::Problem>
-    {
-        array<Service> $all = try $directory->all();
-        map<int64, Volume> $volumes = try $stats->volumes();
-        json::Value $out = json::arr();
-        foreach ($all as const &$s) {
-            if (!$c->sees($s->id)) {
-                continue;
-            }
-            Volume $v = Volume($s->id);
-            if ($volumes->has($s->id)) {
-                $v = $volumes->get($s->id);
-            }
-            json::Value $o = $s->toJson();
-            $o['events'] = $v->events;
-            $o['raw_bytes'] = $v->raw;
-            $o['stored_bytes'] = $v->stored;
-            $o['blocks'] = $v->blocks;
-            $o['expired_bytes'] = $v->expired;
-            $o['ratio'] = Render::ratio($v->raw, $v->stored);
-            $o['last_event'] = Render::moment($v->last);
-            $out[] = $o;
-        }
-        return .ok($out);
+        array<Service> $seen = try $this->directory->seenBy($c);
+        map<int64, Volume> $volumes = try $this->stats->volumes();
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<Volumes>($of: $volumes);
+        return $this->transformer->createCollectionResponse($payload, $seen, nexus::rest::Meta(), $ctx);
     }
 }

@@ -38,6 +38,23 @@ public struct Caller
         return true;
     }
 
+    /**
+     * The services of `$asked` this user may read; every one they may read when none is asked for.
+     */
+    public const function among(const array<int64>& $asked) : array<int64>
+    {
+        if ($asked->empty()) {
+            return $this->visible;
+        }
+        array<int64> $out = [];
+        foreach ($asked as $s) {
+            if ($this->sees($s)) {
+                $out[] = $s;
+            }
+        }
+        return $out;
+    }
+
     public const function admin() : bool
     {
         return $this->user->admin();

@@ -1,11 +1,14 @@
 namespace Sediment::Tools;
 
 use Sediment::Services::StatsService;
-use Sediment::Actions::Services::ListServices;
 use Sediment::Types::Caller;
 use Sediment::Services::Directory;
 use Sediment::Shape::{Shaped, Shaper, Views};
 use Sediment::Inputs::ServicesArgs;
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::Services::Service;
+use Sediment::Types::{Volume, Volumes};
 
 /**
  * The services you may read, one table row each: name, retention_days (0: the server's default), quota_bytes_day (0: none), filter level, events stored, raw and stored bytes, the compression ratio, bytes expired by retention and the newest event's time. Service names are what the other tools take.
@@ -15,9 +18,13 @@ public class ListServicesTool : nexus::mcp::Tool
 {
     private Directory $directory;
     private StatsService $stats;
+    private ServiceTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Directory $directory, StatsService $stats)
+    public constructor(Directory $directory, StatsService $stats, ServiceTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->directory = $directory;
         $this->stats = $stats;
     }
@@ -25,7 +32,11 @@ public class ListServicesTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ServicesArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        $out = try ListServices::list($this->directory, $this->stats, $c);
+        array<Service> $seen = try $this->directory->seenBy($c);
+        map<int64, Volume> $volumes = try $this->stats->volumes();
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<Volumes>($of: $volumes);
+        json::Value $out = Documents::many<Service>($this->transformer, $seen, $this->network, $ctx);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['services' => $out])));
         }

@@ -75,7 +75,7 @@ test many_small_blocks_of_two_services_are_published_once_and_the_totals_match_t
     };
     $other = $w->app->api()->bearer($audit);
     int64 $billing = $w->send(Publish::batch(120, 'bill'))->get('last_seq')?->asInt() ?? 0;
-    int64 $audited = $other->post('/v1/ingest', json: Publish::batch(80, 'audit'))->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+    int64 $audited = $other->post('/v1/ingest', json: Publish::batch(80, 'audit'))->status(200)->document()->get('data')?->get('last_seq')?->asInt() ?? 0;
     expect($w->settle('billing', $billing))->yes();
     expect($w->settle('audit', $audited))->yes();
     expect($w->events()->asArray()?->count() ?? 0)->is(120 as usize);
@@ -83,7 +83,7 @@ test many_small_blocks_of_two_services_are_published_once_and_the_totals_match_t
     expect($t[0])->is($t[1]);
     expect($t[0]->empty())->no();
     // the admin statistics read the totals
-    json::Value $stats = $w->api->get('/v1/admin/stats')->status(200)->document();
+    json::Value $stats = $w->api->get('/v1/admin/stats')->status(200)->document()->get('data') ?? json::object();
     expect($stats->get('events')?->asInt() ?? 0)->is(200 as int64);
     expect(($stats->get('blocks')?->asInt() ?? 0) > 20)->yes();
     // and per codec, adding up to the same blocks
@@ -184,7 +184,7 @@ test column_blocks_bring_every_event_back_exactly_through_query_export_and_check
     // a search by text and by attribute reads the columns too
     ordered_map<string, string> $q = ['service' => 'billing', 'q' => 'in 17', 'limit' => '10'];
     json::Value $found = $w->api->get('/v1/events', query: $q)->status(200)->document();
-    expect(($found->get('events')?->asArray()?->count() ?? 0) >= 1)->yes();
+    expect(($found->get('data')?->asArray()?->count() ?? 0) >= 1)->yes();
     // and the export streams them all
     ordered_map<string, string> $all = ['service' => 'billing', 'format' => 'ndjson'];
     result<ecotest::http::Response, ecotest::http::TransportError> $answer = $w->api->get('/v1/export', query: $all)->status(200)->response;
@@ -289,7 +289,7 @@ test an_export_streams_two_interleaved_services_in_order_each_event_once
     int64 $k = 0;
     while ($k < 3) {
         $lastB = $w->send(Export::batch(400, $base + $k * 800000, 2000, 'bill'))->get('last_seq')?->asInt() ?? 0;
-        $lastA = $other->post('/v1/ingest', json: Export::batch(400, $base + $k * 800000 + 1000, 2000, 'audit'))->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+        $lastA = $other->post('/v1/ingest', json: Export::batch(400, $base + $k * 800000 + 1000, 2000, 'audit'))->status(200)->document()->get('data')?->get('last_seq')?->asInt() ?? 0;
         $k++;
     }
     expect($w->settle('billing', $lastB))->yes();

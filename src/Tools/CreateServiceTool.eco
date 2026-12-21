@@ -3,6 +3,8 @@ namespace Sediment::Tools;
 use Sediment::Types::ServiceSettings;
 use Sediment::Services::{Directory, Service};
 use Sediment::Inputs::NewService;
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Transformers::Documents;
 
 /**
  * Makes a service, optionally with its retention, daily quota, filter level and redaction rules; the server's defaults for what is left out. Admins only, and only when the person asks: a service is never deleted. Answers the service; create_ingest_token then gives its producer a token (it also makes a missing service on its own).
@@ -11,9 +13,13 @@ use Sediment::Inputs::NewService;
 public class CreateServiceTool : nexus::mcp::Tool
 {
     private Directory $directory;
+    private ServiceTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Directory $directory)
+    public constructor(Directory $directory, ServiceTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->directory = $directory;
     }
 
@@ -25,6 +31,6 @@ public class CreateServiceTool : nexus::mcp::Tool
                 else => .error($e),
             };
         };
-        return Manage::answer($this->directory, $s, "next: create_ingest_token with service={$s->name} gives its producer a token\n");
+        return Manage::answer(Documents::one<Service>($this->transformer, $s, $this->network), "next: create_ingest_token with service={$s->name} gives its producer a token\n");
     }
 }

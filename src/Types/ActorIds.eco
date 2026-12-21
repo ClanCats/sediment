@@ -1,0 +1,15 @@
+namespace Sediment::Types;
+
+/**
+ * The ids of the actors bans are for, by "kind\nvalue": a range, or an address Guard never saw, has
+ * none. What `BanTransformer` writes as `actor_id`.
+ */
+public class ActorIds
+{
+    public map<string, int64> $of;
+
+    public constructor(map<string, int64> $of)
+    {
+        $this->of = $of;
+    }
+}

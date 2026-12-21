@@ -3,6 +3,7 @@ namespace Sediment::Actions::Guard;
 use Sediment::Services::AllowService;
 use Sediment::DB::Model::Allowed;
 use Sediment::Inputs::NewAllowed;
+use Sediment::Transformers::AllowedTransformer;
 
 /**
  * `POST /v1/admin/guard/allow`: an actor, or for `ip` a range (the office, a search engine's
@@ -12,15 +13,17 @@ use Sediment::Inputs::NewAllowed;
 public class CreateAllowed : nexus::Action
 {
     private AllowService $allow;
+    private AllowedTransformer $transformer;
 
-    public constructor(AllowService $allow)
+    public constructor(AllowService $allow, AllowedTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->allow = $allow;
     }
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewAllowed> $in) : result<nexus::Response, nexus::Problem>
     {
         Allowed $a = try $this->allow->add($in->value->kind, $in->value->value, $in->value->note);
-        return .ok(nexus::Response(json: $a->toJson(), status: 201));
+        return $this->transformer->createResponse($payload, $a, status: 201);
     }
 }

@@ -1,0 +1,9 @@
+namespace Sediment::Types;
+
+/**
+ * What `/v1/health` says: that the server answers.
+ */
+public struct Alive
+{
+    public bool $ok = true;
+}

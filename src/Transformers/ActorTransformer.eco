@@ -1,0 +1,71 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Actor, ActorDay, ActorMapping, Ban, Strike};
+use Sediment::Services::Service;
+use Sediment::Types::{ActorDetail, ActorFact, ActorFacts, ActorRecord, BanStrikes};
+
+/**
+ * An actor as the API shows it: what `Actor` exposes, then what the action found out about it:
+ * whether it is banned now, its recent events and whether the allow list holds it. On its own page
+ * it carries its days (`daily`), the services it was seen in, its bans with their strikes, and the
+ * strikes of rules that only watch (`watched`).
+ */
+#[atomic]
+public class ActorTransformer : nexus::rest::Transformer<Actor>, ActorMapping
+{
+    public function extraIncludes() : array<string>
+    {
+        return ActorTransformer::whole();
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        return ActorTransformer::whole();
+    }
+
+    /**
+     * Everything an actor's page nests.
+     */
+    public static function whole() : array<string>
+    {
+        return ['daily', 'services', 'bans', 'bans.strikes', 'watched'];
+    }
+
+    public function transform(const Actor& $a, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        ActorFacts? $facts = $ctx->find<ActorFacts>();
+        if ($facts != null) {
+            ActorFacts $all = guard $facts;
+            ActorFact $f = ActorFact();
+            if ($all->of->has($a->id)) {
+                $f = $all->of->get($a->id);
+            }
+            $item->bool('banned', $f->banned);
+            $item->int('recent', $f->recent);
+            $item->bool('allowed', $f->allowed);
+        }
+        ActorRecord? $record = $ctx->find<ActorRecord>();
+        if ($record != null) {
+            ActorRecord $r = guard $record;
+            $item->includeCollection<ActorDay>('daily', $r->days);
+            $item->includeCollection<Service>('services', $r->services);
+            $item->includeCollection<Ban>('bans', $r->bans);
+            $item->includeCollection<Strike>('watched', $r->loose);
+        }
+    }
+
+    /**
+     * What the page of one actor hands its transformers: its facts, its days, services, bans with
+     * their strikes, and its loose strikes.
+     */
+    public static function detail(const ActorDetail& $d) : nexus::rest::TransformerContext
+    {
+        $ctx = nexus::rest::TransformerContext();
+        map<int64, ActorFact> $facts = map<int64, ActorFact>();
+        $facts[$d->actor->id] = $d->fact;
+        $ctx->set<ActorFacts>($of: $facts);
+        $ctx->set<ActorRecord>($days: $d->days, $services: $d->services, $bans: $d->bans, $loose: $d->loose);
+        $ctx->set<BanStrikes>($of: $d->strikes);
+        return $ctx;
+    }
+}

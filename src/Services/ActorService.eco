@@ -4,7 +4,7 @@ use Sediment::Codec::Clock;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, Strike, StrikeRepository, StrikeTable};
 use Sediment::Services::{Directory, Service};
 use Sediment::Services::BanService;
-use Sediment::Types::ActorFilter;
+use Sediment::Types::{ActorDetail, ActorFact, ActorFilter, ActorList};
 use Sediment::Guard::Actors;
 use Sediment::Guard::AllowList;
 use Sediment::Guard::AllowedEntry;
@@ -42,7 +42,7 @@ public class ActorService
      * The actors `$f` asks for, each with its events of the last `days` days (`recent`) and
      * whether it is banned now.
      */
-    public function list(const ActorFilter& $f) : result<json::Value, nexus::Problem>
+    public function list(const ActorFilter& $f) : result<ActorList, nexus::Problem>
     {
         string $since = Clock::day(Clock::now() - ($f->days - 1) * 86400000000000);
         array<Actor> $found = [];
@@ -77,7 +77,7 @@ public class ActorService
         }
         map<int64, int64> $recent = try $this->recent($since, $found);
         map<string, array<AllowedEntry>> $allowed = map<string, array<AllowedEntry>>();
-        json::Value $out = json::arr();
+        ActorList $out = ActorList($actors: $found);
         foreach ($found as const &$a) {
             if (!$allowed->has($a->kind)) {
                 $allowed[$a->kind] = $this->allow->of($a->kind);
@@ -87,9 +87,7 @@ public class ActorService
             if ($recent->has($a->id)) {
                 $n = $recent->get($a->id);
             }
-            json::Value $o = ActorService::json($a, $ban != null, $n);
-            $o['allowed'] = AllowList::within($allowed->get($a->kind), $a->kind, $a->value);
-            $out[] = $o;
+            $out->facts[$a->id] = ActorFact($ban != null, $n, AllowList::within($allowed->get($a->kind), $a->kind, $a->value));
         }
         return .ok($out);
     }
@@ -136,7 +134,7 @@ public class ActorService
     /**
      * Actor `$id` with everything Guard knows about it.
      */
-    public function one(int64 $id) : result<json::Value, nexus::Problem>
+    public function one(int64 $id) : result<ActorDetail, nexus::Problem>
     {
         Actor? $found = try $this->actors->find()->get($id);
         Actor $a = guard $found else {
@@ -144,11 +142,9 @@ public class ActorService
         };
         string $since = Clock::day(Clock::now() - (ActorService::DAYS - 1) * 86400000000000);
         array<ActorDay> $days = try $this->days->find()->where(ActorDayTable::$actorId == $id)->where(ActorDayTable::$day >= $since)->order(desc: ActorDayTable::$day)->order(asc: ActorDayTable::$serviceId)->get();
-        json::Value $daily = json::arr();
         array<int64> $seen = [];
         int64 $recent = 0;
         foreach ($days as const &$d) {
-            $daily[] = json::object(['day' => $d->day, 'service' => $this->directory->nameOf($d->serviceId), 'events' => $d->events, 'warnings' => $d->warnings]);
             $recent = $recent + $d->events;
             bool $known = false;
             foreach ($seen as $s) {
@@ -160,37 +156,30 @@ public class ActorService
                 $seen[] = $d->serviceId;
             }
         }
-        json::Value $services = json::arr();
+        array<Service> $services = [];
         foreach ($seen as $sid) {
             Service $s = guard $this->directory->byId($sid) else {
                 continue;
             };
-            $services[] = json::object(['name' => $s->name, 'attr' => $s->actorAttr]);
+            $services[] = $s;
         }
         Ban? $ban = try $this->bans->current($a->kind, $a->value);
-        json::Value $actor = ActorService::json($a, $ban != null, $recent);
-        $actor['allowed'] = $this->allow->holds($a->kind, $a->value);
-        json::Value $bans = json::arr();
-        json::Value $loose = json::arr();
-        array<Ban> $all = try $this->bans->of($a->kind, $a->value);
+        ActorDetail $out = ActorDetail($actor: $a, $fact: ActorFact($ban != null, $recent, $this->allow->holds($a->kind, $a->value)), $days: $days, $services: $services);
+        array<Ban> $bans = try $this->bans->of($a->kind, $a->value);
+        $out->bans = $bans;
         array<Strike> $strikes = try $this->strikes->find()->where(StrikeTable::$kind == $a->kind)->where(StrikeTable::$value == $a->value)->order(desc: StrikeTable::$at)->order(desc: StrikeTable::$id)->limit(500)->get();
-        foreach ($all as const &$b) {
-            json::Value $o = $b->toJson();
-            json::Value $own = json::arr();
-            foreach ($strikes as const &$s) {
-                if ($s->banId != null && ($s->banId ?? 0) == $b->id) {
-                    $own[] = $s->toJson();
-                }
-            }
-            $o['strikes'] = $own;
-            $bans[] = $o;
-        }
         foreach ($strikes as const &$s) {
             if ($s->banId == null) {
-                $loose[] = $s->toJson();
+                $out->loose[] = $s;
+                continue;
             }
+            int64 $owner = $s->banId ?? 0;
+            if (!$out->strikes->has($owner)) {
+                $out->strikes[$owner] = [];
+            }
+            $out->strikes->at($owner)[] = $s;
         }
-        return .ok(json::object(['actor' => $actor, 'daily' => $daily, 'services' => $services, 'bans' => $bans, 'strikes' => $loose]));
+        return .ok($out);
     }
 
     // the ids of the actors with the most events since `$since`, the most first
@@ -258,20 +247,5 @@ public class ActorService
     {
         string $plain = str::replace(str::replace(str::replace($text, '\\', '\\\\'), '%', '\\%'), '_', '\\_');
         return "%{$plain}%";
-    }
-
-    public static function json(const Actor& $a, bool $banned, int64 $recent) : json::Value
-    {
-        return json::object([
-            'id' => $a->id,
-            'kind' => $a->kind,
-            'value' => $a->value,
-            'first_seen' => $a->firstSeen,
-            'last_seen' => $a->lastSeen,
-            'events' => $a->events,
-            'strikes' => $a->strikes,
-            'banned' => $banned,
-            'recent' => $recent,
-        ]);
     }
 }

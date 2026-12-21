@@ -1,0 +1,59 @@
+namespace Sediment::Transformers;
+
+use Sediment::Query::Render;
+use Sediment::Services::Service;
+use Sediment::Types::{Volume, Volumes};
+
+/**
+ * A service as the API shows it: its settings and, when the action read them, what it holds:
+ * events, bytes raw and stored, blocks, bytes let go of, the ratio and its newest event.
+ */
+#[atomic]
+public class ServiceTransformer : nexus::rest::Transformer<Service>
+{
+    public function name() : string
+    {
+        return 'service';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const Service& $s, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $s->id);
+        $item->text('name', $s->name);
+        $item->int('retention_days', $s->retentionDays);
+        $item->int('quota_bytes_day', $s->quotaBytesDay);
+        $item->value('redact', json::parse($s->redact)->or(json::arr()));
+        $item->text('filter', $s->filter->name());
+        $item->text('actor_attr', $s->actorAttr);
+        $item->text('actor_kind', $s->actorKind);
+        $item->int('created_at', $s->createdAt);
+        Volumes? $volumes = $ctx->find<Volumes>();
+        if ($volumes == null) {
+            return;
+        }
+        Volumes $all = guard $volumes;
+        Volume $v = Volume($s->id);
+        if ($all->of->has($s->id)) {
+            $v = $all->of->get($s->id);
+        }
+        $item->int('events', $v->events);
+        $item->int('raw_bytes', $v->raw);
+        $item->int('stored_bytes', $v->stored);
+        $item->int('blocks', $v->blocks);
+        $item->int('expired_bytes', $v->expired);
+        $item->value('ratio', Render::ratio($v->raw, $v->stored));
+        $item->value('last_event', Render::moment($v->last));
+    }
+}

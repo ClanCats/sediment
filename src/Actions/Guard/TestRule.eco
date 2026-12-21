@@ -2,6 +2,8 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Inputs::RuleTrial;
 use Sediment::Services::RuleService;
+use Sediment::Transformers::TrialTransformer;
+use Sediment::Types::TrialResult;
 
 /**
  * `POST /v1/admin/guard/rules/test`: replays a rule over the events stored in the last `from`
@@ -13,15 +15,17 @@ use Sediment::Services::RuleService;
 public class TestRule : nexus::Action
 {
     private RuleService $rules;
+    private TrialTransformer $transformer;
 
-    public constructor(RuleService $rules)
+    public constructor(RuleService $rules, TrialTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->rules = $rules;
     }
 
     public function handle(nexus::Payload& $payload, nexus::Body<RuleTrial> $in) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try $this->rules->trial($in->value);
-        return .ok(nexus::Response(json: $out));
+        TrialResult $found = try $this->rules->trial($in->value);
+        return $this->transformer->createResponse($payload, $found);
     }
 }

@@ -1,0 +1,12 @@
+namespace Sediment::Types;
+
+/**
+ * What a list of actors says about one actor beyond its row: whether it is banned now, its events
+ * of the last days the list looked at, and whether the allow list holds it.
+ */
+public struct ActorFact
+{
+    public bool $banned = false;
+    public int64 $recent = 0;
+    public bool $allowed = false;
+}

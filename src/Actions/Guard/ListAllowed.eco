@@ -2,6 +2,7 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Services::AllowService;
 use Sediment::DB::Model::Allowed;
+use Sediment::Transformers::AllowedTransformer;
 
 /**
  * `GET /v1/admin/guard/allow`: the actors and ranges no rule bans.
@@ -10,19 +11,17 @@ use Sediment::DB::Model::Allowed;
 public class ListAllowed : nexus::Action
 {
     private AllowService $allow;
+    private AllowedTransformer $transformer;
 
-    public constructor(AllowService $allow)
+    public constructor(AllowService $allow, AllowedTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->allow = $allow;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         array<Allowed> $all = try $this->allow->all();
-        json::Value $out = json::arr();
-        foreach ($all as const &$a) {
-            $out[] = $a->toJson();
-        }
-        return .ok(nexus::Response(json: json::object(['allow' => $out])));
+        return $this->transformer->createCollectionResponse($payload, $all);
     }
 }

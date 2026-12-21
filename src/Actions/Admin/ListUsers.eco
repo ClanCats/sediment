@@ -1,53 +1,27 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Services::{Directory, Users};
 use Sediment::DB::Model::User;
+use Sediment::Services::Users;
+use Sediment::Transformers::UserTransformer;
 
 /**
- * Role and service names from an admin's request, checked.
- */
-internal struct Access
-{
-    /**
-     * A user as the admin pages show them: with the names of the services they are limited to.
-     */
-    public static function json(const User& $u, Directory $directory) : json::Value
-    {
-        json::Value $o = Users::json($u);
-        json::Value $names = json::arr();
-        foreach ($u->services() as $id) {
-            $s = guard $directory->byId($id) else {
-                continue;
-            };
-            $names[] = $s->name;
-        }
-        $o['service_names'] = $names;
-        return $o;
-    }
-}
-
-/**
- * `GET /v1/admin/users`.
+ * `GET /v1/admin/users`: every user, with the services a reader is limited to.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListUsers : nexus::Action
 {
     private Users $users;
-    private Directory $directory;
+    private UserTransformer $transformer;
 
-    public constructor(Users $users, Directory $directory)
+    public constructor(Users $users, UserTransformer $transformer)
     {
         $this->users = $users;
-        $this->directory = $directory;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         array<User> $all = try $this->users->all();
-        json::Value $out = json::arr();
-        foreach ($all as const &$u) {
-            $out[] = Access::json($u, $this->directory);
-        }
-        return .ok(nexus::Response(json: json::object(['users' => $out])));
+        return $this->transformer->createCollectionResponse($payload, $all);
     }
 }

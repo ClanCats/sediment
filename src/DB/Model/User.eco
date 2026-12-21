@@ -13,13 +13,18 @@ public class User : carbon::Model<User, UserRepository>
     public carbon::Link $link = .detached();
 
     #[carbon::key]
+    #[nexus::expose]
     public int64 $id = 0;
+    #[nexus::expose]
     public string $email;
+    #[nexus::sensitive]
     public string $pwHash;
     /**
      * `admin` or `reader`: see `role()`.
      */
+    #[nexus::expose]
     public string $role = 'reader';
+    #[nexus::expose]
     public int64 $createdAt = 0;
 
     /**

@@ -3,6 +3,7 @@ namespace Sediment::Actions::Guard;
 use Sediment::DB::Model::Rule;
 use Sediment::Inputs::RuleChanges;
 use Sediment::Services::RuleService;
+use Sediment::Transformers::RuleTransformer;
 
 /**
  * `PATCH /v1/admin/guard/rules/{id}`: only what is given changes. Bans it made keep their release
@@ -12,15 +13,17 @@ use Sediment::Services::RuleService;
 public class UpdateRule : nexus::Action
 {
     private RuleService $rules;
+    private RuleTransformer $transformer;
 
-    public constructor(RuleService $rules)
+    public constructor(RuleService $rules, RuleTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->rules = $rules;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<RuleChanges> $in) : result<nexus::Response, nexus::Problem>
     {
         Rule $r = try $this->rules->update($id, $in->value);
-        return .ok(nexus::Response(json: $r->toJson()));
+        return $this->transformer->createResponse($payload, $r);
     }
 }

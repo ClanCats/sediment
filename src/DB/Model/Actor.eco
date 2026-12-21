@@ -10,12 +10,19 @@ public class Actor : carbon::Model<Actor, ActorRepository>
     public carbon::Link $link = .detached();
 
     #[carbon::key]
+    #[nexus::expose]
     public int64 $id = 0;
+    #[nexus::expose]
     public string $kind;
+    #[nexus::expose]
     public string $value;
+    #[nexus::expose]
     public int64 $firstSeen;
+    #[nexus::expose]
     public int64 $lastSeen;
+    #[nexus::expose]
     public int64 $events = 0;
+    #[nexus::expose]
     public int64 $strikes = 0;
 
     public function link() : carbon::Link&

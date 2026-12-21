@@ -48,7 +48,7 @@ internal function stored(World $w, const string& $name, usize $n) : json::Value
     int32 $tries = 0;
     while ($tries < 1000) {
         json::Value $doc = $w->api->get('/v1/events', query: $q)->status(200)->document();
-        $events = $doc->get('events') ?? json::arr();
+        $events = $doc->get('data') ?? json::arr();
         if (($events->asArray()?->count() ?? 0) >= $n) {
             return $events;
         }

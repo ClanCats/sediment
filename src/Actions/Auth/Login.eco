@@ -2,6 +2,8 @@ namespace Sediment::Actions::Auth;
 
 use Sediment::Inputs::Credentials;
 use Sediment::Services::Users;
+use Sediment::Transformers::IssuedTokenTransformer;
+use Sediment::Types::IssuedToken;
 
 /**
  * `POST /v1/auth/login`: an email and a password for a browser token.
@@ -10,9 +12,11 @@ public class Login : nexus::Action
 {
     private Users $users;
     private nexus::auth::Tokens $tokens;
+    private IssuedTokenTransformer $transformer;
 
-    public constructor(Users $users, nexus::auth::Tokens $tokens)
+    public constructor(Users $users, nexus::auth::Tokens $tokens, IssuedTokenTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->users = $users;
         $this->tokens = $tokens;
     }
@@ -20,6 +24,6 @@ public class Login : nexus::Action
     public function handle(nexus::Payload& $payload, nexus::Body<Credentials> $in) : result<nexus::Response, nexus::Problem>
     {
         string $token = try $this->users->login($in->value->email, $in->value->password, $this->tokens);
-        return .ok(nexus::Response(json: json::object(['token' => $token])));
+        return $this->transformer->createResponse($payload, IssuedToken($token));
     }
 }

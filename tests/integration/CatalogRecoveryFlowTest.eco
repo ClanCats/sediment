@@ -131,7 +131,7 @@ internal struct Lost
         ordered_map<string, string> $q = ['service' => 'billing', 'order' => 'asc', 'limit' => '1000'];
         json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
         string $out = '';
-        foreach (($doc->get('events') ?? json::arr())->elements() as const &$e) {
+        foreach (($doc->get('data') ?? json::arr())->elements() as const &$e) {
             $out->append($e->get('message')?->asStr() ?? '?');
             $out->append(',');
         }
@@ -145,7 +145,7 @@ internal struct Lost
     {
         ordered_map<string, string> $q = ['service' => 'billing', 'trace' => 'req-1'];
         json::Value $doc = $api->get('/v1/events', query: $q)->status(200)->document();
-        return ((($doc->get('events') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
+        return ((($doc->get('data') ?? json::arr())->at(0) ?? json::object())->get('message')?->asStr() ?? '');
     }
 }
 

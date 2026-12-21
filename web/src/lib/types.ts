@@ -30,8 +30,9 @@ export type LogEvent = {
 /** A host (an events' `instance`) a service sent from, and when it last did. */
 export type Instance = { name: string; last_seen: string | null }
 
+/** One page of `/v1/events`: the events under `data`, what the search says about itself next to it. */
 export type EventPage = {
-  events: LogEvent[]
+  data: LogEvent[]
   next: string | null
   partial: boolean
   reason?: string
@@ -169,12 +170,12 @@ export type GuardActor = {
   allowed?: boolean
 }
 
-export type GuardActorDetail = {
-  actor: GuardActor
+/** One actor with its days, the services it was seen in, its bans with their strikes, and the strikes of rules that only watch. */
+export type GuardActorDetail = GuardActor & {
   daily: { day: string; service: string; events: number; warnings: number }[]
-  services: { name: string; attr: string }[]
+  services: Service[]
   bans: (GuardBan & { strikes: GuardStrike[] })[]
-  strikes: GuardStrike[]
+  watched: GuardStrike[]
 }
 
 export type GuardRule = {

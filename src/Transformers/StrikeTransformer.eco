@@ -1,0 +1,11 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Strike, StrikeMapping};
+
+/**
+ * A strike as the API shows it: what `Strike` exposes, the rule as it read then and the evidence.
+ */
+#[atomic]
+public class StrikeTransformer : nexus::rest::Transformer<Strike>, StrikeMapping
+{
+}

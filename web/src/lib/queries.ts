@@ -2,6 +2,11 @@
 
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, patch, post } from './api'
+
+/** What every answer but a page of events holds its model or list in. */
+type Data<T> = { data: T }
+
+const data = <T,>(p: Promise<Data<T>>) => p.then((r) => r.data)
 import type { EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, RedactRule, ServerStats, Service, Token, User } from './types'
 
 export const keys = {
@@ -23,9 +28,9 @@ export const keys = {
   listTokens: ['guard', 'tokens'] as const,
 }
 
-export const useMeQuery = (enabled: boolean) => useQuery({ queryKey: keys.me, queryFn: () => get<Me>('/v1/me'), enabled, retry: false })
+export const useMeQuery = (enabled: boolean) => useQuery({ queryKey: keys.me, queryFn: () => data(get<Data<Me>>('/v1/me')), enabled, retry: false })
 
-export const useServices = () => useQuery({ queryKey: keys.services, queryFn: () => get<{ services: Service[] }>('/v1/services').then((r) => r.services) })
+export const useServices = () => useQuery({ queryKey: keys.services, queryFn: () => data(get<Data<Service[]>>('/v1/services')) })
 
 /** The hosts `services` sent from (every service when empty), the most recently seen first. */
 export function useInstances(services: string[]) {
@@ -34,7 +39,7 @@ export function useInstances(services: string[]) {
     queryFn: () => {
       const p = new URLSearchParams()
       if (services.length) p.set('service', services.join(','))
-      return get<{ instances: Instance[] }>(`/v1/instances?${p}`).then((r) => r.instances)
+      return data(get<Data<Instance[]>>(`/v1/instances?${p}`))
     },
     staleTime: 60_000,
   })
@@ -59,10 +64,10 @@ export function useEvents(q: string, enabled = true) {
   })
 }
 
-export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: () => get<{ users: User[] }>('/v1/admin/users').then((r) => r.users) })
-export const useKeys = () => useQuery({ queryKey: keys.keys, queryFn: () => get<{ keys: Key[] }>('/v1/admin/keys').then((r) => r.keys) })
-export const useStats = () => useQuery({ queryKey: keys.stats, queryFn: () => get<ServerStats>('/v1/admin/stats'), refetchInterval: 5000 })
-export const useTokens = () => useQuery({ queryKey: keys.tokens, queryFn: () => get<{ tokens: Token[] }>('/v1/tokens').then((r) => r.tokens) })
+export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: () => data(get<Data<User[]>>('/v1/admin/users')) })
+export const useKeys = () => useQuery({ queryKey: keys.keys, queryFn: () => data(get<Data<Key[]>>('/v1/admin/keys')) })
+export const useStats = () => useQuery({ queryKey: keys.stats, queryFn: () => data(get<Data<ServerStats>>('/v1/admin/stats')), refetchInterval: 5000 })
+export const useTokens = () => useQuery({ queryKey: keys.tokens, queryFn: () => data(get<Data<Token[]>>('/v1/tokens')) })
 export const useGrants = () => useQuery({ queryKey: keys.grants, queryFn: () => get<{ items: Grant[] }>('/oauth/grants').then((r) => r.items) })
 
 function useInvalidate(...ks: readonly (readonly string[])[]) {
@@ -72,13 +77,13 @@ function useInvalidate(...ks: readonly (readonly string[])[]) {
 
 export function useCreateService() {
   const done = useInvalidate(keys.services)
-  return useMutation({ mutationFn: (name: string) => post<Service>('/v1/admin/services', { name }), onSuccess: done })
+  return useMutation({ mutationFn: (name: string) => data(post<Data<Service>>('/v1/admin/services', { name })), onSuccess: done })
 }
 
 export function useUpdateService() {
   const done = useInvalidate(keys.services)
   return useMutation({
-    mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel; actor_attr?: string; actor_kind?: string }) => patch<Service>(`/v1/admin/services/${encodeURIComponent(name)}`, body),
+    mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel; actor_attr?: string; actor_kind?: string }) => data(patch<Data<Service>>(`/v1/admin/services/${encodeURIComponent(name)}`, body)),
     onSuccess: done,
     // the dialog shows the error itself
     meta: { quiet: true },
@@ -87,12 +92,12 @@ export function useUpdateService() {
 
 export function useCreateUser() {
   const done = useInvalidate(keys.users)
-  return useMutation({ mutationFn: (body: { email: string; password: string; role: string; services: string[] }) => post<User>('/v1/admin/users', body), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (body: { email: string; password: string; role: string; services: string[] }) => data(post<Data<User>>('/v1/admin/users', body)), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useUpdateUser() {
   const done = useInvalidate(keys.users)
-  return useMutation({ mutationFn: ({ id, ...body }: { id: number; role?: string; services?: string[]; password?: string }) => patch<User>(`/v1/admin/users/${id}`, body), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: ({ id, ...body }: { id: number; role?: string; services?: string[]; password?: string }) => data(patch<Data<User>>(`/v1/admin/users/${id}`, body)), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useDeleteUser() {
@@ -102,7 +107,7 @@ export function useDeleteUser() {
 
 export function useCreateKey() {
   const done = useInvalidate(keys.keys, keys.services)
-  return useMutation({ mutationFn: (body: { service: string; name: string }) => post<{ token: string; service: string; name: string }>('/v1/admin/keys', body), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (body: { service: string; name: string }) => data(post<Data<{ token: string; service: string; name: string }>>('/v1/admin/keys', body)), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useRevokeKey() {
@@ -112,7 +117,7 @@ export function useRevokeKey() {
 
 export function useCreateToken() {
   const done = useInvalidate(keys.tokens)
-  return useMutation({ mutationFn: (name: string) => post<{ token: string; name: string }>('/v1/tokens', { name }), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (name: string) => data(post<Data<{ token: string; name: string }>>('/v1/tokens', { name })), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useRevokeToken() {
@@ -134,7 +139,7 @@ export const useBans = (state: string, q: string) =>
     queryFn: () => {
       const p = new URLSearchParams({ state, limit: '500' })
       if (q) p.set('q', q)
-      return get<{ bans: GuardBan[]; next: number | null }>(`/v1/admin/guard/bans?${p}`).then((r) => r.bans)
+      return data(get<Data<GuardBan[]>>(`/v1/admin/guard/bans?${p}`))
     },
     placeholderData: keepPreviousData,
     refetchInterval: 15_000,
@@ -147,25 +152,25 @@ export const useActors = (sort: string, q: string) =>
     queryFn: () => {
       const p = new URLSearchParams({ sort, limit: '200' })
       if (q) p.set('q', q)
-      return get<{ actors: GuardActor[] }>(`/v1/admin/guard/actors?${p}`).then((r) => r.actors)
+      return data(get<Data<GuardActor[]>>(`/v1/admin/guard/actors?${p}`))
     },
     placeholderData: keepPreviousData,
     refetchInterval: 15_000,
   })
 
-export const useActor = (id: number) => useQuery({ queryKey: keys.actor(id), queryFn: () => get<GuardActorDetail>(`/v1/admin/guard/actors/${id}`) })
-export const useRules = () => useQuery({ queryKey: keys.rules, queryFn: () => get<{ rules: GuardRule[] }>('/v1/admin/guard/rules').then((r) => r.rules) })
-export const useAllowed = () => useQuery({ queryKey: keys.allow, queryFn: () => get<{ allow: GuardAllowed[] }>('/v1/admin/guard/allow').then((r) => r.allow) })
-export const useListTokens = () => useQuery({ queryKey: keys.listTokens, queryFn: () => get<{ tokens: Token[] }>('/v1/admin/guard/tokens').then((r) => r.tokens) })
+export const useActor = (id: number) => useQuery({ queryKey: keys.actor(id), queryFn: () => data(get<Data<GuardActorDetail>>(`/v1/admin/guard/actors/${id}`)) })
+export const useRules = () => useQuery({ queryKey: keys.rules, queryFn: () => data(get<Data<GuardRule[]>>('/v1/admin/guard/rules')) })
+export const useAllowed = () => useQuery({ queryKey: keys.allow, queryFn: () => data(get<Data<GuardAllowed[]>>('/v1/admin/guard/allow')) })
+export const useListTokens = () => useQuery({ queryKey: keys.listTokens, queryFn: () => data(get<Data<Token[]>>('/v1/admin/guard/tokens')) })
 
 export function useBan() {
   const done = useInvalidate(keys.guard)
-  return useMutation({ mutationFn: (body: { kind: string; value: string; note: string; release_after?: string }) => post<GuardBan>('/v1/admin/guard/bans', body), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (body: { kind: string; value: string; note: string; release_after?: string }) => data(post<Data<GuardBan>>('/v1/admin/guard/bans', body)), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useRelease() {
   const done = useInvalidate(keys.guard)
-  return useMutation({ mutationFn: ({ id, note }: { id: number; note: string }) => post<GuardBan>(`/v1/admin/guard/bans/${id}/release`, { note }), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: ({ id, note }: { id: number; note: string }) => data(post<Data<GuardBan>>(`/v1/admin/guard/bans/${id}/release`, { note })), onSuccess: done, meta: { quiet: true } })
 }
 
 /** What a rule form sends: spans as text (`1d`, `never`). */
@@ -174,7 +179,7 @@ export type RuleBody = { name: string; when: string; within: string; unless: str
 export function useSaveRule() {
   const done = useInvalidate(keys.rules)
   return useMutation({
-    mutationFn: ({ id, ...body }: RuleBody & { id?: number }) => (id ? patch<GuardRule>(`/v1/admin/guard/rules/${id}`, body) : post<GuardRule>('/v1/admin/guard/rules', body)),
+    mutationFn: ({ id, ...body }: RuleBody & { id?: number }) => (id ? data(patch<Data<GuardRule>>(`/v1/admin/guard/rules/${id}`, body)) : data(post<Data<GuardRule>>('/v1/admin/guard/rules', body))),
     onSuccess: done,
     meta: { quiet: true },
   })
@@ -182,7 +187,7 @@ export function useSaveRule() {
 
 export function useToggleRule() {
   const done = useInvalidate(keys.rules)
-  return useMutation({ mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => patch<GuardRule>(`/v1/admin/guard/rules/${id}`, { enabled }), onSuccess: done })
+  return useMutation({ mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => data(patch<Data<GuardRule>>(`/v1/admin/guard/rules/${id}`, { enabled })), onSuccess: done })
 }
 
 export function useDeleteRule() {
@@ -191,12 +196,12 @@ export function useDeleteRule() {
 }
 
 export function useTrial() {
-  return useMutation({ mutationFn: (body: { when: string; within: string; unless: string; kind: string; services: string[]; from: string }) => post<GuardTrial>('/v1/admin/guard/rules/test', body), meta: { quiet: true } })
+  return useMutation({ mutationFn: (body: { when: string; within: string; unless: string; kind: string; services: string[]; from: string }) => data(post<Data<GuardTrial>>('/v1/admin/guard/rules/test', body)), meta: { quiet: true } })
 }
 
 export function useAllow() {
   const done = useInvalidate(keys.guard)
-  return useMutation({ mutationFn: (body: { kind: string; value: string; note: string }) => post<GuardAllowed>('/v1/admin/guard/allow', body), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (body: { kind: string; value: string; note: string }) => data(post<Data<GuardAllowed>>('/v1/admin/guard/allow', body)), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useDisallow() {
@@ -206,7 +211,7 @@ export function useDisallow() {
 
 export function useCreateListToken() {
   const done = useInvalidate(keys.listTokens)
-  return useMutation({ mutationFn: (name: string) => post<{ token: string; name: string }>('/v1/admin/guard/tokens', { name }), onSuccess: done, meta: { quiet: true } })
+  return useMutation({ mutationFn: (name: string) => data(post<Data<{ token: string; name: string }>>('/v1/admin/guard/tokens', { name })), onSuccess: done, meta: { quiet: true } })
 }
 
 export function useRevokeListToken() {

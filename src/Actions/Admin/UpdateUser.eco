@@ -2,8 +2,9 @@ namespace Sediment::Actions::Admin;
 
 use Sediment::Inputs::UserChange;
 use Sediment::Types::Caller;
-use Sediment::Services::{Directory, Users};
+use Sediment::Services::Users;
 use Sediment::DB::Model::User;
+use Sediment::Transformers::UserTransformer;
 
 /**
  * `PATCH /v1/admin/users/{id}`: role, services, password. An admin cannot take away their own
@@ -13,18 +14,18 @@ use Sediment::DB::Model::User;
 public class UpdateUser : nexus::Action
 {
     private Users $users;
-    private Directory $directory;
+    private UserTransformer $transformer;
 
-    public constructor(Users $users, Directory $directory)
+    public constructor(Users $users, UserTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->users = $users;
-        $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<UserChange> $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
         User $u = try $this->users->update($c->user, $id, $in->value);
-        return .ok(nexus::Response(json: Access::json($u, $this->directory)));
+        return $this->transformer->createResponse($payload, $u);
     }
 }

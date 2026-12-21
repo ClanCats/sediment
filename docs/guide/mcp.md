@@ -73,7 +73,7 @@ The assistant can choose what it sees with `fields`:
 - `fields=all` shows everything that is not empty.
 - `fields=?` lists the field names there are, with how many events fill each.
 
-`format=json` gives the whole answer as JSON, exactly as the [search API](./querying.md) answers it.
+`format=json` gives the whole answer as JSON, with the fields the [search API](./querying.md) answers, the events under `events`.
 
 ### Long messages
 

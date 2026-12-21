@@ -10,22 +10,7 @@ use Sediment::Query::Search;
 use Sediment::Services::{Directory, Keys, StatsService, Users};
 use Sediment::Tail::TailFeed;
 use Sediment::Tools::{BanActorTool, CreateIngestTokenTool, CreateServiceTool, GetActorTool, GetTraceTool, ListActorsTool, ListBansTool, ListGuardRulesTool, ListIngestTokensTool, ListServicesTool, ReleaseBanTool, RevokeIngestTokenTool, SearchLogsTool, ServiceStatsTool, TailRecentTool, TestGuardRuleTool, UpdateServiceTool};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+use Sediment::Transformers::{ActorTransformer, BanTransformer, EventTransformer, RuleTransformer, ServiceTransformer, TokenTransformer, TrialTransformer};
 
 /**
  * The logs as MCP tools at `/mcp`, for Claude and other assistants, behind the same users and
@@ -44,11 +29,11 @@ public class McpProvider : nexus::Provider
         $app->bind<AdminToolGate>(scoped: (Container $c) => AdminToolGate($c->get<nexus::auth::Guards>(), $c->get<nexus::mcp::Tools>(), $c->get<Users>()));
         $app->middleware<AdminToolGate>();
 
-        $app->bindTool<SearchLogsTool>((Container $c) => SearchLogsTool($c->get<Search>(), $c->get<Directory>()))
+        $app->bindTool<SearchLogsTool>((Container $c) => SearchLogsTool($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('search_logs', title: 'Search logs', readOnly: true);
-        $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>()))
+        $app->bindTool<GetTraceTool>((Container $c) => GetTraceTool($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('get_trace', title: 'Show a trace', readOnly: true);
-        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<StatsService>()))
+        $app->bindTool<ListServicesTool>((Container $c) => ListServicesTool($c->get<Directory>(), $c->get<StatsService>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_services', title: 'List services', readOnly: true);
         $app->bindTool<ServiceStatsTool>((Container $c) => ServiceStatsTool($c->get<Directory>(), $c->get<StatsService>()))
             ->offer('service_stats', title: 'Show a service\'s daily numbers', readOnly: true);
@@ -56,29 +41,29 @@ public class McpProvider : nexus::Provider
             ->offer('tail_recent', title: 'Show the newest events', readOnly: true);
 
         // admins only: RequireAdmin on each, and AdminToolGate keeps them out of others' lists
-        $app->bindTool<CreateServiceTool>((Container $c) => CreateServiceTool($c->get<Directory>()))
+        $app->bindTool<CreateServiceTool>((Container $c) => CreateServiceTool($c->get<Directory>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('create_service', title: 'Create a service', destructive: false);
-        $app->bindTool<UpdateServiceTool>((Container $c) => UpdateServiceTool($c->get<Directory>()))
+        $app->bindTool<UpdateServiceTool>((Container $c) => UpdateServiceTool($c->get<Directory>(), $c->get<ServiceTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('update_service', title: 'Change a service', destructive: false, idempotent: true);
-        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<Keys>(), $c->get<Directory>()))
+        $app->bindTool<ListIngestTokensTool>((Container $c) => ListIngestTokensTool($c->get<Keys>(), $c->get<Directory>(), $c->get<TokenTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_ingest_tokens', title: 'List ingest tokens', readOnly: true);
         $app->bindTool<CreateIngestTokenTool>((Container $c) => CreateIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
         $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
-        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>()))
+        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_bans', title: 'List Guard bans', readOnly: true);
-        $app->bindTool<ListActorsTool>((Container $c) => ListActorsTool($c->get<ActorService>()))
+        $app->bindTool<ListActorsTool>((Container $c) => ListActorsTool($c->get<ActorService>(), $c->get<ActorTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_actors', title: 'List Guard actors', readOnly: true);
-        $app->bindTool<GetActorTool>((Container $c) => GetActorTool($c->get<ActorService>()))
+        $app->bindTool<GetActorTool>((Container $c) => GetActorTool($c->get<ActorService>(), $c->get<ActorTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('get_actor', title: 'Show why an actor is banned', readOnly: true);
-        $app->bindTool<ListGuardRulesTool>((Container $c) => ListGuardRulesTool($c->get<RuleService>()))
+        $app->bindTool<ListGuardRulesTool>((Container $c) => ListGuardRulesTool($c->get<RuleService>(), $c->get<RuleTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_guard_rules', title: 'List Guard rules', readOnly: true);
-        $app->bindTool<TestGuardRuleTool>((Container $c) => TestGuardRuleTool($c->get<RuleService>()))
+        $app->bindTool<TestGuardRuleTool>((Container $c) => TestGuardRuleTool($c->get<RuleService>(), $c->get<TrialTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('test_guard_rule', title: 'Try a Guard rule on stored logs', readOnly: true);
-        $app->bindTool<BanActorTool>((Container $c) => BanActorTool($c->get<BanService>()))
+        $app->bindTool<BanActorTool>((Container $c) => BanActorTool($c->get<BanService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('ban_actor', title: 'Ban an actor', destructive: false);
-        $app->bindTool<ReleaseBanTool>((Container $c) => ReleaseBanTool($c->get<BanService>()))
+        $app->bindTool<ReleaseBanTool>((Container $c) => ReleaseBanTool($c->get<BanService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('release_ban', title: 'Release a ban', destructive: false, idempotent: true);
     }
 }

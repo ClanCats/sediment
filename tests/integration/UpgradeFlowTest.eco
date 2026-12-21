@@ -72,9 +72,9 @@ test an_old_catalogs_users_and_tokens_move_to_the_app_database
     string $token = Legacy::make($old->data);
     $w = World(reboot: $old);
     // the old token signs in as the old user, still limited to billing
-    json::Value $me = $w->app->api()->bearer($token)->get('/v1/me')->status(200)->json('id', 7)->json('email', 'old@example.com')->json('role', 'reader')->document();
+    json::Value $me = $w->app->api()->bearer($token)->get('/v1/me')->status(200)->json('data.id', 7)->json('data.email', 'old@example.com')->json('data.role', 'reader')->document()->get('data') ?? json::object();
     expect(($me->get('visible') ?? json::arr())->asArray()?->count() ?? 0)->is(1 as usize);
-    expect($w->app->api()->bearer($token)->get('/v1/services')->status(200)->document()->get('services')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->app->api()->bearer($token)->get('/v1/services')->status(200)->document()->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     // the catalog keeps the log store only
     Catalog $c = $w->app->kernel->services->get<Catalog>();
     array<sqlite::Value> $none = [];
@@ -86,6 +86,6 @@ test an_old_catalogs_users_and_tokens_move_to_the_app_database
     $w->stop();
     // a second boot finds nothing more to move and changes nothing
     $again = World(reboot: $w);
-    $again->app->api()->bearer($token)->get('/v1/me')->status(200)->json('id', 7);
+    $again->app->api()->bearer($token)->get('/v1/me')->status(200)->json('data.id', 7);
     $again->stop();
 }

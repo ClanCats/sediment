@@ -1,0 +1,19 @@
+namespace Sediment::Types;
+
+use Sediment::Guard::Verdict;
+
+/**
+ * What a rule trial found: the strikes it would have made, how many events and actors it read,
+ * how many allowed actors it skipped, why it stopped early (empty when it read everything), from
+ * when (unix nanoseconds), and what kept parts of the store from being read.
+ */
+public struct TrialResult
+{
+    public array<Verdict> $strikes = [];
+    public int64 $scanned = 0;
+    public int64 $actors = 0;
+    public int64 $allowed = 0;
+    public string $stopped = '';
+    public int64 $from = 0;
+    public array<string> $problems = [];
+}

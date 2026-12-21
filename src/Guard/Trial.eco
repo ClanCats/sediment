@@ -5,6 +5,7 @@ use Sediment::Codec::Clock;
 use Sediment::DB::Model::Rule;
 use Sediment::Query::{Hit, Query, Search};
 use Sediment::Services::{Directory, Service};
+use Sediment::Types::TrialResult;
 
 /**
  * One service a trial reads: its name and the attribute that names its actors.
@@ -21,7 +22,7 @@ internal struct Watched
  */
 internal class Found
 {
-    public json::Value $strikes = json::arr();
+    public array<Verdict> $strikes = [];
     public int64 $count = 0;
     public int64 $scanned = 0;
     public int64 $allowed = 0;
@@ -43,7 +44,7 @@ public struct Trial
     public const int64 EVENTS = 5000000;
     public const int64 SECONDS = 25;
 
-    public static function run(Search $search, Directory $directory, AllowList $allow, Rule $rule, int64 $back, int64 $limit, int64 $actors) : result<json::Value, nexus::Problem>
+    public static function run(Search $search, Directory $directory, AllowList $allow, Rule $rule, int64 $back, int64 $limit, int64 $actors) : result<TrialResult, nexus::Problem>
     {
         Compiled $c = guard RuleBook::compile($rule) else ($e) {
             return .error(RuleBook::problem($e));
@@ -101,7 +102,7 @@ public struct Trial
                 if ($s != null) {
                     Verdict $made = guard $s;
                     $found->count = $found->count + 1;
-                    $found->strikes[] = json::object(['kind' => $made->kind, 'value' => $made->value, 'at' => $made->at, 'evidence' => $made->evidence]);
+                    $found->strikes[] = $made;
                     if ($found->count >= $limit) {
                         $found->stopped = 'it found the most strikes asked for';
                         return false;
@@ -111,19 +112,6 @@ public struct Trial
             }
             return true;
         });
-        json::Value $problems = json::arr();
-        foreach ($errors as const &$e) {
-            $problems[] = $e;
-        }
-        return .ok(json::object([
-            'strikes' => $found->strikes,
-            'scanned' => $found->scanned,
-            'actors' => $found->actors->count() as int64,
-            'allowed' => $found->allowed,
-            'partial' => !$found->stopped->empty(),
-            'stopped' => $found->stopped,
-            'from' => Clock::format($q->from),
-            'problems' => $problems,
-        ]));
+        return .ok(TrialResult($strikes: $found->strikes, $scanned: $found->scanned, $actors: $found->actors->count() as int64, $allowed: $found->allowed, $stopped: $found->stopped, $from: $q->from, $problems: $errors));
     }
 }

@@ -1,0 +1,11 @@
+namespace Sediment::Types;
+
+/**
+ * A token just made, shown once: its text, its name and, for an ingest token, its service's name.
+ */
+public struct IssuedToken
+{
+    public string $token;
+    public string $name = '';
+    public string $service = '';
+}

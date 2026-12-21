@@ -18,7 +18,7 @@ export function GuardActor() {
   const actor = useActor(id)
   const [banning, setBanning] = useState(false)
   const [releasing, setReleasing] = useState<GuardBan | null>(null)
-  const value = actor.data?.actor.value ?? ''
+  const value = actor.data?.value ?? ''
   const active = actor.data?.bans.find((b) => b.state === 'active')
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -39,14 +39,14 @@ export function GuardActor() {
         {actor.isError && <Failure error={actor.error} retry={() => actor.refetch()} />}
         {actor.data && <Body detail={actor.data} />}
       </Page>
-      {banning && actor.data && <BanDialog value={value} kind={actor.data.actor.kind} onClose={() => setBanning(false)} />}
+      {banning && actor.data && <BanDialog value={value} kind={actor.data.kind} onClose={() => setBanning(false)} />}
       {releasing && <ReleaseDialog ban={releasing} onClose={() => setReleasing(null)} />}
     </div>
   )
 }
 
 function Body({ detail }: { detail: GuardActorDetail }) {
-  const a = detail.actor
+  const a = detail
   const active = detail.bans.find((b) => b.state === 'active')
   return (
     <>
@@ -65,10 +65,10 @@ function Body({ detail }: { detail: GuardActorDetail }) {
             {detail.services.map((s) => (
               <Link
                 key={s.name}
-                to={`/explore?${new URLSearchParams({ service: s.name, range: '30d', [`attr.${s.attr}`]: a.value })}`}
+                to={`/explore?${new URLSearchParams({ service: s.name, range: '30d', [`attr.${s.actor_attr}`]: a.value })}`}
                 className="inline-flex h-7 items-center gap-1.5 rounded-xs border border-border px-2 font-mono text-[12px] text-foreground hover:border-input hover:bg-accent"
               >
-                {s.name} <span className="text-faint">{s.attr}</span>
+                {s.name} <span className="text-faint">{s.actor_attr}</span>
                 <ArrowSquareOut size={12} className="text-faint" />
               </Link>
             ))}
@@ -81,10 +81,10 @@ function Body({ detail }: { detail: GuardActorDetail }) {
       <SettingRow title="Bans" help="Every ban it ever had, the newest first. A rule's ban runs until the actor has been quiet for the rule's release time; each strike starts that time again.">
         {detail.bans.length === 0 ? <p className="text-[12.5px] text-muted-foreground">Never banned.</p> : detail.bans.map((b) => <BanCard key={b.id} ban={b} />)}
       </SettingRow>
-      {detail.strikes.length > 0 && (
+      {detail.watched.length > 0 && (
         <SettingRow title="Watched" help="Strikes of rules that only watch: no ban came of them.">
           <div className="space-y-2">
-            {detail.strikes.map((s) => (
+            {detail.watched.map((s) => (
               <StrikeCard key={s.id} strike={s} />
             ))}
           </div>

@@ -4,6 +4,10 @@ use Sediment::Services::ActorService;
 
 use Sediment::Shape::Shaped;
 use Sediment::Inputs::ActorArgs;
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::DB::Model::Actor;
+use Sediment::Types::ActorDetail;
 
 /**
  * One actor (by `id`, or by `value` and `kind`) with everything Guard knows: its totals, events
@@ -16,9 +20,13 @@ use Sediment::Inputs::ActorArgs;
 public class GetActorTool : nexus::mcp::Tool
 {
     private ActorService $actors;
+    private ActorTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(ActorService $actors)
+    public constructor(ActorService $actors, ActorTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->actors = $actors;
     }
 
@@ -35,7 +43,8 @@ public class GetActorTool : nexus::mcp::Tool
             };
             $id = $known;
         }
-        json::Value $doc = try $this->actors->one($id);
+        ActorDetail $found = try $this->actors->one($id);
+        json::Value $doc = Documents::one<Actor>($this->transformer, $found->actor, $this->network, ActorTransformer::detail($found), ActorTransformer::whole());
         if (Shaped::wantsJson($in->format, '')) {
             return .ok(Shaped::json($doc));
         }
@@ -44,8 +53,8 @@ public class GetActorTool : nexus::mcp::Tool
         if ($services->count() > 0) {
             json::Value $first = $services[0];
             string $name = $first->get('name')?->asStr() ?? '';
-            string $attr = $first->get('attr')?->asStr() ?? '';
-            string $value = $doc->get('actor')?->get('value')?->asStr() ?? '';
+            string $attr = $first->get('actor_attr')?->asStr() ?? '';
+            string $value = $doc->get('value')?->asStr() ?? '';
             $notes = "its logs: search_logs service={$name} attrs \{\"{$attr}\": \"{$value}\"}\n";
         }
         return .ok(Shaped::whole(Guarded::dated($doc), $notes));

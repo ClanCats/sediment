@@ -14,6 +14,9 @@ use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Services::{Directory, StatsService, Users};
+use Sediment::Query::Hit;
+use Sediment::Types::InstanceSeen;
+use Sediment::Transformers::{EventTransformer, InstanceTransformer, IssuedTokenTransformer, ServiceTransformer, UserTransformer};
 
 /**
  * Signing in, and reading logs.
@@ -22,23 +25,25 @@ public class QueryProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
+        $app->bindTransformer<Hit, EventTransformer>(EventTransformer($app->get<Directory>()));
+        $app->bindTransformer<InstanceSeen, InstanceTransformer>();
         $app->bind<RequireUser>(scoped: (Container $c) => RequireUser($c->get<nexus::auth::Guards>(), $c->get<Users>(), $c->get<Directory>()));
         $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
         $app->bind<Search>(shared: function(Container $c) : Search {
             SedimentConfig $config = $c->get<SedimentConfig>();
             return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->threads(), $c->get<Readers>(), $c->get<Metrics>());
         });
-        $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>()))
+        $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>(), $c->get<IssuedTokenTransformer>()))
             ->route([.post], '/v1/auth/login');
-        $app->bindAction<Me>((Container $c) => Me())
+        $app->bindAction<Me>((Container $c) => Me($c->get<UserTransformer>()))
             ->route([.get], '/v1/me');
-        $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>()))
+        $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>()))
             ->route([.get], '/v1/events');
         $app->bindAction<Export>((Container $c) => Export($c->get<Search>(), $c->get<Directory>()))
             ->route([.get], '/v1/export');
-        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<StatsService>()))
+        $app->bindAction<ListServices>((Container $c) => ListServices($c->get<Directory>(), $c->get<StatsService>(), $c->get<ServiceTransformer>()))
             ->route([.get], '/v1/services');
-        $app->bindAction<ListInstances>((Container $c) => ListInstances($c->get<Directory>(), $c->get<StatsService>()))
+        $app->bindAction<ListInstances>((Container $c) => ListInstances($c->get<Directory>(), $c->get<StatsService>(), $c->get<InstanceTransformer>()))
             ->route([.get], '/v1/instances');
         $app->bindAction<Tail>((Container $c) => Tail($c->get<TailFeed>(), $c->get<Directory>()))
             ->route([.get], '/v1/tail');

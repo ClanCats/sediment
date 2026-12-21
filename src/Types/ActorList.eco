@@ -1,0 +1,12 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::Actor;
+
+/**
+ * The actors a filter found, in order, with their facts by id.
+ */
+public struct ActorList
+{
+    public array<Actor> $actors = [];
+    public map<int64, ActorFact> $facts = map<int64, ActorFact>();
+}

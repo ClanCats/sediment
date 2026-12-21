@@ -2,6 +2,7 @@ namespace Sediment::Actions::Ingest;
 
 use Sediment::Ingest::{Decode, IngestError, IngestService, Parsed};
 use Sediment::Middleware::Producer;
+use Sediment::Transformers::AcceptedTransformer;
 
 /**
  * `POST /v1/ingest`: a batch of events for the token's service. JSON (`{"producer", "batch",
@@ -16,9 +17,11 @@ use Sediment::Middleware::Producer;
 public class Ingest : nexus::Action
 {
     private IngestService $ingest;
+    private AcceptedTransformer $transformer;
 
-    public constructor(IngestService $ingest)
+    public constructor(IngestService $ingest, AcceptedTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->ingest = $ingest;
     }
 
@@ -32,7 +35,7 @@ public class Ingest : nexus::Action
         $a = guard $this->ingest->accept($who->service, mv $batch, $req->peer) else ($e) {
             return .ok(Ingest::refused($payload, $e));
         };
-        return .ok(nexus::Response(json: json::object(['accepted' => $a->count, 'first_seq' => $a->first as int64, 'last_seq' => $a->last as int64, 'duplicate' => $a->duplicate])));
+        return $this->transformer->createResponse($payload, $a);
     }
 
     // the problem a refusal is, with `Retry-After` where trying again later may work

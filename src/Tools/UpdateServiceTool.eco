@@ -4,6 +4,8 @@ use Sediment::Types::ServiceSettings;
 use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Inputs::ServiceChangeArgs;
+use Sediment::Transformers::ServiceTransformer;
+use Sediment::Transformers::Documents;
 
 /**
  * Changes a service's retention, daily quota, filter level or redaction rules; only what is given changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.
@@ -12,9 +14,13 @@ use Sediment::Inputs::ServiceChangeArgs;
 public class UpdateServiceTool : nexus::mcp::Tool
 {
     private Directory $directory;
+    private ServiceTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Directory $directory)
+    public constructor(Directory $directory, ServiceTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->directory = $directory;
     }
 
@@ -27,6 +33,6 @@ public class UpdateServiceTool : nexus::mcp::Tool
         }
         Service $known = try Manage::service($this->directory, $c, $in->name);
         Service $s = try $this->directory->change($known->name, $to);
-        return Manage::answer($this->directory, $s, '');
+        return Manage::answer(Documents::one<Service>($this->transformer, $s, $this->network), '');
     }
 }

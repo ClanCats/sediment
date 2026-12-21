@@ -3,9 +3,8 @@ namespace Sediment::Actions::Guard;
 use Sediment::Inputs::ActorListing;
 use Sediment::Types::ActorFilter;
 use Sediment::Services::ActorService;
-
-
-
+use Sediment::Transformers::ActorTransformer;
+use Sediment::Types::{ActorFacts, ActorList};
 
 /**
  * `GET /v1/admin/guard/actors?kind=ip&q=203.0&sort=last_seen|events|strikes|recent&days=1&limit=100`:
@@ -16,16 +15,20 @@ use Sediment::Services::ActorService;
 public class ListActors : nexus::Action
 {
     private ActorService $actors;
+    private ActorTransformer $transformer;
 
-    public constructor(ActorService $actors)
+    public constructor(ActorService $actors, ActorTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload, nexus::QueryOf<ActorListing> $q) : result<nexus::Response, nexus::Problem>
     {
         ActorFilter $f = ActorFilter($q->value->kind, $q->value->q, $q->value->sort, $q->value->days, $q->value->limit);
-        json::Value $out = try $this->actors->list($f);
-        return .ok(nexus::Response(json: json::object(['actors' => $out])));
+        ActorList $found = try $this->actors->list($f);
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<ActorFacts>($of: $found->facts);
+        return $this->transformer->createCollectionResponse($payload, $found->actors, nexus::rest::Meta(), $ctx);
     }
 }

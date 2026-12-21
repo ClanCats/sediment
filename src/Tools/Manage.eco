@@ -52,10 +52,10 @@ public struct Manage
     }
 
     /**
-     * Service `$s`, just written, as a write answers it.
+     * A service just written, as its transformer writes it, as a write answers it.
      */
-    public static function answer(Directory $directory, const Service& $s, const string& $notes) : result<nexus::Response, nexus::Problem>
+    public static function answer(const json::Value& $service, const string& $notes) : result<nexus::Response, nexus::Problem>
     {
-        return .ok(Shaped::one(Manage::dated($s->toJson()), Views::SERVICE_ONE, '', Shaper(0), $notes));
+        return .ok(Shaped::one(Manage::dated($service), Views::SERVICE_ONE, '', Shaper(0), $notes));
     }
 }

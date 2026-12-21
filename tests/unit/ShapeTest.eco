@@ -8,22 +8,6 @@ use ecotest::expect;
 use Sediment::Shape::{Fields, Shaper, Toon};
 use Sediment::Tools::{EventTable, ServiceNames};
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 internal function events() : json::Value
 {
     return json::parse('[{"seq":7,"t":"2026-12-01T10:00:00Z","ingest":"2026-12-01T10:00:00.2Z","service":"billing","severity":"error","instance":"web-1","trace":"r7","message":"charge failed","attrs":{"user":42,"path":"/pay now","ok":false}},{"seq":8,"t":"2026-12-01T10:00:01.5Z","ingest":"2026-12-01T10:00:01.6Z","service":"billing","severity":"error","trace":"r7","message":"retry","attrs":{}}]')->or(json::arr());

@@ -1,0 +1,46 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Ban, BanMapping, Strike};
+use Sediment::Types::{ActorIds, BanStrikes};
+
+/**
+ * A ban as the API shows it: what `Ban` exposes, the id of its actor when the action knows it
+ * (`actor_id`, null for a range or an address Guard never saw) and, on an actor's page, the strikes
+ * that made or extended it.
+ */
+#[atomic]
+public class BanTransformer : nexus::rest::Transformer<Ban>, BanMapping
+{
+    public function extraIncludes() : array<string>
+    {
+        return ['strikes'];
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        return ['strikes'];
+    }
+
+    public function transform(const Ban& $b, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        ActorIds? $ids = $ctx->find<ActorIds>();
+        if ($ids != null) {
+            ActorIds $known = guard $ids;
+            string $key = "{$b->kind}\n{$b->value}";
+            if ($known->of->has($key)) {
+                $item->int('actor_id', $known->of->get($key));
+            } else {
+                $item->nil('actor_id');
+            }
+        }
+        BanStrikes? $strikes = $ctx->find<BanStrikes>();
+        if ($strikes != null) {
+            BanStrikes $by = guard $strikes;
+            array<Strike> $own = [];
+            if ($by->of->has($b->id)) {
+                $own = $by->of->get($b->id);
+            }
+            $item->includeCollection<Strike>('strikes', $own);
+        }
+    }
+}

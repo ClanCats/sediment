@@ -1,0 +1,70 @@
+namespace Sediment::Services;
+
+use std::fs;
+use Sediment::Codec::Clock;
+use Sediment::Config::SedimentConfig;
+use Sediment::Lifecycle::{Compacted, Usage};
+use Sediment::Metrics::Metrics;
+use Sediment::Native::Space;
+use Sediment::Pipeline::Engine;
+use Sediment::Tail::TailFeed;
+use Sediment::Types::{ServerStatus, Tally, Volume};
+
+/**
+ * The server's own state, gathered from the engine, the catalog's totals, the tails and the line
+ * intake: what `/v1/admin/stats` shows.
+ */
+public class StatusService
+{
+    private Engine $engine;
+    private StatsService $stats;
+    private TailFeed $tail;
+    private Metrics $metrics;
+    private SedimentConfig $config;
+
+    public constructor(Engine $engine, StatsService $stats, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    {
+        $this->engine = $engine;
+        $this->stats = $stats;
+        $this->tail = $tail;
+        $this->metrics = $metrics;
+        $this->config = $config;
+    }
+
+    public function now() : result<ServerStatus, nexus::Problem>
+    {
+        Usage $u = $this->engine->pressure()->usage();
+        ServerStatus $s = ServerStatus($usage: $u);
+        $s->running = $this->engine->running();
+        $s->fault = $this->engine->fault()->tripped();
+        $s->journalQueue = $this->engine->journal()?->depth() ?? 0;
+        Volume $total = try $this->stats->total();
+        array<Tally> $codecs = try $this->stats->codecs();
+        // what was let go of in the last 30 days, by why
+        array<Tally> $expired = try $this->stats->expired(Clock::now() / 1000000000 - 30 * 86400);
+        $s->total = $total;
+        $s->codecs = $codecs;
+        $s->expired = $expired;
+        array<Tally> $segments = try $this->stats->segments();
+        foreach ($segments as const &$g) {
+            if ($g->label == 'open' || $g->label == 'sealed') {
+                $s->segments = $s->segments + $g->count;
+            } else if ($g->label == 'damaged') {
+                $s->damaged = $g->count;
+            }
+        }
+        $s->diskState = "{$this->engine->pressure()->fill()}";
+        match (Space::of(fs::path($this->config->data))) {
+            .ok($sp) => {
+                $s->space = $sp;
+            },
+            .error($e) => {
+                $s->spaceError = "{$e}";
+            },
+        }
+        $s->compaction = $this->engine->compactor()?->last();
+        $s->tails = $this->tail->count();
+        $s->intake = $this->metrics->intake();
+        return .ok($s);
+    }
+}

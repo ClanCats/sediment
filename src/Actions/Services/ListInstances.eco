@@ -1,10 +1,9 @@
 namespace Sediment::Actions::Services;
 
-use Sediment::Types::InstanceSeen;
-use Sediment::Services::StatsService;
-use Sediment::Types::Caller;
-use Sediment::Query::{Params, Render};
-use Sediment::Services::Directory;
+use Sediment::Query::Params;
+use Sediment::Services::{Directory, StatsService};
+use Sediment::Transformers::InstanceTransformer;
+use Sediment::Types::{Caller, InstanceSeen};
 
 /**
  * `GET /v1/instances?service=a,b`: the instances (hosts) the given services sent from, or every
@@ -16,32 +15,20 @@ public class ListInstances : nexus::Action
 {
     private Directory $directory;
     private StatsService $stats;
+    private InstanceTransformer $transformer;
 
-    public constructor(Directory $directory, StatsService $stats)
+    public constructor(Directory $directory, StatsService $stats, InstanceTransformer $transformer)
     {
         $this->directory = $directory;
         $this->stats = $stats;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
         $q = try Params::query($payload->request->query, $this->directory);
-        array<int64> $wanted = [];
-        if ($q->services->empty()) {
-            $wanted = $c->visible;
-        } else {
-            foreach ($q->services as $s) {
-                if ($c->sees($s)) {
-                    $wanted[] = $s;
-                }
-            }
-        }
-        json::Value $out = json::arr();
-        array<InstanceSeen> $rows8 = try $this->stats->instances($wanted);
-        foreach ($rows8 as const &$i) {
-            $out[] = json::object(['name' => $i->name, 'last_seen' => Render::moment($i->last * 1000000000)]);
-        }
-        return .ok(nexus::Response(json: json::object(['instances' => $out])));
+        array<InstanceSeen> $found = try $this->stats->instances($c->among($q->services));
+        return $this->transformer->createCollectionResponse($payload, $found);
     }
 }

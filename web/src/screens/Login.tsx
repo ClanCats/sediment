@@ -20,7 +20,7 @@ export function Login({ onIn }: { onIn: () => void }) {
     setBusy(true)
     setError('')
     try {
-      const r = await post<{ token: string }>('/v1/auth/login', { email, password })
+      const r = await post<{ data: { token: string } }>('/v1/auth/login', { email, password }).then((r) => r.data)
       setToken(r.token)
       // the card shuts before the app comes up
       setLeaving(true)

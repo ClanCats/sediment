@@ -4,6 +4,7 @@ use Sediment::Services::Service;
 use Sediment::Types::ServiceSettings;
 use Sediment::Inputs::NewService;
 use Sediment::Services::Directory;
+use Sediment::Transformers::ServiceTransformer;
 
 /**
  * `POST /v1/admin/services`: makes a service (an ingest token for an unknown one makes it too).
@@ -12,15 +13,17 @@ use Sediment::Services::Directory;
 public class CreateService : nexus::Action
 {
     private Directory $directory;
+    private ServiceTransformer $transformer;
 
-    public constructor(Directory $directory)
+    public constructor(Directory $directory, ServiceTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->directory = $directory;
     }
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewService> $in) : result<nexus::Response, nexus::Problem>
     {
         Service $s = try $this->directory->create($in->value->name, ServiceSettings($in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind));
-        return .ok(nexus::Response(json: $s->toJson(), status: 201));
+        return $this->transformer->createResponse($payload, $s, status: 201);
     }
 }

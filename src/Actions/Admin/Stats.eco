@@ -1,17 +1,8 @@
 namespace Sediment::Actions::Admin;
 
-use std::fs;
-use Sediment::Codec::Clock;
-use Sediment::Config::SedimentConfig;
-use Sediment::Intake::IntakeStats;
-use Sediment::Metrics::Metrics;
-use Sediment::Lifecycle::{Compacted, Usage};
-use Sediment::Native::Space;
-use Sediment::Pipeline::Engine;
-use Sediment::Query::Render;
-use Sediment::Services::StatsService;
-use Sediment::Tail::TailFeed;
-use Sediment::Types::{Tally, Volume};
+use Sediment::Services::StatusService;
+use Sediment::Transformers::StatusTransformer;
+use Sediment::Types::ServerStatus;
 
 /**
  * `GET /v1/admin/stats`: the server's own state: whether the write path runs, the journal's
@@ -20,110 +11,18 @@ use Sediment::Types::{Tally, Volume};
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class Stats : nexus::Action
 {
-    private Engine $engine;
-    private StatsService $stats;
-    private TailFeed $tail;
-    private Metrics $metrics;
-    private SedimentConfig $config;
+    private StatusService $status;
+    private StatusTransformer $transformer;
 
-    public constructor(Engine $engine, StatsService $stats, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    public constructor(StatusService $status, StatusTransformer $transformer)
     {
-        $this->metrics = $metrics;
-        $this->engine = $engine;
-        $this->stats = $stats;
-        $this->tail = $tail;
-        $this->config = $config;
+        $this->status = $status;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $o = json::object();
-        $o['running'] = $this->engine->running();
-        $o['fault'] = $this->engine->fault()->tripped();
-        $o['journal_queue'] = $this->engine->journal()?->depth() ?? 0;
-        $o['journal_queue_limit'] = $this->config->journalQueue;
-        Volume $t = try $this->stats->total();
-        $o['blocks'] = $t->blocks;
-        $o['events'] = $t->events;
-        $o['raw_bytes'] = $t->raw;
-        $o['stored_bytes'] = $t->stored;
-        $o['ratio'] = Render::ratio($t->raw, $t->stored);
-        $o['published_seq'] = $t->lastSeq;
-        // how each codec does: its share of the blocks and its ratio
-        json::Value $codecs = json::arr();
-        array<Tally> $rows1 = try $this->stats->codecs();
-        foreach ($rows1 as const &$c) {
-            $codecs[] = json::object(['codec' => str::int($c->label) ?? 0, 'blocks' => $c->count, 'raw_bytes' => $c->raw, 'stored_bytes' => $c->stored, 'ratio' => Render::ratio($c->raw, $c->stored)]);
-        }
-        $o['codecs'] = $codecs;
-        // what was let go of in the last 30 days, by why
-        json::Value $expired = json::arr();
-        array<Tally> $rows2 = try $this->stats->expired(Clock::now() / 1000000000 - 30 * 86400);
-        foreach ($rows2 as const &$e) {
-            $expired[] = json::object(['reason' => $e->label, 'segments' => $e->count, 'events' => $e->events, 'stored_bytes' => $e->stored]);
-        }
-        $o['expired_30d'] = $expired;
-        int64 $segments = 0;
-        int64 $damaged = 0;
-        array<Tally> $rows3 = try $this->stats->segments();
-        foreach ($rows3 as const &$g) {
-            if ($g->label == 'open' || $g->label == 'sealed') {
-                $segments = $segments + $g->count;
-            } else if ($g->label == 'damaged') {
-                $damaged = $g->count;
-            }
-        }
-        $o['segments'] = $segments;
-        $o['damaged_segments'] = $damaged;
-        // what the disk guard last saw: sediment's own bytes against DISK_BUDGET, or the file
-        // system's, and what it did about it
-        Usage $u = $this->engine->pressure()->usage();
-        $o['disk_state'] = "{$this->engine->pressure()->fill()}";
-        $o['disk_used'] = $u->used;
-        $o['disk_limit'] = $u->total;
-        $o['disk_budget'] = $this->config->diskBudget;
-        $o['high_water'] = $this->config->highWater;
-        $o['critical'] = $this->config->critical;
-        $data = fs::path($this->config->data);
-        match (Space::of($data)) {
-            .ok($sp) => {
-                $o['disk_free'] = $sp->free;
-                $o['disk_total'] = $sp->total;
-            },
-            .error($e) => {
-                $o['disk_error'] = "{$e}";
-            },
-        }
-        // what the last compaction did, this run
-        Compacted? $last = $this->engine->compactor()?->last();
-        if ($last != null) {
-            Compacted $c = guard $last;
-            $o['compaction'] = json::object(['at' => $c->at, 'service' => $c->service, 'segments' => $c->from->count() as int64, 'blocks_in' => $c->blocksIn, 'blocks_out' => $c->blocksOut, 'bytes_in' => $c->bytesIn, 'bytes_out' => $c->bytesOut]);
-        }
-        $o['tails'] = $this->tail->count();
-        // the line intake's counters, when it runs
-        IntakeStats? $intake = $this->metrics->intake();
-        if ($intake != null) {
-            IntakeStats $i = guard $intake;
-            $o['intake'] = json::object(['connections' => $i->connections, 'open' => $i->open, 'lines' => $i->lines, 'stored' => $i->stored, 'bad_token' => $i->badToken, 'too_long' => $i->tooLong, 'failed' => $i->failed, 'refused' => $i->refused]);
-        }
-        json::Value $settings = json::object();
-        $settings['data'] = $this->config->data;
-        $settings['block_bytes'] = $this->config->blockBytes;
-        $settings['flush_age_ms'] = $this->config->flushAge->as_millis() as int64;
-        $settings['level'] = $this->config->level;
-        $settings['compact_level'] = $this->config->compactLevel;
-        $settings['compact_block_bytes'] = $this->config->compactBlockBytes;
-        $settings['compact_at'] = $this->config->compactAt;
-        $settings['retention_days'] = $this->config->retentionDays;
-        $settings['max_event'] = $this->config->maxEvent;
-        $settings['max_batch'] = $this->config->maxBatch;
-        $settings['tail_bytes'] = $this->config->tailBytes;
-        $settings['guard_flush_ms'] = $this->config->guardFlush->as_millis() as int64;
-        $settings['guard_queue'] = $this->config->guardQueue;
-        $settings['guard_actors'] = $this->config->guardActors;
-        $settings['guard_keep_days'] = $this->config->guardKeepDays;
-        $o['settings'] = $settings;
-        return .ok(nexus::Response(json: $o));
+        ServerStatus $now = try $this->status->now();
+        return $this->transformer->createResponse($payload, $now);
     }
 }

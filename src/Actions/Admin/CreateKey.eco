@@ -2,6 +2,8 @@ namespace Sediment::Actions::Admin;
 
 use Sediment::Inputs::NewKey;
 use Sediment::Services::Keys;
+use Sediment::Transformers::IssuedTokenTransformer;
+use Sediment::Types::IssuedToken;
 
 /**
  * `POST /v1/admin/keys`: a new ingest token for a service (made when it does not exist). The
@@ -11,9 +13,11 @@ use Sediment::Services::Keys;
 public class CreateKey : nexus::Action
 {
     private Keys $keys;
+    private IssuedTokenTransformer $transformer;
 
-    public constructor(Keys $keys)
+    public constructor(Keys $keys, IssuedTokenTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->keys = $keys;
     }
 
@@ -21,6 +25,6 @@ public class CreateKey : nexus::Action
     {
         string $name = Keys::named($in->value->service, $in->value->name);
         string $token = try $this->keys->issue($in->value->service, $name);
-        return .ok(nexus::Response(json: json::object(['token' => $token, 'service' => $in->value->service, 'name' => $name]), status: 201));
+        return $this->transformer->createResponse($payload, IssuedToken($token, $name, $in->value->service), status: 201);
     }
 }

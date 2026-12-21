@@ -1,43 +1,26 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Auth::Subject;
-use Sediment::Services::{Directory, Keys};
+use Sediment::Services::Keys;
+use Sediment::Transformers::TokenTransformer;
 
 /**
- * `GET /v1/admin/keys`: every ingest token, with its service.
+ * `GET /v1/admin/keys`: every ingest token, newest first, with its service.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListKeys : nexus::Action
 {
     private Keys $keys;
-    private Directory $directory;
+    private TokenTransformer $transformer;
 
-    public constructor(Keys $keys, Directory $directory)
+    public constructor(Keys $keys, TokenTransformer $transformer)
     {
         $this->keys = $keys;
-        $this->directory = $directory;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try ListKeys::all($this->keys, $this->directory, 0);
-        return .ok(nexus::Response(json: json::object(['keys' => $out])));
-    }
-
-    /**
-     * Every ingest token, newest first, with its service's name; only service `$service`'s unless
-     * it is 0. What `GET /v1/admin/keys` and the MCP tool `list_ingest_tokens` answer.
-     */
-    public static function all(Keys $keys, Directory $directory, int64 $service) : result<json::Value, nexus::Problem>
-    {
-        array<nexus::auth::StoredToken> $all = try $keys->list($service);
-        json::Value $out = json::arr();
-        foreach ($all as const &$t) {
-            int64 $sid = Subject::parse($t->subject)->service() ?? 0;
-            json::Value $o = TokenJson::of($t);
-            $o['service'] = $directory->nameOf($sid);
-            $out[] = $o;
-        }
-        return .ok($out);
+        array<nexus::auth::StoredToken> $all = try $this->keys->list(0);
+        return $this->transformer->createCollectionResponse($payload, $all);
     }
 }

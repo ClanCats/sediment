@@ -2,11 +2,7 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Guard::{Actors, Listed};
 
-
 use Sediment::Services::BlocklistService;
-
-
-
 
 use Sediment::Metrics::Metrics;
 

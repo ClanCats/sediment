@@ -66,7 +66,7 @@ curl -X POST https://logs.example.com/v1/auth/login \
 ```
 
 ```json
-{"token": "sed_..."}
+{"data": {"token": "sed_..."}}
 ```
 
 A wrong email and a wrong password get the same answer, so the login does not reveal who has an account.
@@ -88,7 +88,7 @@ curl https://logs.example.com/v1/me -H "Authorization: Bearer $USER_TOKEN"
 ```
 
 ```json
-{"id": 1, "email": "you@example.com", "role": "admin", "services": [], "created_at": 1797521617, "visible": [1]}
+{"data": {"id": 1, "email": "you@example.com", "role": "admin", "created_at": 1797521617, "services": [], "service_names": [], "visible": [1]}}
 ```
 
 ### List tokens

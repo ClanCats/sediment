@@ -1,14 +1,16 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Guard::ListBans;
 use Sediment::Types::BanFilter;
-
 
 use Sediment::Services::ActorService;
 
 use Sediment::Services::BanService;
 use Sediment::Shape::{Shaped, Shaper, Views};
 use Sediment::Inputs::BansArgs;
+use Sediment::Transformers::BanTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::DB::Model::Ban;
+use Sediment::Types::ActorIds;
 
 /**
  * Guard's bans, newest first, one table row each: what is banned (an actor such as an IP address,
@@ -21,9 +23,13 @@ public class ListBansTool : nexus::mcp::Tool
 {
     private BanService $bans;
     private ActorService $actors;
+    private BanTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(BanService $bans, ActorService $actors)
+    public constructor(BanService $bans, ActorService $actors, BanTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->bans = $bans;
         $this->actors = $actors;
     }
@@ -31,18 +37,22 @@ public class ListBansTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, BansArgs $in) : result<nexus::Response, nexus::Problem>
     {
         BanFilter $f = BanFilter($in->state, $in->kind, $in->q, $in->before, $in->limit);
-        json::Value $page = try ListBans::page($this->bans, $this->actors, $f);
+        array<Ban> $found = try $this->bans->list($f);
+        map<string, int64> $ids = try $this->actors->ids($found);
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<ActorIds>($of: $ids);
+        json::Value $rows = Documents::many<Ban>($this->transformer, $found, $this->network, $ctx);
+        json::Value $next = BanService::next($found, $f);
         if (Shaped::wantsJson($in->format, $in->fields)) {
-            return .ok(Shaped::json($page));
+            return .ok(Shaped::json(json::object(['bans' => $rows, 'next' => $next])));
         }
-        json::Value $rows = $page->get('bans') ?? json::arr();
         string $notes = '';
         if ($rows->count() == 0) {
             $notes = "no bans here\n";
         }
-        int64? $next = $page->get('next')?->asInt();
-        if ($next != null) {
-            int64 $n = guard $next;
+        int64? $before = $next->asInt();
+        if ($before != null) {
+            int64 $n = guard $before;
             $notes->append("next: before={$n}\n");
         }
         array<string> $hoist = ['kind', 'state', 'source'];

@@ -25,7 +25,10 @@ curl "https://logs.example.com/v1/events?service=billing&sev=error&from=1h" \
 
 ```json
 {
-  "events": [
+  "next": null,
+  "partial": false,
+  "stats": {"candidates": 12, "skipped": 9, "opened": 3, "scanned_bytes": 4113202},
+  "data": [
     {
       "seq": 1201,
       "t": "2026-12-16T10:00:00.123Z",
@@ -38,14 +41,11 @@ curl "https://logs.example.com/v1/events?service=billing&sev=error&from=1h" \
       "message": "payment declined",
       "attrs": {"order": 58397, "code": "card_declined"}
     }
-  ],
-  "next": null,
-  "partial": false,
-  "stats": {"candidates": 12, "skipped": 9, "opened": 3, "scanned_bytes": 4113202}
+  ]
 }
 ```
 
-Events come newest first. Each one always has `seq` (its place in sediment's order of arrival), `t` and `t_ns` (when it happened), `ingest` (when sediment accepted it), `service`, `severity`, `message` and `attrs`. `level`, `instance`, `stream` and `trace` appear when they are set. `level` is only there when the sender used a level word sediment does not know, such as `audit`; the event is then searched as `info`, and `level` keeps the original word.
+Like every answer of the API, the events are under `data`; what the page says about the search comes before it. Events come newest first. Each one always has `seq` (its place in sediment's order of arrival), `t` and `t_ns` (when it happened), `ingest` (when sediment accepted it), `service`, `severity`, `message` and `attrs`. `level`, `instance`, `stream` and `trace` appear when they are set. `level` is only there when the sender used a level word sediment does not know, such as `audit`; the event is then searched as `info`, and `level` keeps the original word.
 
 `stats` tells you how much work the search took: how many blocks were in the time range (`candidates`), how many the Bloom filters ruled out (`skipped`), and how many were actually opened. We'll see why that matters [below](#writing-fast-queries).
 
@@ -135,7 +135,7 @@ curl "https://logs.example.com/v1/instances?service=billing" -H "Authorization: 
 ```
 
 ```json
-{"instances":[{"name":"web-1","last_seen":"2026-12-16T10:00:00Z"},{"name":"web-2","last_seen":"2026-12-16T09:58:12Z"}]}
+{"data":[{"name":"web-1","last_seen":"2026-12-16T10:00:00Z"},{"name":"web-2","last_seen":"2026-12-16T09:58:12Z"}]}
 ```
 
 ## Paging through results
@@ -241,5 +241,5 @@ curl https://logs.example.com/v1/services -H "Authorization: Bearer $USER_TOKEN"
 ```
 
 ```json
-{"services":[{"id":1,"name":"billing","retention_days":0,"quota_bytes_day":0,"redact":[],"filter":"quick","created_at":1797415200,"events":48210,"raw_bytes":612368384,"stored_bytes":5537792,"blocks":152,"expired_bytes":0,"ratio":110.58,"last_event":"2026-12-16T10:00:00.123Z"}]}
+{"data":[{"id":1,"name":"billing","retention_days":0,"quota_bytes_day":0,"redact":[],"filter":"quick","actor_attr":"","actor_kind":"ip","created_at":1797415200,"events":48210,"raw_bytes":612368384,"stored_bytes":5537792,"blocks":152,"expired_bytes":0,"ratio":110.58,"last_event":"2026-12-16T10:00:00.123Z"}]}
 ```

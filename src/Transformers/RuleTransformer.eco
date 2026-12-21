@@ -1,0 +1,12 @@
+namespace Sediment::Transformers;
+
+use Sediment::DB::Model::{Rule, RuleMapping};
+
+/**
+ * A Guard rule as the API shows it: what `Rule` exposes, its expression as `when`, its window as
+ * `within` and its exception as `unless`.
+ */
+#[atomic]
+public class RuleTransformer : nexus::rest::Transformer<Rule>, RuleMapping
+{
+}

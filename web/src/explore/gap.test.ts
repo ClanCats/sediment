@@ -30,7 +30,7 @@ describe('a tail gap', () => {
       const from = Number(p.get('cursor') ?? 0)
       const events = stored.slice(from, from + Number(p.get('limit')))
       const next = from + events.length < stored.length ? String(from + events.length) : null
-      return { events, next, partial: false, stats: { candidates: 0, opened: 0, scanned_bytes: 0 } }
+      return { data: events, next, partial: false, stats: { candidates: 0, opened: 0, scanned_bytes: 0 } }
     }
     const got = await fillGap(page, 'service=billing&sev=warn', { after: 100, floor: 900 }, [ev(100, NOW - 600_000 + 99)], 5000, NOW)
     expect(got).toHaveLength(1100)
@@ -45,7 +45,7 @@ describe('a tail gap', () => {
   })
 
   it('stops at its limit', async () => {
-    const page = async (): Promise<EventPage> => ({ events: Array.from({ length: 500 }, (_, i) => ev(1000 + i, NOW)), next: 'more', partial: false, stats: { candidates: 0, opened: 0, scanned_bytes: 0 } })
+    const page = async (): Promise<EventPage> => ({ data: Array.from({ length: 500 }, (_, i) => ev(1000 + i, NOW)), next: 'more', partial: false, stats: { candidates: 0, opened: 0, scanned_bytes: 0 } })
     const got = await fillGap(page, '', { after: 1, floor: 2 }, [], 800, NOW)
     expect(got).toHaveLength(800)
   })

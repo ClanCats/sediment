@@ -273,24 +273,6 @@ public class Users
         return .ok($t->text());
     }
 
-    /**
-     * The JSON of `$u`. Until the transformers take over.
-     */
-    public static function json(const User& $u) : json::Value
-    {
-        json::Value $services = json::arr();
-        foreach ($u->services() as $s) {
-            $services[] = $s;
-        }
-        return json::object([
-            'id' => $u->id,
-            'email' => $u->email,
-            'role' => $u->role,
-            'services' => $services,
-            'created_at' => $u->createdAt,
-        ]);
-    }
-
     // the ids of the services named `$names`
     private function ids(const array<string>& $names) : result<array<int64>, nexus::Problem>
     {

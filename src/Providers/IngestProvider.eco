@@ -4,6 +4,8 @@ use container::Container;
 use Sediment::Actions::Ingest::Ingest;
 use Sediment::Ingest::IngestService;
 use Sediment::Middleware::RequireProducer;
+use Sediment::Ingest::Accepted;
+use Sediment::Transformers::AcceptedTransformer;
 
 /**
  * Where producers send logs.
@@ -12,8 +14,9 @@ public class IngestProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
+        $app->bindTransformer<Accepted, AcceptedTransformer>();
         $app->bind<RequireProducer>(shared: (Container $c) => RequireProducer($c->get<nexus::auth::Guards>()));
-        $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>()))
+        $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>(), $c->get<AcceptedTransformer>()))
             ->route([.post], '/v1/ingest');
     }
 }

@@ -5,6 +5,7 @@ use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 use Sediment::Guard::{AllowList, Changes, RuleBook, Spans, Trial};
 use Sediment::Inputs::{NewRule, RuleChanges, RuleTrial};
 use Sediment::Query::{Params, Search};
+use Sediment::Types::TrialResult;
 
 /**
  * Keeping rules: each is compiled before it is kept, so one that does not compile is refused with
@@ -126,7 +127,7 @@ public class RuleService
      * Replays the rule `$in` describes over the events stored in its last `from` (at most 30d),
      * oldest first, as Guard would judge them. Nothing is kept and nobody is banned.
      */
-    public function trial(const RuleTrial& $in) : result<json::Value, nexus::Problem>
+    public function trial(const RuleTrial& $in) : result<TrialResult, nexus::Problem>
     {
         int64 $within = try RuleService::window($in->within);
         int64 $back = guard Params::span($in->from) else {

@@ -1,11 +1,12 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Admin::ListKeys;
 use Sediment::Services::Keys;
 use Sediment::Types::Caller;
 use Sediment::Services::{Directory, Service};
 use Sediment::Shape::{Shaped, Shaper, Views};
 use Sediment::Inputs::TokensArgs;
+use Sediment::Transformers::TokenTransformer;
+use Sediment::Transformers::Documents;
 
 /**
  * Every ingest token, newest first, one table row each: its id, name, service and when it was made. Never a token's text, which is shown once when it is made. Admins only.
@@ -15,9 +16,13 @@ public class ListIngestTokensTool : nexus::mcp::Tool
 {
     private Keys $keys;
     private Directory $directory;
+    private TokenTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Keys $keys, Directory $directory)
+    public constructor(Keys $keys, Directory $directory, TokenTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->keys = $keys;
         $this->directory = $directory;
     }
@@ -30,7 +35,8 @@ public class ListIngestTokensTool : nexus::mcp::Tool
             Service $s = try Manage::service($this->directory, $c, $in->service);
             $service = $s->id;
         }
-        json::Value $rows = try ListKeys::all($this->keys, $this->directory, $service);
+        array<nexus::auth::StoredToken> $all = try $this->keys->list($service);
+        json::Value $rows = Documents::many<nexus::auth::StoredToken>($this->transformer, $all, $this->network);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['keys' => $rows])));
         }

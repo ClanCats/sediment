@@ -4,6 +4,7 @@ use Sediment::Services::BanService;
 use Sediment::DB::Model::Ban;
 use Sediment::Inputs::BanRelease;
 use Sediment::Types::Caller;
+use Sediment::Transformers::BanTransformer;
 
 /**
  * `POST /v1/admin/guard/bans/{id}/release`: releases a ban by hand. It stays in the actor's
@@ -13,9 +14,11 @@ use Sediment::Types::Caller;
 public class ReleaseBan : nexus::Action
 {
     private BanService $bans;
+    private BanTransformer $transformer;
 
-    public constructor(BanService $bans)
+    public constructor(BanService $bans, BanTransformer $transformer)
     {
+        $this->transformer = $transformer;
         $this->bans = $bans;
     }
 
@@ -23,6 +26,6 @@ public class ReleaseBan : nexus::Action
     {
         $c = try $payload->state<Caller>();
         Ban $b = try $this->bans->release($c->user, $id, $in->value->note);
-        return .ok(nexus::Response(json: $b->toJson()));
+        return $this->transformer->createResponse($payload, $b);
     }
 }

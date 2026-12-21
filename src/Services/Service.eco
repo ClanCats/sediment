@@ -44,19 +44,4 @@ public struct Service
      * actors, so an address seen by nginx and by the app is one actor.
      */
     public string $actorKind = 'ip';
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'name' => $this->name,
-            'retention_days' => $this->retentionDays,
-            'quota_bytes_day' => $this->quotaBytesDay,
-            'redact' => json::parse($this->redact)->or(json::arr()),
-            'filter' => $this->filter->name(),
-            'actor_attr' => $this->actorAttr,
-            'actor_kind' => $this->actorKind,
-            'created_at' => $this->createdAt,
-        ]);
-    }
 }

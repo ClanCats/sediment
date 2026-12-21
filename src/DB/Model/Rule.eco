@@ -12,20 +12,33 @@ public class Rule : carbon::Model<Rule, RuleRepository>
     public carbon::Link $link = .detached();
 
     #[carbon::key]
+    #[nexus::expose]
     public int64 $id = 0;
+    #[nexus::expose]
     public string $name;
+    #[nexus::expose: { key: 'when' }]
     public string $expr;
+    #[nexus::expose: { key: 'within' }]
     public int64 $withinSecs = 0;
+    #[nexus::expose: { key: 'unless' }]
     public string $unlessExpr = '';
+    #[nexus::expose]
     public string $kind = 'ip';
 
     #[carbon::codec: 'csv']
+    #[nexus::expose]
     public array<string> $services = [];
+    #[nexus::expose]
     public string $mode = 'ban';
+    #[nexus::expose]
     public int64? $releaseAfter = null;
+    #[nexus::expose]
     public bool $enabled = true;
+    #[nexus::expose]
     public string $note = '';
+    #[nexus::expose]
     public int64 $createdAt = 0;
+    #[nexus::expose]
     public int64 $updatedAt = 0;
 
     public function link() : carbon::Link&
@@ -50,28 +63,5 @@ public class Rule : carbon::Model<Rule, RuleRepository>
             }
         }
         return false;
-    }
-
-    public const function toJson() : json::Value
-    {
-        json::Value $names = json::arr();
-        foreach ($this->services as const &$s) {
-            $names[] = $s;
-        }
-        return json::object([
-            'id' => $this->id,
-            'name' => $this->name,
-            'when' => $this->expr,
-            'within' => $this->withinSecs,
-            'unless' => $this->unlessExpr,
-            'kind' => $this->kind,
-            'services' => $names,
-            'mode' => $this->mode,
-            'release_after' => Json::num($this->releaseAfter),
-            'enabled' => $this->enabled,
-            'note' => $this->note,
-            'created_at' => $this->createdAt,
-            'updated_at' => $this->updatedAt,
-        ]);
     }
 }

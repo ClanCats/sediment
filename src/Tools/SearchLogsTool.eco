@@ -1,11 +1,11 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Query::Events;
 use Sediment::Types::Caller;
 use Sediment::Query::{Params, Query, Search};
 use Sediment::Services::Directory;
 use Sediment::Shape::Shaped;
 use Sediment::Inputs::SearchArgs;
+use Sediment::Transformers::EventTransformer;
 
 /**
  * Searches stored logs by service, instance (host), time, severity, trace, attributes and a substring, newest first. Answers a table of events (time, sev, service, instance, trace, message, attrs as `k=v`; a value every event shares is written once above it), then `next: cursor=…` for the following page and `partial:` with a reason when a budget stopped the scan early. Narrow time windows answer fastest; events show up here a few seconds after they are sent (tail_recent shows the newest ones at once).
@@ -15,9 +15,13 @@ public class SearchLogsTool : nexus::mcp::Tool
 {
     private Search $search;
     private Directory $directory;
+    private EventTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(Search $search, Directory $directory)
+    public constructor(Search $search, Directory $directory, EventTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->search = $search;
         $this->directory = $directory;
     }
@@ -51,10 +55,10 @@ public class SearchLogsTool : nexus::mcp::Tool
         }
         int64 $limit = Params::clamp($in->limit, 1, 500);
         $p->add('limit', "{$limit}");
-        return SearchLogsTool::run($p, $this->search, $this->directory, $c, $in->full, $in->fields, $in->format);
+        return SearchLogsTool::run($p, $this->search, $this->directory, $this->transformer, $this->network, $c, $in->full, $in->fields, $in->format);
     }
 
-    public static function run(const nexus::Query& $p, Search $search, Directory $directory, const Caller& $c, bool $full, const string& $fields, const string& $format) : result<nexus::Response, nexus::Problem>
+    public static function run(const nexus::Query& $p, Search $search, Directory $directory, EventTransformer $events, nexus::rest::TransformerNetwork $network, const Caller& $c, bool $full, const string& $fields, const string& $format) : result<nexus::Response, nexus::Problem>
     {
         try ServiceNames::check($directory, $c, $p->get('service') ?? '');
         $q = try Params::query($p, $directory);
@@ -62,7 +66,7 @@ public class SearchLogsTool : nexus::mcp::Tool
             return .error(.forbidden('you may not read one of these services; list_services names the ones you may'));
         }
         $page = try $search->run($q, $c->visible);
-        json::Value $doc = Events::page($page, $directory);
+        json::Value $doc = $events->document($page, $network);
         if (!Shaped::wantsJson($format, $fields)) {
             string $notes = EventTable::notes($doc);
             if ($page->hits->empty() && $doc->get('next')?->asStr() == null) {

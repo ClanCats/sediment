@@ -1,0 +1,14 @@
+namespace Sediment::Types;
+
+/**
+ * What each service holds, by service id, as an action hands it to `ServiceTransformer`.
+ */
+public class Volumes
+{
+    public map<int64, Volume> $of;
+
+    public constructor(map<int64, Volume> $of)
+    {
+        $this->of = $of;
+    }
+}

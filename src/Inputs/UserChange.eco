@@ -12,7 +12,6 @@ public struct UserChange
     #[nexus::rule: { check: 'Sediment::Rules::KnownServices' }]
     public array<string>? $services = null;
 
-
     #[nexus::rule: { max: 200 }]
     public string? $password = null;
 }

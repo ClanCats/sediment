@@ -9,25 +9,19 @@ public class Allowed : carbon::Model<Allowed, AllowedRepository>
     public carbon::Link $link = .detached();
 
     #[carbon::key]
+    #[nexus::expose]
     public int64 $id = 0;
+    #[nexus::expose]
     public string $kind;
+    #[nexus::expose]
     public string $value;
+    #[nexus::expose]
     public string $note = '';
+    #[nexus::expose]
     public int64 $createdAt = 0;
 
     public function link() : carbon::Link&
     {
         return $this->link;
-    }
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'kind' => $this->kind,
-            'value' => $this->value,
-            'note' => $this->note,
-            'created_at' => $this->createdAt,
-        ]);
     }
 }

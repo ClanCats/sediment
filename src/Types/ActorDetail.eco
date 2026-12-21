@@ -1,0 +1,20 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::{Actor, ActorDay, Ban, Strike};
+use Sediment::Services::Service;
+
+/**
+ * One actor with everything Guard knows about it: its facts, its days, the services it was seen in,
+ * every ban it had with the strikes that made each (`strikes`, by ban id), and the strikes of
+ * rules that only watch (`loose`).
+ */
+public struct ActorDetail
+{
+    public Actor $actor;
+    public ActorFact $fact;
+    public array<ActorDay> $days = [];
+    public array<Service> $services = [];
+    public array<Ban> $bans = [];
+    public map<int64, array<Strike>> $strikes = map<int64, array<Strike>>();
+    public array<Strike> $loose = [];
+}

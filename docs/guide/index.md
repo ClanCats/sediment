@@ -89,7 +89,7 @@ curl -X POST localhost:3290/v1/ingest \
 sediment answers once both events are safely on disk:
 
 ```json
-{"accepted":2,"first_seq":1,"last_seq":2,"duplicate":false}
+{"data":{"accepted":2,"first_seq":1,"last_seq":2,"duplicate":false}}
 ```
 
 So, what are `producer` and `batch` for? They make retries safe. Run the exact same command again and you will see `"duplicate":true`: sediment recognised the batch and stored nothing new. Your senders may therefore retry a failed request as often as they like without ever doubling a line. [The ingest protocol](./sending.md) explains every field.
@@ -111,7 +111,7 @@ curl -X POST localhost:3290/v1/auth/login \
 ```
 
 ```json
-{"token":"sed_807e7d3e6f36_9d3dbc..."}
+{"data":{"token":"sed_807e7d3e6f36_9d3dbc..."}}
 ```
 
 ```bash
@@ -127,7 +127,9 @@ curl "localhost:3290/v1/events?service=billing&attr.order=58397&sev=warn" \
 
 ```json
 {
-  "events": [
+  "next": null,
+  "partial": false,
+  "data": [
     {
       "seq": 1,
       "t": "2026-12-17T15:33:38.631718Z",
@@ -138,9 +140,7 @@ curl "localhost:3290/v1/events?service=billing&attr.order=58397&sev=warn" \
       "message": "payment declined",
       "attrs": {"order": 58397, "code": "card_declined"}
     }
-  ],
-  "next": null,
-  "partial": false
+  ]
 }
 ```
 

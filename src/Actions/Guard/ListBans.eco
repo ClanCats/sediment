@@ -1,12 +1,10 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Inputs::BanListing;
-use Sediment::Types::BanFilter;
-use Sediment::Services::ActorService;
-
-
-use Sediment::Services::BanService;
 use Sediment::DB::Model::Ban;
+use Sediment::Inputs::BanListing;
+use Sediment::Services::{ActorService, BanService};
+use Sediment::Transformers::BanTransformer;
+use Sediment::Types::{ActorIds, BanFilter};
 
 /**
  * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
@@ -17,43 +15,24 @@ public class ListBans : nexus::Action
 {
     private BanService $bans;
     private ActorService $actors;
+    private BanTransformer $transformer;
 
-    public constructor(BanService $bans, ActorService $actors)
+    public constructor(BanService $bans, ActorService $actors, BanTransformer $transformer)
     {
         $this->bans = $bans;
         $this->actors = $actors;
+        $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload, nexus::QueryOf<BanListing> $q) : result<nexus::Response, nexus::Problem>
     {
         BanFilter $f = BanFilter($q->value->state, $q->value->kind, $q->value->q, $q->value->before, $q->value->limit);
-        json::Value $out = try ListBans::page($this->bans, $this->actors, $f);
-        return .ok(nexus::Response(json: $out));
-    }
-
-    /**
-     * One page of bans as `{"bans": [...], "next": <id>|null}`, each with the id of its actor
-     * (`actor_id`, null for a range or an address Guard never saw).
-     */
-    public static function page(BanService $bans, ActorService $actors, const BanFilter& $f) : result<json::Value, nexus::Problem>
-    {
-        array<Ban> $found = try $bans->list($f);
-        map<string, int64> $ids = try $actors->ids($found);
-        json::Value $list = json::arr();
-        foreach ($found as const &$b) {
-            json::Value $o = $b->toJson();
-            string $key = "{$b->kind}\n{$b->value}";
-            if ($ids->has($key)) {
-                $o['actor_id'] = $ids->get($key);
-            } else {
-                $o['actor_id'] = json::Value::nil();
-            }
-            $list[] = $o;
-        }
-        json::Value $next = json::Value::nil();
-        if (($found->count() as int64) == $f->limit && !$found->empty()) {
-            $next = json::Value::int($found[$found->count() - 1]->id);
-        }
-        return .ok(json::object(['bans' => $list, 'next' => $next]));
+        array<Ban> $found = try $this->bans->list($f);
+        map<string, int64> $ids = try $this->actors->ids($found);
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<ActorIds>($of: $ids);
+        $meta = nexus::rest::Meta();
+        $meta->with('next', BanService::next($found, $f));
+        return $this->transformer->createCollectionResponse($payload, $found, $meta, $ctx);
     }
 }

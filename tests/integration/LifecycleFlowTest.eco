@@ -66,7 +66,7 @@ internal struct Life
         int64 $seq = 0;
         int64 $i = 0;
         while ($i < $n) {
-            $seq = $api->post('/v1/ingest', json: "{\"events\":[{\"msg\":\"{$service} {$i}\"}]}")->status(200)->document()->get('last_seq')?->asInt() ?? 0;
+            $seq = $api->post('/v1/ingest', json: "{\"events\":[{\"msg\":\"{$service} {$i}\"}]}")->status(200)->document()->get('data')?->get('last_seq')?->asInt() ?? 0;
             expect($w->settle($service, $seq))->yes();
             $i++;
         }
@@ -246,7 +246,7 @@ test at_the_critical_mark_ingestion_answers_503_until_the_disk_is_under_it_again
     $w = World();
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(96, 100));
     expect($w->ingest->post('/v1/ingest', json: '{"events":[{"msg":"no room"}]}')->status(503)->header('Retry-After', '30')->document()->get('detail')?->asStr() ?? '')->is('the disk is full; retry later');
-    expect($w->api->get('/v1/admin/stats')->status(200)->document()->get('disk_state')?->asStr() ?? '')->is('full');
+    expect($w->api->get('/v1/admin/stats')->status(200)->document()->get('data')?->get('disk_state')?->asStr() ?? '')->is('full');
     Life::keeper($w)->guard(Sediment::Lifecycle::Usage(10, 100));
     $w->send('{"events":[{"msg":"room again"}]}');
     $w->stop();
@@ -354,9 +354,9 @@ test sealed_segments_are_compacted_into_one_column_block_at_the_compaction_level
     expect(Life::count($w, 'SELECT SUM(blocks) FROM codec_totals'))->is(Life::count($w, 'SELECT COUNT(*) FROM blocks'));
     // the trace and attribute filters still find the event in its new block
     ordered_map<string, string> $t = ['service' => 'billing', 'trace' => 'req-c'];
-    expect($w->api->get('/v1/events', query: $t)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->api->get('/v1/events', query: $t)->status(200)->document()->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     ordered_map<string, string> $a = ['service' => 'billing', 'attr.order' => '7'];
-    expect($w->api->get('/v1/events', query: $a)->status(200)->document()->get('events')?->asArray()?->count() ?? 0)->is(1 as usize);
+    expect($w->api->get('/v1/events', query: $a)->status(200)->document()->get('data')?->asArray()?->count() ?? 0)->is(1 as usize);
     // what it wrote is settled
     expect(Compaction::compactor($w)->run() == null)->yes();
     Life::keeper($w)->sweep();

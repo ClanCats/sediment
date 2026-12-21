@@ -1,6 +1,6 @@
 namespace Sediment::Services;
 
-use Sediment::Types::ServiceSettings;
+use Sediment::Types::{Caller, ServiceSettings};
 use Sediment::Ingest::Redactor;
 use Sediment::Guard::Actors;
 use std::fs;
@@ -168,6 +168,21 @@ public class Directory
         }
         array<sqlite::Value> $args = [.int($id)];
         return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind FROM services WHERE id = ?', $args);
+    }
+
+    /**
+     * The services `$c` may read, by name.
+     */
+    public function seenBy(const Caller& $c) : result<array<Service>, nexus::Problem>
+    {
+        array<Service> $all = try $this->all();
+        array<Service> $out = [];
+        foreach ($all as const &$s) {
+            if ($c->sees($s->id)) {
+                $out[] = $s;
+            }
+        }
+        return .ok($out);
     }
 
     /**

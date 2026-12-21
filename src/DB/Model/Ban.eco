@@ -16,41 +16,57 @@ public class Ban : carbon::Model<Ban, BanRepository>
     public carbon::Link $link = .detached();
 
     #[carbon::key]
+    #[nexus::expose]
     public int64 $id = 0;
+    #[nexus::expose]
     public string $kind;
+    #[nexus::expose]
     public string $value;
 
     /**
      * `manual`, or `rule` for one a rule made.
      */
+    #[nexus::expose]
     public string $source;
+    #[nexus::expose]
     public int64? $ruleId = null;
 
     /**
      * `active` or `released`.
      */
+    #[nexus::expose]
     public string $state = Ban::ACTIVE;
+    #[nexus::expose]
     public int64 $bannedAt;
 
     /**
      * The newest strike that made or extended it; `bannedAt` for a manual ban.
      */
+    #[nexus::expose]
     public int64 $lastStrikeAt;
 
     /**
      * Seconds without a strike after which it is released; null never releases it on its own.
      */
+    #[nexus::expose]
     public int64? $releaseAfter = null;
+    #[nexus::expose]
     public int64? $releasesAt = null;
+    #[nexus::expose]
     public int64? $releasedAt = null;
 
     /**
      * Why it was released: `quiet` (no strike for `releaseAfter`) or `manual`; empty while active.
      */
+    #[nexus::expose]
     public string $releaseReason = '';
+    #[nexus::expose]
     public int64? $byUser = null;
+    #[nexus::expose]
     public int64? $releasedBy = null;
+    #[nexus::expose]
     public string $note = '';
+    #[nexus::expose]
     public string $releaseNote = '';
 
     public function link() : carbon::Link&
@@ -61,27 +77,5 @@ public class Ban : carbon::Model<Ban, BanRepository>
     public const function active() : bool
     {
         return $this->state == Ban::ACTIVE;
-    }
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'kind' => $this->kind,
-            'value' => $this->value,
-            'source' => $this->source,
-            'rule_id' => Json::num($this->ruleId),
-            'state' => $this->state,
-            'banned_at' => $this->bannedAt,
-            'last_strike_at' => $this->lastStrikeAt,
-            'release_after' => Json::num($this->releaseAfter),
-            'releases_at' => Json::num($this->releasesAt),
-            'released_at' => Json::num($this->releasedAt),
-            'release_reason' => $this->releaseReason,
-            'by_user' => Json::num($this->byUser),
-            'released_by' => Json::num($this->releasedBy),
-            'note' => $this->note,
-            'release_note' => $this->releaseNote,
-        ]);
     }
 }

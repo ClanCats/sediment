@@ -97,7 +97,7 @@ Content-Type: application/json
 The answer comes once the whole batch is fsynced:
 
 ```json
-{"accepted": 2, "first_seq": 1201, "last_seq": 1202, "duplicate": false}
+{"data": {"accepted": 2, "first_seq": 1201, "last_seq": 1202, "duplicate": false}}
 ```
 
 ### Sharing a resource

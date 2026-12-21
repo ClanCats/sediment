@@ -261,7 +261,7 @@ public struct ListKeysDispatch
      */
     public static function about() : string
     {
-        return '`GET /v1/admin/keys`: every ingest token, with its service.';
+        return '`GET /v1/admin/keys`: every ingest token, newest first, with its service.';
     }
 
     /**
@@ -310,7 +310,7 @@ public struct ListUsersDispatch
      */
     public static function about() : string
     {
-        return '`GET /v1/admin/users`.';
+        return '`GET /v1/admin/users`: every user, with the services a reader is limited to.';
     }
 
     /**
@@ -2389,6 +2389,330 @@ public struct ServeAssetDispatch
         $target = $payload->get<Sediment::Actions::Web::ServeAsset>();
         $result = $target->handle($payload, $okARest);
         return $result;
+    }
+}
+
+
+namespace Sediment::DB::Model;
+
+/**
+ * How a Sediment::DB::Model::Actor is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::Actor> to it as well.
+ */
+public interface ActorMapping
+{
+    function name() : string
+    {
+        return 'actor';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::Actor& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $m->id);
+        $item->text('kind', $m->kind);
+        $item->text('value', $m->value);
+        $item->int('first_seen', $m->firstSeen);
+        $item->int('last_seen', $m->lastSeen);
+        $item->int('events', $m->events);
+        $item->int('strikes', $m->strikes);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::ActorDay is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::ActorDay> to it as well.
+ */
+public interface ActorDayMapping
+{
+    function name() : string
+    {
+        return 'actor_day';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::ActorDay& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('day', $m->day);
+        $item->int('events', $m->events);
+        $item->int('warnings', $m->warnings);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::Allowed is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::Allowed> to it as well.
+ */
+public interface AllowedMapping
+{
+    function name() : string
+    {
+        return 'allowed';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::Allowed& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $m->id);
+        $item->text('kind', $m->kind);
+        $item->text('value', $m->value);
+        $item->text('note', $m->note);
+        $item->int('created_at', $m->createdAt);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::Ban is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::Ban> to it as well.
+ */
+public interface BanMapping
+{
+    function name() : string
+    {
+        return 'ban';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::Ban& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $m->id);
+        $item->text('kind', $m->kind);
+        $item->text('value', $m->value);
+        $item->text('source', $m->source);
+        int64? $v4 = $m->ruleId;
+        if ($v4 == null) {
+            $item->nil('rule_id');
+        } else {
+            int64 $w4 = guard $v4;
+            $item->int('rule_id', $w4);
+        }
+        $item->text('state', $m->state);
+        $item->int('banned_at', $m->bannedAt);
+        $item->int('last_strike_at', $m->lastStrikeAt);
+        int64? $v8 = $m->releaseAfter;
+        if ($v8 == null) {
+            $item->nil('release_after');
+        } else {
+            int64 $w8 = guard $v8;
+            $item->int('release_after', $w8);
+        }
+        int64? $v9 = $m->releasesAt;
+        if ($v9 == null) {
+            $item->nil('releases_at');
+        } else {
+            int64 $w9 = guard $v9;
+            $item->int('releases_at', $w9);
+        }
+        int64? $v10 = $m->releasedAt;
+        if ($v10 == null) {
+            $item->nil('released_at');
+        } else {
+            int64 $w10 = guard $v10;
+            $item->int('released_at', $w10);
+        }
+        $item->text('release_reason', $m->releaseReason);
+        int64? $v12 = $m->byUser;
+        if ($v12 == null) {
+            $item->nil('by_user');
+        } else {
+            int64 $w12 = guard $v12;
+            $item->int('by_user', $w12);
+        }
+        int64? $v13 = $m->releasedBy;
+        if ($v13 == null) {
+            $item->nil('released_by');
+        } else {
+            int64 $w13 = guard $v13;
+            $item->int('released_by', $w13);
+        }
+        $item->text('note', $m->note);
+        $item->text('release_note', $m->releaseNote);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::Rule is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::Rule> to it as well.
+ */
+public interface RuleMapping
+{
+    function name() : string
+    {
+        return 'rule';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::Rule& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $m->id);
+        $item->text('name', $m->name);
+        $item->text('when', $m->expr);
+        $item->int('within', $m->withinSecs);
+        $item->text('unless', $m->unlessExpr);
+        $item->text('kind', $m->kind);
+        $item->texts('services', $m->services);
+        $item->text('mode', $m->mode);
+        int64? $v8 = $m->releaseAfter;
+        if ($v8 == null) {
+            $item->nil('release_after');
+        } else {
+            int64 $w8 = guard $v8;
+            $item->int('release_after', $w8);
+        }
+        $item->bool('enabled', $m->enabled);
+        $item->text('note', $m->note);
+        $item->int('created_at', $m->createdAt);
+        $item->int('updated_at', $m->updatedAt);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::Strike is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::Strike> to it as well.
+ */
+public interface StrikeMapping
+{
+    function name() : string
+    {
+        return 'strike';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::Strike& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('id', $m->id);
+        int64? $v1 = $m->banId;
+        if ($v1 == null) {
+            $item->nil('ban_id');
+        } else {
+            int64 $w1 = guard $v1;
+            $item->int('ban_id', $w1);
+        }
+        int64? $v2 = $m->ruleId;
+        if ($v2 == null) {
+            $item->nil('rule_id');
+        } else {
+            int64 $w2 = guard $v2;
+            $item->int('rule_id', $w2);
+        }
+        $item->text('rule', $m->ruleName);
+        $item->text('expr', $m->ruleExpr);
+        $item->text('mode', $m->mode);
+        $item->int('at', $m->at);
+        $item->value('evidence', $m->evidence);
+    }
+}
+
+/**
+ * How a Sediment::DB::Model::User is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::DB::Model::User> to it as well.
+ */
+public interface UserMapping
+{
+    function name() : string
+    {
+        return 'user';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::DB::Model::User& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->protect(['pw_hash']);
+        $item->int('id', $m->id);
+        $item->text('email', $m->email);
+        $item->text('role', $m->role);
+        $item->int('created_at', $m->createdAt);
     }
 }
 
@@ -5601,9 +5925,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Tools::TailRecentTool>('Sediment::Tools::TailRecentTool');
     $g->name<Sediment::Tools::TestGuardRuleTool>('Sediment::Tools::TestGuardRuleTool');
     $g->name<Sediment::Tools::UpdateServiceTool>('Sediment::Tools::UpdateServiceTool');
-    $g->name<Sediment::Actions::Admin::Access>('Sediment::Actions::Admin::Access');
     $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
-    $g->name<Sediment::Actions::Admin::TokenJson>('Sediment::Actions::Admin::TokenJson');
     $g->name<Sediment::App>('Sediment::App');
     $g->name<Sediment::Auth::SecretKey>('Sediment::Auth::SecretKey');
     $g->name<Sediment::Catalog::Catalog>('Sediment::Catalog::Catalog');
@@ -5643,7 +5965,6 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::DB::Model::ActorDay>('Sediment::DB::Model::ActorDay');
     $g->name<Sediment::DB::Model::Allowed>('Sediment::DB::Model::Allowed');
     $g->name<Sediment::DB::Model::Ban>('Sediment::DB::Model::Ban');
-    $g->name<Sediment::DB::Model::Json>('Sediment::DB::Model::Json');
     $g->name<Sediment::DB::Model::Rule>('Sediment::DB::Model::Rule');
     $g->name<Sediment::DB::Model::Strike>('Sediment::DB::Model::Strike');
     $g->name<Sediment::DB::Model::User>('Sediment::DB::Model::User');
@@ -5823,6 +6144,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Services::RuleService>('Sediment::Services::RuleService');
     $g->name<Sediment::Services::Service>('Sediment::Services::Service');
     $g->name<Sediment::Services::StatsService>('Sediment::Services::StatsService');
+    $g->name<Sediment::Services::StatusService>('Sediment::Services::StatusService');
     $g->name<Sediment::Services::TokenService>('Sediment::Services::TokenService');
     $g->name<Sediment::Services::Users>('Sediment::Services::Users');
     $g->name<Sediment::Shape::Fields>('Sediment::Shape::Fields');
@@ -5851,14 +6173,44 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Tools::Guarded>('Sediment::Tools::Guarded');
     $g->name<Sediment::Tools::Manage>('Sediment::Tools::Manage');
     $g->name<Sediment::Tools::ServiceNames>('Sediment::Tools::ServiceNames');
+    $g->name<Sediment::Transformers::AcceptedTransformer>('Sediment::Transformers::AcceptedTransformer');
+    $g->name<Sediment::Transformers::ActorDayTransformer>('Sediment::Transformers::ActorDayTransformer');
+    $g->name<Sediment::Transformers::ActorTransformer>('Sediment::Transformers::ActorTransformer');
+    $g->name<Sediment::Transformers::AllowedTransformer>('Sediment::Transformers::AllowedTransformer');
+    $g->name<Sediment::Transformers::BanTransformer>('Sediment::Transformers::BanTransformer');
+    $g->name<Sediment::Transformers::Documents>('Sediment::Transformers::Documents');
+    $g->name<Sediment::Transformers::EventTransformer>('Sediment::Transformers::EventTransformer');
+    $g->name<Sediment::Transformers::HealthTransformer>('Sediment::Transformers::HealthTransformer');
+    $g->name<Sediment::Transformers::InstanceTransformer>('Sediment::Transformers::InstanceTransformer');
+    $g->name<Sediment::Transformers::IssuedTokenTransformer>('Sediment::Transformers::IssuedTokenTransformer');
+    $g->name<Sediment::Transformers::RuleTransformer>('Sediment::Transformers::RuleTransformer');
+    $g->name<Sediment::Transformers::ServiceTransformer>('Sediment::Transformers::ServiceTransformer');
+    $g->name<Sediment::Transformers::StatusTransformer>('Sediment::Transformers::StatusTransformer');
+    $g->name<Sediment::Transformers::StrikeTransformer>('Sediment::Transformers::StrikeTransformer');
+    $g->name<Sediment::Transformers::TokenTransformer>('Sediment::Transformers::TokenTransformer');
+    $g->name<Sediment::Transformers::TrialTransformer>('Sediment::Transformers::TrialTransformer');
+    $g->name<Sediment::Transformers::UserTransformer>('Sediment::Transformers::UserTransformer');
+    $g->name<Sediment::Types::ActorDetail>('Sediment::Types::ActorDetail');
+    $g->name<Sediment::Types::ActorFact>('Sediment::Types::ActorFact');
+    $g->name<Sediment::Types::ActorFacts>('Sediment::Types::ActorFacts');
     $g->name<Sediment::Types::ActorFilter>('Sediment::Types::ActorFilter');
+    $g->name<Sediment::Types::ActorIds>('Sediment::Types::ActorIds');
+    $g->name<Sediment::Types::ActorList>('Sediment::Types::ActorList');
+    $g->name<Sediment::Types::ActorRecord>('Sediment::Types::ActorRecord');
+    $g->name<Sediment::Types::Alive>('Sediment::Types::Alive');
     $g->name<Sediment::Types::BanFilter>('Sediment::Types::BanFilter');
+    $g->name<Sediment::Types::BanStrikes>('Sediment::Types::BanStrikes');
     $g->name<Sediment::Types::Caller>('Sediment::Types::Caller');
     $g->name<Sediment::Types::DayStat>('Sediment::Types::DayStat');
     $g->name<Sediment::Types::InstanceSeen>('Sediment::Types::InstanceSeen');
+    $g->name<Sediment::Types::IssuedToken>('Sediment::Types::IssuedToken');
+    $g->name<Sediment::Types::ServerStatus>('Sediment::Types::ServerStatus');
     $g->name<Sediment::Types::ServiceSettings>('Sediment::Types::ServiceSettings');
     $g->name<Sediment::Types::Tally>('Sediment::Types::Tally');
+    $g->name<Sediment::Types::TrialResult>('Sediment::Types::TrialResult');
+    $g->name<Sediment::Types::Visible>('Sediment::Types::Visible');
     $g->name<Sediment::Types::Volume>('Sediment::Types::Volume');
+    $g->name<Sediment::Types::Volumes>('Sediment::Types::Volumes');
     $g->name<Sediment::Web::Asset>('Sediment::Web::Asset');
     $g->name<Sediment::Web::Assets>('Sediment::Web::Assets');
     $g->name<Sediment::Web::Static>('Sediment::Web::Static');

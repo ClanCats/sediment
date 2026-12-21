@@ -3,6 +3,9 @@ namespace Sediment::Tools;
 use Sediment::Inputs::RuleTrial;
 use Sediment::Services::RuleService;
 use Sediment::Shape::Shaped;
+use Sediment::Transformers::TrialTransformer;
+use Sediment::Transformers::Documents;
+use Sediment::Types::TrialResult;
 
 /**
  * Tries a Guard rule on the logs already stored, without keeping it or banning anyone: which
@@ -17,15 +20,20 @@ use Sediment::Shape::Shaped;
 public class TestGuardRuleTool : nexus::mcp::Tool
 {
     private RuleService $rules;
+    private TrialTransformer $transformer;
+    private nexus::rest::TransformerNetwork $network;
 
-    public constructor(RuleService $rules)
+    public constructor(RuleService $rules, TrialTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
+        $this->network = $network;
+        $this->transformer = $transformer;
         $this->rules = $rules;
     }
 
     public function handle(nexus::Payload& $payload, RuleTrial $in) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try $this->rules->trial($in);
+        TrialResult $found = try $this->rules->trial($in);
+        json::Value $out = Documents::one<TrialResult>($this->transformer, $found, $this->network);
         return .ok(Shaped::whole(Guarded::dated($out), ''));
     }
 }

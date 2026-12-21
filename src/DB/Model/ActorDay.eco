@@ -12,9 +12,12 @@ public class ActorDay : carbon::Model<ActorDay, ActorDayRepository>
     #[carbon::key]
     public int64 $id = 0;
     public int64 $actorId;
+    #[nexus::expose]
     public string $day;
     public int64 $serviceId;
+    #[nexus::expose]
     public int64 $events = 0;
+    #[nexus::expose]
     public int64 $warnings = 0;
 
     public function link() : carbon::Link&
