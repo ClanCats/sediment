@@ -1,6 +1,6 @@
 namespace Sediment::Transformers;
 
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, GuardConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig, TailConfig};
 use Sediment::Lifecycle::Compacted;
 use Sediment::Intake::IntakeStats;
 use Sediment::Native::Space;
@@ -14,10 +14,22 @@ use Sediment::Types::ServerStatus;
 public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
 {
     private SedimentConfig $config;
+    private StorageConfig $storage;
+    private CompactionConfig $compaction;
+    private JournalConfig $journal;
+    private LimitsConfig $limits;
+    private TailConfig $tail;
+    private GuardConfig $guard;
 
-    public constructor(SedimentConfig $config)
+    public constructor(SedimentConfig $config, StorageConfig $storage, CompactionConfig $compaction, JournalConfig $journal, LimitsConfig $limits, TailConfig $tail, GuardConfig $guard)
     {
         $this->config = $config;
+        $this->storage = $storage;
+        $this->compaction = $compaction;
+        $this->journal = $journal;
+        $this->limits = $limits;
+        $this->tail = $tail;
+        $this->guard = $guard;
     }
 
     public function name() : string
@@ -42,7 +54,7 @@ public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
         $item->bool('running', $s->running);
         $item->bool('fault', $s->fault);
         $item->int('journal_queue', $s->journalQueue);
-        $item->int('journal_queue_limit', $this->config->journalQueue);
+        $item->int('journal_queue_limit', $this->journal->journalQueue);
         $item->int('blocks', $s->total->blocks);
         $item->int('events', $s->total->events);
         $item->int('raw_bytes', $s->total->raw);
@@ -67,9 +79,9 @@ public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
         $item->text('disk_state', $s->diskState);
         $item->int('disk_used', $s->usage->used);
         $item->int('disk_limit', $s->usage->total);
-        $item->int('disk_budget', $this->config->diskBudget);
-        $item->int('high_water', $this->config->highWater);
-        $item->int('critical', $this->config->critical);
+        $item->int('disk_budget', $this->limits->diskBudget);
+        $item->int('high_water', $this->limits->highWater);
+        $item->int('critical', $this->limits->critical);
         if ($s->space != null) {
             Space $sp = guard $s->space;
             $item->int('disk_free', $sp->free);
@@ -88,20 +100,20 @@ public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
         }
         json::Value $settings = json::object();
         $settings['data'] = $this->config->data;
-        $settings['block_bytes'] = $this->config->blockBytes;
-        $settings['flush_age_ms'] = $this->config->flushAge->as_millis() as int64;
-        $settings['level'] = $this->config->level;
-        $settings['compact_level'] = $this->config->compactLevel;
-        $settings['compact_block_bytes'] = $this->config->compactBlockBytes;
-        $settings['compact_at'] = $this->config->compactAt;
-        $settings['retention_days'] = $this->config->retentionDays;
-        $settings['max_event'] = $this->config->maxEvent;
-        $settings['max_batch'] = $this->config->maxBatch;
-        $settings['tail_bytes'] = $this->config->tailBytes;
-        $settings['guard_flush_ms'] = $this->config->guardFlush->as_millis() as int64;
-        $settings['guard_queue'] = $this->config->guardQueue;
-        $settings['guard_actors'] = $this->config->guardActors;
-        $settings['guard_keep_days'] = $this->config->guardKeepDays;
+        $settings['block_bytes'] = $this->storage->blockBytes;
+        $settings['flush_age_ms'] = $this->storage->flushAge->as_millis() as int64;
+        $settings['level'] = $this->storage->level;
+        $settings['compact_level'] = $this->compaction->compactLevel;
+        $settings['compact_block_bytes'] = $this->compaction->compactBlockBytes;
+        $settings['compact_at'] = $this->compaction->compactAt;
+        $settings['retention_days'] = $this->limits->retentionDays;
+        $settings['max_event'] = $this->limits->maxEvent;
+        $settings['max_batch'] = $this->limits->maxBatch;
+        $settings['tail_bytes'] = $this->tail->tailBytes;
+        $settings['guard_flush_ms'] = $this->guard->guardFlush->as_millis() as int64;
+        $settings['guard_queue'] = $this->guard->guardQueue;
+        $settings['guard_actors'] = $this->guard->guardActors;
+        $settings['guard_keep_days'] = $this->guard->guardKeepDays;
         $item->value('settings', $settings);
     }
 }

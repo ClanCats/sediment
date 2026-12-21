@@ -1,0 +1,22 @@
+namespace Sediment::Config;
+
+/**
+ * The line intake, for producers that keep a TCP connection open.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct IntakeConfig
+{
+    /**
+     * Where the line intake listens for producers that keep a TCP connection open and write
+     * `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`.
+     * Empty leaves it off. Plain TCP: put TLS in front of it.
+     */
+    #[nexus::env: 'INTAKE']
+    public string $intake = '';
+
+    /**
+     * The most connections the line intake keeps open at once; more are closed as they come.
+     */
+    #[nexus::env: 'INTAKE_CONNS']
+    public int64 $intakeConns = 1024;
+}

@@ -1,7 +1,7 @@
 namespace Sediment::Providers;
 
 use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, CreateRule, DeleteAllowed, DeleteRule, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ListRules, ReleaseBan, RevokeListToken, TestRule, UpdateRule};
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::GuardConfig;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorRepository, Allowed, AllowedRepository, Ban, Rule, RuleRepository, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Guard::{AllowList, Changes, Guard, RuleBook};
@@ -31,7 +31,7 @@ public class GuardProvider : nexus::Provider
         $changes = Changes();
         $allow = AllowList($db, $changes, $app->get<nexus::Logger>());
         $rules = RuleBook($db, $changes, $app->get<nexus::Logger>());
-        $guard = Guard($db, $app->get<Directory>(), $changes, $allow, $rules, $app->get<Metrics>(), $app->get<SedimentConfig>(), $app->get<nexus::Logger>());
+        $guard = Guard($db, $app->get<Directory>(), $changes, $allow, $rules, $app->get<Metrics>(), $app->get<GuardConfig>(), $app->get<nexus::Logger>());
         $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
             $guard->take($rs);
         });
@@ -78,7 +78,7 @@ public class GuardProvider : nexus::Provider
         $app->bindRepository<StrikeRepository>();
         $app->bindRepository<AllowedRepository>();
         $app->bind<BanService>(scoped: (Container $c) => BanService($c->get<BanRepository>(), $c->get<Changes>()));
-        $app->bind<RuleService>(scoped: (Container $c) => RuleService($c->get<RuleRepository>(), $c->get<Changes>(), $c->get<Search>(), $c->get<Directory>(), $c->get<AllowList>(), $c->get<SedimentConfig>()->guardActors));
+        $app->bind<RuleService>(scoped: (Container $c) => RuleService($c->get<RuleRepository>(), $c->get<Changes>(), $c->get<Search>(), $c->get<Directory>(), $c->get<AllowList>(), $c->get<GuardConfig>()->guardActors));
         $app->bind<AllowService>(scoped: (Container $c) => AllowService($c->get<AllowedRepository>(), $c->get<Changes>()));
         $app->bind<ActorService>(scoped: (Container $c) => ActorService($c->get<ActorRepository>(), $c->get<ActorDayRepository>(), $c->get<StrikeRepository>(), $c->get<BanService>(), $c->get<AllowList>(), $c->get<Directory>()));
         $app->bind<KnownServices>(shared: (Container $c) => KnownServices($c->get<Directory>()));

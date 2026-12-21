@@ -4,7 +4,7 @@ use std::fs;
 use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{JournalConfig, LimitsConfig};
 use Sediment::Native::{File, Space};
 use Sediment::Store::Readers;
 use Sediment::Logs::{BatchesUnforgotten, DiskFull, DiskOverHighWater, DiskUnmeasured, ExpiredUnlisted, KeeperUnstarted, OldestUnlisted, RemovedRowKept, RetiredKept, RetiredUnlisted, SegmentExpired, SegmentUnretired};
@@ -36,18 +36,18 @@ public class Keeper
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
-    public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const SedimentConfig& $config, nexus::Logger $log)
+    public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const fs::path& $data, const LimitsConfig& $limits, const JournalConfig& $journal, nexus::Logger $log)
     {
         $this->log = $log;
         $this->catalog = $catalog;
         $this->readers = $readers;
         $this->pressure = $pressure;
-        $this->data = fs::path($config->data);
-        $this->retentionDays = $config->retentionDays;
-        $this->budget = $config->diskBudget;
-        $this->highWater = $config->highWater;
-        $this->critical = $config->critical;
-        $this->dedupSecs = ($config->dedupWindow->as_millis() / 1000) as int64;
+        $this->data = $data;
+        $this->retentionDays = $limits->retentionDays;
+        $this->budget = $limits->diskBudget;
+        $this->highWater = $limits->highWater;
+        $this->critical = $limits->critical;
+        $this->dedupSecs = ($journal->dedupWindow->as_millis() / 1000) as int64;
     }
 
     public function start() : void

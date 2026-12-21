@@ -5,7 +5,7 @@ use std::thread;
 use std::time;
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Event;
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, FaultConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig};
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
 use Sediment::Lifecycle::{Compactor, Keeper, Pressure};
 use Sediment::Native::{File, Lock};
@@ -34,6 +34,10 @@ public class Engine
 {
     private nexus::Logger $log;
     private SedimentConfig $config;
+    private StorageConfig $storage;
+    private JournalConfig $journalConfig;
+    private CompactionConfig $compaction;
+    private LimitsConfig $limits;
     private fs::path $data;
 
     /**
@@ -62,14 +66,18 @@ public class Engine
     private Tally $tally = Tally();
     private Ids $ids = Ids();
 
-    public constructor(const SedimentConfig& $config, Catalog $shared, Readers $readers, nexus::Logger $log)
+    public constructor(const SedimentConfig& $config, const StorageConfig& $storage, const JournalConfig& $journalConfig, const CompactionConfig& $compaction, const LimitsConfig& $limits, const FaultConfig& $fault, Catalog $shared, Readers $readers, nexus::Logger $log)
     {
         $this->log = $log;
         $this->readers = $readers;
         $this->config = $config;
+        $this->storage = $storage;
+        $this->journalConfig = $journalConfig;
+        $this->compaction = $compaction;
+        $this->limits = $limits;
         $this->shared = $shared;
         $this->data = fs::path($config->data);
-        $this->fault = Fault($config->fault, $log);
+        $this->fault = Fault($fault->fault, $log);
     }
 
     /**
@@ -208,10 +216,10 @@ public class Engine
         }
 
         int64 $workers = $this->config->threads();
-        int32 $level = $this->config->level as int32;
+        int32 $level = $this->storage->level as int32;
 
-        $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes, $this->log);
-        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally, $this->ids, $this->log);
+        $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->journalConfig->journalQueue, $this->journalConfig->journalGroup, $this->journalConfig->journalGroupBytes, $this->journalConfig->journalFileBytes, $this->log);
+        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->storage->segmentBytes, $this->storage->segmentAge->as_nanos() as int64, $this->tally, $this->ids, $this->log);
         $this->ids->seed($r->nextBlock, $r->nextSegment);
         $coordinator->resume($r->progress, $r->open);
 
@@ -224,7 +232,7 @@ public class Engine
             $ch = thread::channel<Job>(64);
             thread::receiver<Job> $rx = $ch->rx();
             $jobs[] = $ch->tx();
-            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level, Encoder::mode($this->config->codec)) else ($e) {
+            thread::handle $h = guard Encoder::spawn(mv $rx, $doneTx, $level, Encoder::mode($this->storage->codec)) else ($e) {
                 return .error(.thread($e->message()));
             };
             $this->encoders[] = $h;
@@ -234,7 +242,7 @@ public class Engine
         // this one drops when start returns (close() would close it for every copy)
         try $coordinator->start(mv $doneRx);
 
-        $batcher = Batcher($this->config->blockBytes, $this->config->flushAge, $jobs);
+        $batcher = Batcher($this->storage->blockBytes, $this->storage->flushAge, $jobs);
         try $batcher->start();
         $batcher->push(mv $r->replay);
 
@@ -260,17 +268,17 @@ public class Engine
             $cg->value = $coordinator;
         }
         $this->ticker = $ticker;
-        $keeper = Keeper($publishing, $this->readers, $this->pressure, $this->config, $this->log);
+        $keeper = Keeper($publishing, $this->readers, $this->pressure, $this->data, $this->limits, $this->journalConfig, $this->log);
         $keeper->start();
         $this->keeper = $keeper;
         // a connection of its own: its long reads never see another thread's open transaction
         $compacting = try Catalog::open($file);
-        $compactor = Compactor($this->data, $compacting, $this->ids, $keeper, $this->config, $this->log);
+        $compactor = Compactor($this->data, $compacting, $this->ids, $keeper, $this->compaction, $this->storage, $this->log);
         $compactor->start();
         $this->compactor = $compactor;
         Directory($this->shared, $this->data, $this->log)->rememberAll();
-        if ($this->config->snapshotEvery->as_nanos() > 0) {
-            $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery, $this->log);
+        if ($this->storage->snapshotEvery->as_nanos() > 0) {
+            $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->storage->snapshotEvery, $this->log);
             $snapshots->start();
             $this->snapshots = $snapshots;
         }

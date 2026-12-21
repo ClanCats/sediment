@@ -3,7 +3,7 @@ namespace Sediment::Guard;
 use std::thread;
 use std::time;
 use Sediment::Codec::{Clock, Event, Severity};
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::GuardConfig;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
@@ -72,7 +72,7 @@ public class Guard
     private atomic<bool> $on = atomic<bool>(false);
     private thread::handle? $worker = null;
 
-    public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const SedimentConfig& $config, nexus::Logger $log)
+    public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const GuardConfig& $config, nexus::Logger $log)
     {
         $this->log = $log;
         $this->directory = $directory;

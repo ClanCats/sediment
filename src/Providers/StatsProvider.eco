@@ -2,7 +2,7 @@ namespace Sediment::Providers;
 
 use Sediment::Actions::Admin::{Scrape, Stats};
 use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, GuardConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig, TailConfig};
 use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, StatsService, StatusService};
@@ -19,11 +19,11 @@ public class StatsProvider : nexus::Provider
     public function register(nexus::App $app) : void
     {
         $app->instance<StatsService>(StatsService($app->get<Catalog>()));
-        $app->bindTransformer<ServerStatus, StatusTransformer>(StatusTransformer($app->get<SedimentConfig>()));
+        $app->bindTransformer<ServerStatus, StatusTransformer>(StatusTransformer($app->get<SedimentConfig>(), $app->get<StorageConfig>(), $app->get<CompactionConfig>(), $app->get<JournalConfig>(), $app->get<LimitsConfig>(), $app->get<TailConfig>(), $app->get<GuardConfig>()));
         $app->bind<StatusService>(shared: (Container $c) => StatusService($c->get<Engine>(), $c->get<StatsService>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()));
         $app->bindAction<Stats>((Container $c) => Stats($c->get<StatusService>(), $c->get<StatusTransformer>()))
             ->route([.get], '/v1/admin/stats');
-        $app->bindAction<Scrape>((Container $c) => Scrape($c->get<Engine>(), $c->get<StatsService>(), $c->get<Directory>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<SedimentConfig>()))
+        $app->bindAction<Scrape>((Container $c) => Scrape($c->get<Engine>(), $c->get<StatsService>(), $c->get<Directory>(), $c->get<TailFeed>(), $c->get<Metrics>(), $c->get<JournalConfig>()))
             ->route([.get], '/metrics');
     }
 }

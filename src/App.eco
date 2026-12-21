@@ -2,7 +2,7 @@ namespace Sediment;
 
 use std::fs;
 use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, FaultConfig, IntakeConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig, TailConfig};
 use Sediment::Ingest::IngestService;
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
@@ -62,10 +62,10 @@ public class App : nexus::Extension
         // the queries reading blocks, which retired segments' files wait for
         $readers = Readers();
         $s->bind<Readers>(put: $readers);
-        $engine = Engine($config, $catalog, $readers, $app->get<nexus::Logger>());
+        $engine = Engine($config, $app->get<StorageConfig>(), $app->get<JournalConfig>(), $app->get<CompactionConfig>(), $app->get<LimitsConfig>(), $app->get<FaultConfig>(), $catalog, $readers, $app->get<nexus::Logger>());
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
-        $tail = TailFeed($directory, $config->tailBytes);
+        $tail = TailFeed($directory, $app->get<TailConfig>()->tailBytes);
         $engine->listen(function[$tail](const array<Sediment::Journal::Record>& $rs) : void {
             $tail->take($rs);
         });
@@ -75,8 +75,9 @@ public class App : nexus::Extension
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise
         nexus::http::HttpConfig $http = $s->get<nexus::http::HttpConfig>();
         // still nexus's own default: NEXUS_HTTP_MAX_BODY said nothing
-        if ($http->maxBody == nexus::http::HttpConfig()->maxBody && $config->maxBatch > 0) {
-            $http->maxBody = $config->maxBatch as uint64;
+        LimitsConfig $limits = $app->get<LimitsConfig>();
+        if ($http->maxBody == nexus::http::HttpConfig()->maxBody && $limits->maxBatch > 0) {
+            $http->maxBody = $limits->maxBatch as uint64;
             $s->replace<nexus::http::HttpConfig>(put: $http);
         }
         foreach ($this->providers() as const &$p) {
@@ -92,9 +93,9 @@ public class App : nexus::Extension
             return .error(.extension('sediment', "{$e}"));
         };
         $kernel->services->get<TailFeed>()->floor($engine->began() - 1);
-        SedimentConfig $config = $kernel->services->get<SedimentConfig>();
+        IntakeConfig $config = $kernel->services->get<IntakeConfig>();
         if (!$config->intake->empty()) {
-            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<carbon::DB>(), $kernel->log, $config->maxEvent, $config->intakeConns);
+            $intake = LineIntake($kernel->services->get<IngestService>(), $kernel->services->get<carbon::DB>(), $kernel->log, $kernel->services->get<LimitsConfig>()->maxEvent, $config->intakeConns);
             guard $intake->start($config->intake) else ($e) {
                 return .error(.extension('sediment', $e));
             };

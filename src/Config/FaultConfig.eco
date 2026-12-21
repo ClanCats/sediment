@@ -1,0 +1,15 @@
+namespace Sediment::Config;
+
+/**
+ * Crashing on purpose, for the recovery tests.
+ */
+#[nexus::config: "SEDIMENT"]
+public struct FaultConfig
+{
+    /**
+     * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`,
+     * for the recovery tests.
+     */
+    #[nexus::env: 'FAULT']
+    public string $fault = '';
+}

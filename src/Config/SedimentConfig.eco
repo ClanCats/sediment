@@ -1,215 +1,27 @@
 namespace Sediment::Config;
 
 use std::thread;
-use std::time;
 
 /**
- * sediment's settings, read from `SEDIMENT_*` in the environment or a `.env` file. Sizes are
- * bytes.
+ * sediment's data folder and its worker threads, read from `SEDIMENT_*` in the environment or a
+ * `.env` file. The other areas have structs of their own in this folder.
  */
 #[nexus::config: "SEDIMENT"]
 public struct SedimentConfig
 {
     /**
-     * The folder that holds everything: the catalog, the journal, the segments and the secret
-     * key. Back up this folder (with `sediment backup`, not a plain copy while serving).
+     * The folder that holds everything: the catalog, the app database, the journal, the segments
+     * and the secret key. Back up this folder (with `sediment backup`, not a plain copy while
+     * serving).
      */
-    #[nexus::env]
+    #[nexus::env: 'DATA']
     public string $data = 'var';
-
-    /**
-     * How many raw bytes a block collects before it is compressed. Bigger blocks compress better
-     * and cost more to open for a query; 4 MiB stored about 1.5 times less than 1 MiB on real logs
-     * (`sediment bench`).
-     */
-    #[nexus::env: 'BLOCK_BYTES']
-    public int64 $blockBytes = 4194304;
-
-    /**
-     * The longest a block waits for more events before it is written anyway: how long until an
-     * accepted event is searchable (the live tail shows it at once).
-     */
-    #[nexus::env: 'FLUSH_AGE']
-    public time::duration $flushAge = time::duration::secs(5);
-
-    /**
-     * The zstd level blocks are written at. Column blocks hand zstd a tenth of the bytes, so 9
-     * costs little over 3 there. Compaction rewrites sealed segments at `COMPACT_LEVEL`.
-     */
-    #[nexus::env]
-    public int64 $level = 9;
-
-    /**
-     * Compaction rewrites sealed segments whose blocks are below this level, or small, into
-     * column blocks of `COMPACT_BLOCK_BYTES` at it. 19 with 8 MiB blocks stored the PJAS bench at a
-     * ratio of 208.5, against 179.4 at ingest.
-     */
-    #[nexus::env: 'COMPACT_LEVEL']
-    public int64 $compactLevel = 19;
-
-    #[nexus::env: 'COMPACT_BLOCK_BYTES']
-    public int64 $compactBlockBytes = 8388608;
-
-    /**
-     * The hours (UTC, `from-to`, `to` not included) compaction runs in; empty never runs it.
-     */
-    #[nexus::env: 'COMPACT_AT']
-    public string $compactAt = '02-06';
-
-    /**
-     * How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and
-     * keeps whichever is smaller, `1` or `2` only that one, for hosts short of CPU.
-     */
-    #[nexus::env]
-    public string $codec = 'auto';
 
     /**
      * Threads compressing blocks and scanning them for queries; zero means half the cores.
      */
-    #[nexus::env]
+    #[nexus::env: 'WORKERS']
     public int64 $workers = 0;
-
-    /**
-     * When a service's open segment is sealed and a new one started: at this size, or this age.
-     */
-    #[nexus::env: 'SEGMENT_BYTES']
-    public int64 $segmentBytes = 268435456;
-
-    #[nexus::env: 'SEGMENT_AGE']
-    public time::duration $segmentAge = time::duration::hours(24);
-
-    /**
-     * How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for
-     * a rebuild to take users, tokens and services from; zero takes none.
-     */
-    #[nexus::env: 'SNAPSHOT_EVERY']
-    public time::duration $snapshotEvery = time::duration::hours(24);
-
-    /**
-     * How long the journal gathers batches before one sync covers them all, and the most bytes
-     * one sync waits for.
-     */
-    #[nexus::env: 'JOURNAL_GROUP']
-    public time::duration $journalGroup = time::duration::millis(2);
-
-    #[nexus::env: 'JOURNAL_GROUP_BYTES']
-    public int64 $journalGroupBytes = 4194304;
-
-    /**
-     * When a journal file is closed and the next one started.
-     */
-    #[nexus::env: 'JOURNAL_FILE_BYTES']
-    public int64 $journalFileBytes = 67108864;
-
-    /**
-     * How many batches may wait for the journal before ingestion answers 503.
-     */
-    #[nexus::env: 'JOURNAL_QUEUE']
-    public int64 $journalQueue = 1024;
-
-    /**
-     * The largest event and the largest batch taken. Bigger ones are refused, never truncated.
-     */
-    #[nexus::env: 'MAX_EVENT']
-    public int64 $maxEvent = 1048576;
-
-    #[nexus::env: 'MAX_BATCH']
-    public int64 $maxBatch = SedimentConfig::BATCH;
-
-    /**
-     * The largest batch taken when `SEDIMENT_MAX_BATCH` says nothing: 8 MiB, the same as nexus's
-     * own body limit.
-     */
-    public const int64 BATCH = 8388608;
-
-    /**
-     * How long a producer's batch numbers are remembered, so a retry inside this window is
-     * acknowledged without being stored twice.
-     */
-    #[nexus::env: 'DEDUP_WINDOW']
-    public time::duration $dedupWindow = time::duration::hours(24);
-
-    /**
-     * How long a service's events are kept when the service has no retention of its own.
-     */
-    #[nexus::env: 'RETENTION_DAYS']
-    public int64 $retentionDays = 90;
-
-    /**
-     * The most bytes sediment may use on disk; zero means the whole file system. At
-     * `HIGH_WATER` percent of it the oldest segments expire, at `CRITICAL` percent ingestion
-     * answers 503.
-     */
-    #[nexus::env: 'DISK_BUDGET']
-    public int64 $diskBudget = 0;
-
-    #[nexus::env: 'HIGH_WATER']
-    public int64 $highWater = 85;
-
-    #[nexus::env]
-    public int64 $critical = 95;
-
-    /**
-     * What one query may cost: raw bytes decompressed, and time.
-     */
-    #[nexus::env: 'QUERY_MAX_BYTES']
-    public int64 $queryMaxBytes = 2147483648;
-
-    #[nexus::env: 'QUERY_TIMEOUT']
-    public time::duration $queryTimeout = time::duration::secs(30);
-
-    /**
-     * How many raw bytes of recent events the live tail keeps for clients that resume.
-     */
-    #[nexus::env: 'TAIL_BYTES']
-    public int64 $tailBytes = 67108864;
-
-    /**
-     * Where the line intake listens for producers that keep a TCP connection open and write
-     * `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`.
-     * Empty leaves it off. Plain TCP: put TLS in front of it.
-     */
-    #[nexus::env]
-    public string $intake = '';
-
-    /**
-     * The most connections the line intake keeps open at once; more are closed as they come.
-     */
-    #[nexus::env: 'INTAKE_CONNS']
-    public int64 $intakeConns = 1024;
-
-    /**
-     * How often Guard writes what it counted about actors (and the strikes and bans its rules made)
-     * to the catalog.
-     */
-    #[nexus::env: 'GUARD_FLUSH']
-    public time::duration $guardFlush = time::duration::secs(2);
-
-    /**
-     * The most events that may wait for Guard; more are dropped from its counts (never from the
-     * logs), so Guard never holds up ingestion.
-     */
-    #[nexus::env: 'GUARD_QUEUE']
-    public int64 $guardQueue = 100000;
-
-    /**
-     * The most actors whose rule windows Guard keeps in memory; the idlest are forgotten first.
-     */
-    #[nexus::env: 'GUARD_ACTORS']
-    public int64 $guardActors = 200000;
-
-    /**
-     * How many days of an actor's daily counts Guard keeps. Bans and strikes are kept for good.
-     */
-    #[nexus::env: 'GUARD_KEEP_DAYS']
-    public int64 $guardKeepDays = 90;
-
-    /**
-     * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`,
-     * for the recovery tests.
-     */
-    #[nexus::env]
-    public string $fault = '';
 
     /**
      * The worker threads to run: `workers`, or half the cores (at least one) when it is zero.

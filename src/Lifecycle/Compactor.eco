@@ -4,7 +4,7 @@ use std::fs;
 use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{ColumnBlock, Clock, Event};
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{CompactionConfig, StorageConfig};
 use Sediment::Native::{Compressor, Decompressor, File};
 use Sediment::Pipeline::{Coordinator, Encoder, Ids, Job};
 use Sediment::Store::{BlockHeader, Blocks, OpenSegment, SegmentPaths};
@@ -49,7 +49,7 @@ public class Compactor
     public atomic<int64> $bytesIn = atomic<int64>(0);
     public atomic<int64> $bytesOut = atomic<int64>(0);
 
-    public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const SedimentConfig& $config, nexus::Logger $log)
+    public constructor(const fs::path& $data, Catalog $catalog, Ids $ids, Keeper $keeper, const CompactionConfig& $config, const StorageConfig& $storage, nexus::Logger $log)
     {
         $this->log = $log;
         $this->data = $data;
@@ -58,7 +58,7 @@ public class Compactor
         $this->keeper = $keeper;
         $this->level = $config->compactLevel as int32;
         $this->blockBytes = $config->compactBlockBytes;
-        $this->segmentBytes = $config->segmentBytes;
+        $this->segmentBytes = $storage->segmentBytes;
         array<string> $hours = str::split($config->compactAt, '-')->owned();
         if ($hours->count() == 2) {
             $this->from = str::int(string(str::trim($hours[0]))) ?? -1;

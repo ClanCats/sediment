@@ -2,7 +2,7 @@ namespace Sediment::Ingest;
 
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{Clock, Event};
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::LimitsConfig;
 use Sediment::Journal::{Ack, Journal, Record, Refusal};
 use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
@@ -70,7 +70,7 @@ public class IngestService
         };
     }
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config, nexus::Logger $log)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const LimitsConfig& $config, nexus::Logger $log)
     {
         $this->log = $log;
         $this->quotas = $quotas;
@@ -81,7 +81,7 @@ public class IngestService
         $this->instances = $instances;
         $this->redactor = $redactor;
         $this->maxEvent = $config->maxEvent;
-        $this->maxBatch = SedimentConfig::BATCH as usize;
+        $this->maxBatch = LimitsConfig::BATCH as usize;
         if ($config->maxBatch > 0) {
             $this->maxBatch = $config->maxBatch as usize;
         }

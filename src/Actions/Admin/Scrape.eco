@@ -1,6 +1,6 @@
 namespace Sediment::Actions::Admin;
 
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::JournalConfig;
 use Sediment::Intake::IntakeStats;
 use Sediment::Lifecycle::Compactor;
 use Sediment::Metrics::Metrics;
@@ -22,9 +22,9 @@ public class Scrape : nexus::Action
     private Directory $directory;
     private TailFeed $tail;
     private Metrics $metrics;
-    private SedimentConfig $config;
+    private JournalConfig $config;
 
-    public constructor(Engine $engine, StatsService $stats, Directory $directory, TailFeed $tail, Metrics $metrics, SedimentConfig $config)
+    public constructor(Engine $engine, StatsService $stats, Directory $directory, TailFeed $tail, Metrics $metrics, JournalConfig $config)
     {
         $this->engine = $engine;
         $this->stats = $stats;

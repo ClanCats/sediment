@@ -3,7 +3,7 @@ namespace Sediment::Providers;
 use Sediment::Actions::Query::{Events, Export};
 use Sediment::Actions::Tail::Tail;
 use Sediment::Catalog::Catalog;
-use Sediment::Config::SedimentConfig;
+use Sediment::Config::{QueryConfig, SedimentConfig};
 use Sediment::Metrics::Metrics;
 use Sediment::Query::{Hit, Search};
 use Sediment::Services::Directory;
@@ -23,8 +23,8 @@ public class EventsProvider : nexus::Provider
     {
         $app->bindTransformer<Hit, EventTransformer>(EventTransformer($app->get<Directory>()));
         $app->bind<Search>(shared: function(Container $c) : Search {
-            SedimentConfig $config = $c->get<SedimentConfig>();
-            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->threads(), $c->get<Readers>(), $c->get<Metrics>(), $c->get<nexus::Logger>());
+            QueryConfig $query = $c->get<QueryConfig>();
+            return Search($c->get<Catalog>(), $query->queryMaxBytes, $query->queryTimeout, $c->get<SedimentConfig>()->threads(), $c->get<Readers>(), $c->get<Metrics>(), $c->get<nexus::Logger>());
         });
         $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>()))
             ->route([.get], '/v1/events');

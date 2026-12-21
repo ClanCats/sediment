@@ -118,7 +118,7 @@ SEDIMENT_DATA=/var/lib/sediment
 #SEDIMENT_COMPACT_AT=02-06
 ```
 
-The defaults are sensible, so you may leave the commented lines alone at first. After a change, run `systemctl restart sediment`. Every setting is described in [Settings](./configuration.md).
+The defaults are sensible, so you may leave the commented lines alone at first. Users, tokens and Guard's records live in the app's database, `app.sqlite` in `SEDIMENT_DATA`, unless you point [`NEXUS_DATABASE_URL`](./configuration.md#nexus_database_url) elsewhere. After a change, run `systemctl restart sediment`. Every setting is described in [Settings](./configuration.md).
 
 ## Installing by hand
 

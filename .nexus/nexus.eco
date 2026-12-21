@@ -7187,7 +7187,16 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Commands::Cell>('Sediment::Commands::Cell');
     $g->name<Sediment::Commands::RestoreCommand>('Sediment::Commands::RestoreCommand');
     $g->name<Sediment::Commands::TextFilters>('Sediment::Commands::TextFilters');
+    $g->name<Sediment::Config::CompactionConfig>('Sediment::Config::CompactionConfig');
+    $g->name<Sediment::Config::FaultConfig>('Sediment::Config::FaultConfig');
+    $g->name<Sediment::Config::GuardConfig>('Sediment::Config::GuardConfig');
+    $g->name<Sediment::Config::IntakeConfig>('Sediment::Config::IntakeConfig');
+    $g->name<Sediment::Config::JournalConfig>('Sediment::Config::JournalConfig');
+    $g->name<Sediment::Config::LimitsConfig>('Sediment::Config::LimitsConfig');
+    $g->name<Sediment::Config::QueryConfig>('Sediment::Config::QueryConfig');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
+    $g->name<Sediment::Config::StorageConfig>('Sediment::Config::StorageConfig');
+    $g->name<Sediment::Config::TailConfig>('Sediment::Config::TailConfig');
     $g->name<Sediment::DB::DatabaseUrl>('Sediment::DB::DatabaseUrl');
     $g->name<Sediment::DB::Migrate>('Sediment::DB::Migrate');
     $g->name<Sediment::DB::Migration::CreateGuardActors>('Sediment::DB::Migration::CreateGuardActors');
@@ -7517,30 +7526,6 @@ public function generated(nexus::Generated $g) : void
 public function configs(nexus::Env $env, container::Builder& $b) : status<nexus::BootError>
 {
     $s = nexus::Settings($env);
-    string $okC0Data = 'var';
-    $vC0Data = $s->string('SEDIMENT_DATA', required: false);
-    if ($vC0Data != null) {
-        $xC0Data = guard $vC0Data;
-        $okC0Data = mv $xC0Data;
-    }
-    int64 $okC0BlockBytes = 4194304;
-    int64? $vC0BlockBytes = $s->int64('SEDIMENT_BLOCK_BYTES', required: false);
-    if ($vC0BlockBytes != null) {
-        int64 $xC0BlockBytes = guard $vC0BlockBytes;
-        $okC0BlockBytes = $xC0BlockBytes;
-    }
-    std::time::duration $okC0FlushAge = std::time::duration::secs(5);
-    $vC0FlushAge = $s->duration('SEDIMENT_FLUSH_AGE', required: false);
-    if ($vC0FlushAge != null) {
-        $xC0FlushAge = guard $vC0FlushAge;
-        $okC0FlushAge = mv $xC0FlushAge;
-    }
-    int64 $okC0Level = 9;
-    int64? $vC0Level = $s->int64('SEDIMENT_LEVEL', required: false);
-    if ($vC0Level != null) {
-        int64 $xC0Level = guard $vC0Level;
-        $okC0Level = $xC0Level;
-    }
     int64 $okC0CompactLevel = 19;
     int64? $vC0CompactLevel = $s->int64('SEDIMENT_COMPACT_LEVEL', required: false);
     if ($vC0CompactLevel != null) {
@@ -7559,164 +7544,197 @@ public function configs(nexus::Env $env, container::Builder& $b) : status<nexus:
         $xC0CompactAt = guard $vC0CompactAt;
         $okC0CompactAt = mv $xC0CompactAt;
     }
-    string $okC0Codec = 'auto';
-    $vC0Codec = $s->string('SEDIMENT_CODEC', required: false);
-    if ($vC0Codec != null) {
-        $xC0Codec = guard $vC0Codec;
-        $okC0Codec = mv $xC0Codec;
+    string $okC1Fault = '';
+    $vC1Fault = $s->string('SEDIMENT_FAULT', required: false);
+    if ($vC1Fault != null) {
+        $xC1Fault = guard $vC1Fault;
+        $okC1Fault = mv $xC1Fault;
     }
-    int64 $okC0Workers = 0;
-    int64? $vC0Workers = $s->int64('SEDIMENT_WORKERS', required: false);
-    if ($vC0Workers != null) {
-        int64 $xC0Workers = guard $vC0Workers;
-        $okC0Workers = $xC0Workers;
+    std::time::duration $okC2GuardFlush = std::time::duration::secs(2);
+    $vC2GuardFlush = $s->duration('SEDIMENT_GUARD_FLUSH', required: false);
+    if ($vC2GuardFlush != null) {
+        $xC2GuardFlush = guard $vC2GuardFlush;
+        $okC2GuardFlush = mv $xC2GuardFlush;
     }
-    int64 $okC0SegmentBytes = 268435456;
-    int64? $vC0SegmentBytes = $s->int64('SEDIMENT_SEGMENT_BYTES', required: false);
-    if ($vC0SegmentBytes != null) {
-        int64 $xC0SegmentBytes = guard $vC0SegmentBytes;
-        $okC0SegmentBytes = $xC0SegmentBytes;
+    int64 $okC2GuardQueue = 100000;
+    int64? $vC2GuardQueue = $s->int64('SEDIMENT_GUARD_QUEUE', required: false);
+    if ($vC2GuardQueue != null) {
+        int64 $xC2GuardQueue = guard $vC2GuardQueue;
+        $okC2GuardQueue = $xC2GuardQueue;
     }
-    std::time::duration $okC0SegmentAge = std::time::duration::hours(24);
-    $vC0SegmentAge = $s->duration('SEDIMENT_SEGMENT_AGE', required: false);
-    if ($vC0SegmentAge != null) {
-        $xC0SegmentAge = guard $vC0SegmentAge;
-        $okC0SegmentAge = mv $xC0SegmentAge;
+    int64 $okC2GuardActors = 200000;
+    int64? $vC2GuardActors = $s->int64('SEDIMENT_GUARD_ACTORS', required: false);
+    if ($vC2GuardActors != null) {
+        int64 $xC2GuardActors = guard $vC2GuardActors;
+        $okC2GuardActors = $xC2GuardActors;
     }
-    std::time::duration $okC0SnapshotEvery = std::time::duration::hours(24);
-    $vC0SnapshotEvery = $s->duration('SEDIMENT_SNAPSHOT_EVERY', required: false);
-    if ($vC0SnapshotEvery != null) {
-        $xC0SnapshotEvery = guard $vC0SnapshotEvery;
-        $okC0SnapshotEvery = mv $xC0SnapshotEvery;
+    int64 $okC2GuardKeepDays = 90;
+    int64? $vC2GuardKeepDays = $s->int64('SEDIMENT_GUARD_KEEP_DAYS', required: false);
+    if ($vC2GuardKeepDays != null) {
+        int64 $xC2GuardKeepDays = guard $vC2GuardKeepDays;
+        $okC2GuardKeepDays = $xC2GuardKeepDays;
     }
-    std::time::duration $okC0JournalGroup = std::time::duration::millis(2);
-    $vC0JournalGroup = $s->duration('SEDIMENT_JOURNAL_GROUP', required: false);
-    if ($vC0JournalGroup != null) {
-        $xC0JournalGroup = guard $vC0JournalGroup;
-        $okC0JournalGroup = mv $xC0JournalGroup;
+    string $okC3Intake = '';
+    $vC3Intake = $s->string('SEDIMENT_INTAKE', required: false);
+    if ($vC3Intake != null) {
+        $xC3Intake = guard $vC3Intake;
+        $okC3Intake = mv $xC3Intake;
     }
-    int64 $okC0JournalGroupBytes = 4194304;
-    int64? $vC0JournalGroupBytes = $s->int64('SEDIMENT_JOURNAL_GROUP_BYTES', required: false);
-    if ($vC0JournalGroupBytes != null) {
-        int64 $xC0JournalGroupBytes = guard $vC0JournalGroupBytes;
-        $okC0JournalGroupBytes = $xC0JournalGroupBytes;
+    int64 $okC3IntakeConns = 1024;
+    int64? $vC3IntakeConns = $s->int64('SEDIMENT_INTAKE_CONNS', required: false);
+    if ($vC3IntakeConns != null) {
+        int64 $xC3IntakeConns = guard $vC3IntakeConns;
+        $okC3IntakeConns = $xC3IntakeConns;
     }
-    int64 $okC0JournalFileBytes = 67108864;
-    int64? $vC0JournalFileBytes = $s->int64('SEDIMENT_JOURNAL_FILE_BYTES', required: false);
-    if ($vC0JournalFileBytes != null) {
-        int64 $xC0JournalFileBytes = guard $vC0JournalFileBytes;
-        $okC0JournalFileBytes = $xC0JournalFileBytes;
+    std::time::duration $okC4JournalGroup = std::time::duration::millis(2);
+    $vC4JournalGroup = $s->duration('SEDIMENT_JOURNAL_GROUP', required: false);
+    if ($vC4JournalGroup != null) {
+        $xC4JournalGroup = guard $vC4JournalGroup;
+        $okC4JournalGroup = mv $xC4JournalGroup;
     }
-    int64 $okC0JournalQueue = 1024;
-    int64? $vC0JournalQueue = $s->int64('SEDIMENT_JOURNAL_QUEUE', required: false);
-    if ($vC0JournalQueue != null) {
-        int64 $xC0JournalQueue = guard $vC0JournalQueue;
-        $okC0JournalQueue = $xC0JournalQueue;
+    int64 $okC4JournalGroupBytes = 4194304;
+    int64? $vC4JournalGroupBytes = $s->int64('SEDIMENT_JOURNAL_GROUP_BYTES', required: false);
+    if ($vC4JournalGroupBytes != null) {
+        int64 $xC4JournalGroupBytes = guard $vC4JournalGroupBytes;
+        $okC4JournalGroupBytes = $xC4JournalGroupBytes;
     }
-    int64 $okC0MaxEvent = 1048576;
-    int64? $vC0MaxEvent = $s->int64('SEDIMENT_MAX_EVENT', required: false);
-    if ($vC0MaxEvent != null) {
-        int64 $xC0MaxEvent = guard $vC0MaxEvent;
-        $okC0MaxEvent = $xC0MaxEvent;
+    int64 $okC4JournalFileBytes = 67108864;
+    int64? $vC4JournalFileBytes = $s->int64('SEDIMENT_JOURNAL_FILE_BYTES', required: false);
+    if ($vC4JournalFileBytes != null) {
+        int64 $xC4JournalFileBytes = guard $vC4JournalFileBytes;
+        $okC4JournalFileBytes = $xC4JournalFileBytes;
     }
-    int64 $okC0MaxBatch = Sediment::Config::SedimentConfig::BATCH;
-    int64? $vC0MaxBatch = $s->int64('SEDIMENT_MAX_BATCH', required: false);
-    if ($vC0MaxBatch != null) {
-        int64 $xC0MaxBatch = guard $vC0MaxBatch;
-        $okC0MaxBatch = $xC0MaxBatch;
+    int64 $okC4JournalQueue = 1024;
+    int64? $vC4JournalQueue = $s->int64('SEDIMENT_JOURNAL_QUEUE', required: false);
+    if ($vC4JournalQueue != null) {
+        int64 $xC4JournalQueue = guard $vC4JournalQueue;
+        $okC4JournalQueue = $xC4JournalQueue;
     }
-    std::time::duration $okC0DedupWindow = std::time::duration::hours(24);
-    $vC0DedupWindow = $s->duration('SEDIMENT_DEDUP_WINDOW', required: false);
-    if ($vC0DedupWindow != null) {
-        $xC0DedupWindow = guard $vC0DedupWindow;
-        $okC0DedupWindow = mv $xC0DedupWindow;
+    std::time::duration $okC4DedupWindow = std::time::duration::hours(24);
+    $vC4DedupWindow = $s->duration('SEDIMENT_DEDUP_WINDOW', required: false);
+    if ($vC4DedupWindow != null) {
+        $xC4DedupWindow = guard $vC4DedupWindow;
+        $okC4DedupWindow = mv $xC4DedupWindow;
     }
-    int64 $okC0RetentionDays = 90;
-    int64? $vC0RetentionDays = $s->int64('SEDIMENT_RETENTION_DAYS', required: false);
-    if ($vC0RetentionDays != null) {
-        int64 $xC0RetentionDays = guard $vC0RetentionDays;
-        $okC0RetentionDays = $xC0RetentionDays;
+    int64 $okC5MaxEvent = 1048576;
+    int64? $vC5MaxEvent = $s->int64('SEDIMENT_MAX_EVENT', required: false);
+    if ($vC5MaxEvent != null) {
+        int64 $xC5MaxEvent = guard $vC5MaxEvent;
+        $okC5MaxEvent = $xC5MaxEvent;
     }
-    int64 $okC0DiskBudget = 0;
-    int64? $vC0DiskBudget = $s->int64('SEDIMENT_DISK_BUDGET', required: false);
-    if ($vC0DiskBudget != null) {
-        int64 $xC0DiskBudget = guard $vC0DiskBudget;
-        $okC0DiskBudget = $xC0DiskBudget;
+    int64 $okC5MaxBatch = Sediment::Config::LimitsConfig::BATCH;
+    int64? $vC5MaxBatch = $s->int64('SEDIMENT_MAX_BATCH', required: false);
+    if ($vC5MaxBatch != null) {
+        int64 $xC5MaxBatch = guard $vC5MaxBatch;
+        $okC5MaxBatch = $xC5MaxBatch;
     }
-    int64 $okC0HighWater = 85;
-    int64? $vC0HighWater = $s->int64('SEDIMENT_HIGH_WATER', required: false);
-    if ($vC0HighWater != null) {
-        int64 $xC0HighWater = guard $vC0HighWater;
-        $okC0HighWater = $xC0HighWater;
+    int64 $okC5RetentionDays = 90;
+    int64? $vC5RetentionDays = $s->int64('SEDIMENT_RETENTION_DAYS', required: false);
+    if ($vC5RetentionDays != null) {
+        int64 $xC5RetentionDays = guard $vC5RetentionDays;
+        $okC5RetentionDays = $xC5RetentionDays;
     }
-    int64 $okC0Critical = 95;
-    int64? $vC0Critical = $s->int64('SEDIMENT_CRITICAL', required: false);
-    if ($vC0Critical != null) {
-        int64 $xC0Critical = guard $vC0Critical;
-        $okC0Critical = $xC0Critical;
+    int64 $okC5DiskBudget = 0;
+    int64? $vC5DiskBudget = $s->int64('SEDIMENT_DISK_BUDGET', required: false);
+    if ($vC5DiskBudget != null) {
+        int64 $xC5DiskBudget = guard $vC5DiskBudget;
+        $okC5DiskBudget = $xC5DiskBudget;
     }
-    int64 $okC0QueryMaxBytes = 2147483648;
-    int64? $vC0QueryMaxBytes = $s->int64('SEDIMENT_QUERY_MAX_BYTES', required: false);
-    if ($vC0QueryMaxBytes != null) {
-        int64 $xC0QueryMaxBytes = guard $vC0QueryMaxBytes;
-        $okC0QueryMaxBytes = $xC0QueryMaxBytes;
+    int64 $okC5HighWater = 85;
+    int64? $vC5HighWater = $s->int64('SEDIMENT_HIGH_WATER', required: false);
+    if ($vC5HighWater != null) {
+        int64 $xC5HighWater = guard $vC5HighWater;
+        $okC5HighWater = $xC5HighWater;
     }
-    std::time::duration $okC0QueryTimeout = std::time::duration::secs(30);
-    $vC0QueryTimeout = $s->duration('SEDIMENT_QUERY_TIMEOUT', required: false);
-    if ($vC0QueryTimeout != null) {
-        $xC0QueryTimeout = guard $vC0QueryTimeout;
-        $okC0QueryTimeout = mv $xC0QueryTimeout;
+    int64 $okC5Critical = 95;
+    int64? $vC5Critical = $s->int64('SEDIMENT_CRITICAL', required: false);
+    if ($vC5Critical != null) {
+        int64 $xC5Critical = guard $vC5Critical;
+        $okC5Critical = $xC5Critical;
     }
-    int64 $okC0TailBytes = 67108864;
-    int64? $vC0TailBytes = $s->int64('SEDIMENT_TAIL_BYTES', required: false);
-    if ($vC0TailBytes != null) {
-        int64 $xC0TailBytes = guard $vC0TailBytes;
-        $okC0TailBytes = $xC0TailBytes;
+    int64 $okC6QueryMaxBytes = 2147483648;
+    int64? $vC6QueryMaxBytes = $s->int64('SEDIMENT_QUERY_MAX_BYTES', required: false);
+    if ($vC6QueryMaxBytes != null) {
+        int64 $xC6QueryMaxBytes = guard $vC6QueryMaxBytes;
+        $okC6QueryMaxBytes = $xC6QueryMaxBytes;
     }
-    string $okC0Intake = '';
-    $vC0Intake = $s->string('SEDIMENT_INTAKE', required: false);
-    if ($vC0Intake != null) {
-        $xC0Intake = guard $vC0Intake;
-        $okC0Intake = mv $xC0Intake;
+    std::time::duration $okC6QueryTimeout = std::time::duration::secs(30);
+    $vC6QueryTimeout = $s->duration('SEDIMENT_QUERY_TIMEOUT', required: false);
+    if ($vC6QueryTimeout != null) {
+        $xC6QueryTimeout = guard $vC6QueryTimeout;
+        $okC6QueryTimeout = mv $xC6QueryTimeout;
     }
-    int64 $okC0IntakeConns = 1024;
-    int64? $vC0IntakeConns = $s->int64('SEDIMENT_INTAKE_CONNS', required: false);
-    if ($vC0IntakeConns != null) {
-        int64 $xC0IntakeConns = guard $vC0IntakeConns;
-        $okC0IntakeConns = $xC0IntakeConns;
+    string $okC7Data = 'var';
+    $vC7Data = $s->string('SEDIMENT_DATA', required: false);
+    if ($vC7Data != null) {
+        $xC7Data = guard $vC7Data;
+        $okC7Data = mv $xC7Data;
     }
-    std::time::duration $okC0GuardFlush = std::time::duration::secs(2);
-    $vC0GuardFlush = $s->duration('SEDIMENT_GUARD_FLUSH', required: false);
-    if ($vC0GuardFlush != null) {
-        $xC0GuardFlush = guard $vC0GuardFlush;
-        $okC0GuardFlush = mv $xC0GuardFlush;
+    int64 $okC7Workers = 0;
+    int64? $vC7Workers = $s->int64('SEDIMENT_WORKERS', required: false);
+    if ($vC7Workers != null) {
+        int64 $xC7Workers = guard $vC7Workers;
+        $okC7Workers = $xC7Workers;
     }
-    int64 $okC0GuardQueue = 100000;
-    int64? $vC0GuardQueue = $s->int64('SEDIMENT_GUARD_QUEUE', required: false);
-    if ($vC0GuardQueue != null) {
-        int64 $xC0GuardQueue = guard $vC0GuardQueue;
-        $okC0GuardQueue = $xC0GuardQueue;
+    int64 $okC8BlockBytes = 4194304;
+    int64? $vC8BlockBytes = $s->int64('SEDIMENT_BLOCK_BYTES', required: false);
+    if ($vC8BlockBytes != null) {
+        int64 $xC8BlockBytes = guard $vC8BlockBytes;
+        $okC8BlockBytes = $xC8BlockBytes;
     }
-    int64 $okC0GuardActors = 200000;
-    int64? $vC0GuardActors = $s->int64('SEDIMENT_GUARD_ACTORS', required: false);
-    if ($vC0GuardActors != null) {
-        int64 $xC0GuardActors = guard $vC0GuardActors;
-        $okC0GuardActors = $xC0GuardActors;
+    std::time::duration $okC8FlushAge = std::time::duration::secs(5);
+    $vC8FlushAge = $s->duration('SEDIMENT_FLUSH_AGE', required: false);
+    if ($vC8FlushAge != null) {
+        $xC8FlushAge = guard $vC8FlushAge;
+        $okC8FlushAge = mv $xC8FlushAge;
     }
-    int64 $okC0GuardKeepDays = 90;
-    int64? $vC0GuardKeepDays = $s->int64('SEDIMENT_GUARD_KEEP_DAYS', required: false);
-    if ($vC0GuardKeepDays != null) {
-        int64 $xC0GuardKeepDays = guard $vC0GuardKeepDays;
-        $okC0GuardKeepDays = $xC0GuardKeepDays;
+    int64 $okC8Level = 9;
+    int64? $vC8Level = $s->int64('SEDIMENT_LEVEL', required: false);
+    if ($vC8Level != null) {
+        int64 $xC8Level = guard $vC8Level;
+        $okC8Level = $xC8Level;
     }
-    string $okC0Fault = '';
-    $vC0Fault = $s->string('SEDIMENT_FAULT', required: false);
-    if ($vC0Fault != null) {
-        $xC0Fault = guard $vC0Fault;
-        $okC0Fault = mv $xC0Fault;
+    string $okC8Codec = 'auto';
+    $vC8Codec = $s->string('SEDIMENT_CODEC', required: false);
+    if ($vC8Codec != null) {
+        $xC8Codec = guard $vC8Codec;
+        $okC8Codec = mv $xC8Codec;
+    }
+    int64 $okC8SegmentBytes = 268435456;
+    int64? $vC8SegmentBytes = $s->int64('SEDIMENT_SEGMENT_BYTES', required: false);
+    if ($vC8SegmentBytes != null) {
+        int64 $xC8SegmentBytes = guard $vC8SegmentBytes;
+        $okC8SegmentBytes = $xC8SegmentBytes;
+    }
+    std::time::duration $okC8SegmentAge = std::time::duration::hours(24);
+    $vC8SegmentAge = $s->duration('SEDIMENT_SEGMENT_AGE', required: false);
+    if ($vC8SegmentAge != null) {
+        $xC8SegmentAge = guard $vC8SegmentAge;
+        $okC8SegmentAge = mv $xC8SegmentAge;
+    }
+    std::time::duration $okC8SnapshotEvery = std::time::duration::hours(24);
+    $vC8SnapshotEvery = $s->duration('SEDIMENT_SNAPSHOT_EVERY', required: false);
+    if ($vC8SnapshotEvery != null) {
+        $xC8SnapshotEvery = guard $vC8SnapshotEvery;
+        $okC8SnapshotEvery = mv $xC8SnapshotEvery;
+    }
+    int64 $okC9TailBytes = 67108864;
+    int64? $vC9TailBytes = $s->int64('SEDIMENT_TAIL_BYTES', required: false);
+    if ($vC9TailBytes != null) {
+        int64 $xC9TailBytes = guard $vC9TailBytes;
+        $okC9TailBytes = $xC9TailBytes;
     }
     try $s->done();
-    $b->param<Sediment::Config::SedimentConfig>(Sediment::Config::SedimentConfig($data: mv $okC0Data, $blockBytes: $okC0BlockBytes, $flushAge: mv $okC0FlushAge, $level: $okC0Level, $compactLevel: $okC0CompactLevel, $compactBlockBytes: $okC0CompactBlockBytes, $compactAt: mv $okC0CompactAt, $codec: mv $okC0Codec, $workers: $okC0Workers, $segmentBytes: $okC0SegmentBytes, $segmentAge: mv $okC0SegmentAge, $snapshotEvery: mv $okC0SnapshotEvery, $journalGroup: mv $okC0JournalGroup, $journalGroupBytes: $okC0JournalGroupBytes, $journalFileBytes: $okC0JournalFileBytes, $journalQueue: $okC0JournalQueue, $maxEvent: $okC0MaxEvent, $maxBatch: $okC0MaxBatch, $dedupWindow: mv $okC0DedupWindow, $retentionDays: $okC0RetentionDays, $diskBudget: $okC0DiskBudget, $highWater: $okC0HighWater, $critical: $okC0Critical, $queryMaxBytes: $okC0QueryMaxBytes, $queryTimeout: mv $okC0QueryTimeout, $tailBytes: $okC0TailBytes, $intake: mv $okC0Intake, $intakeConns: $okC0IntakeConns, $guardFlush: mv $okC0GuardFlush, $guardQueue: $okC0GuardQueue, $guardActors: $okC0GuardActors, $guardKeepDays: $okC0GuardKeepDays, $fault: mv $okC0Fault));
+    $b->param<Sediment::Config::CompactionConfig>(Sediment::Config::CompactionConfig($compactLevel: $okC0CompactLevel, $compactBlockBytes: $okC0CompactBlockBytes, $compactAt: mv $okC0CompactAt));
+    $b->param<Sediment::Config::FaultConfig>(Sediment::Config::FaultConfig($fault: mv $okC1Fault));
+    $b->param<Sediment::Config::GuardConfig>(Sediment::Config::GuardConfig($guardFlush: mv $okC2GuardFlush, $guardQueue: $okC2GuardQueue, $guardActors: $okC2GuardActors, $guardKeepDays: $okC2GuardKeepDays));
+    $b->param<Sediment::Config::IntakeConfig>(Sediment::Config::IntakeConfig($intake: mv $okC3Intake, $intakeConns: $okC3IntakeConns));
+    $b->param<Sediment::Config::JournalConfig>(Sediment::Config::JournalConfig($journalGroup: mv $okC4JournalGroup, $journalGroupBytes: $okC4JournalGroupBytes, $journalFileBytes: $okC4JournalFileBytes, $journalQueue: $okC4JournalQueue, $dedupWindow: mv $okC4DedupWindow));
+    $b->param<Sediment::Config::LimitsConfig>(Sediment::Config::LimitsConfig($maxEvent: $okC5MaxEvent, $maxBatch: $okC5MaxBatch, $retentionDays: $okC5RetentionDays, $diskBudget: $okC5DiskBudget, $highWater: $okC5HighWater, $critical: $okC5Critical));
+    $b->param<Sediment::Config::QueryConfig>(Sediment::Config::QueryConfig($queryMaxBytes: $okC6QueryMaxBytes, $queryTimeout: mv $okC6QueryTimeout));
+    $b->param<Sediment::Config::SedimentConfig>(Sediment::Config::SedimentConfig($data: mv $okC7Data, $workers: $okC7Workers));
+    $b->param<Sediment::Config::StorageConfig>(Sediment::Config::StorageConfig($blockBytes: $okC8BlockBytes, $flushAge: mv $okC8FlushAge, $level: $okC8Level, $codec: mv $okC8Codec, $segmentBytes: $okC8SegmentBytes, $segmentAge: mv $okC8SegmentAge, $snapshotEvery: mv $okC8SnapshotEvery));
+    $b->param<Sediment::Config::TailConfig>(Sediment::Config::TailConfig($tailBytes: $okC9TailBytes));
     return .ok;
 }
 
@@ -7727,72 +7745,72 @@ public function configs(nexus::Env $env, container::Builder& $b) : status<nexus:
 public function envs() : array<nexus::EnvVar>
 {
     array<nexus::EnvVar> $all = [];
-    string $d0 = 'var';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_DATA', $type: 'string', $fallback: nexus::EnvVar::text($d0), $required: false, $secret: false, $doc: 'The folder that holds everything: the catalog, the journal, the segments and the secret key. Back up this folder (with `sediment backup`, not a plain copy while serving).', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d1 = 4194304;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_BLOCK_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d1), $required: false, $secret: false, $doc: 'How many raw bytes a block collects before it is compressed. Bigger blocks compress better and cost more to open for a query; 4 MiB stored about 1.5 times less than 1 MiB on real logs (`sediment bench`).', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d2 = std::time::duration::secs(5);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_FLUSH_AGE', $type: 'duration', $fallback: nexus::EnvVar::text($d2), $required: false, $secret: false, $doc: 'The longest a block waits for more events before it is written anyway: how long until an accepted event is searchable (the live tail shows it at once).', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d3 = 9;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_LEVEL', $type: 'int64', $fallback: nexus::EnvVar::text($d3), $required: false, $secret: false, $doc: 'The zstd level blocks are written at. Column blocks hand zstd a tenth of the bytes, so 9 costs little over 3 there. Compaction rewrites sealed segments at `COMPACT_LEVEL`.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d4 = 19;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_LEVEL', $type: 'int64', $fallback: nexus::EnvVar::text($d4), $required: false, $secret: false, $doc: 'Compaction rewrites sealed segments whose blocks are below this level, or small, into column blocks of `COMPACT_BLOCK_BYTES` at it. 19 with 8 MiB blocks stored the PJAS bench at a ratio of 208.5, against 179.4 at ingest.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d5 = 8388608;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_BLOCK_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d5), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    string $d6 = '02-06';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_AT', $type: 'string', $fallback: nexus::EnvVar::text($d6), $required: false, $secret: false, $doc: 'The hours (UTC, `from-to`, `to` not included) compaction runs in; empty never runs it.', $owner: 'Sediment::Config::SedimentConfig');
-    string $d7 = 'auto';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_CODEC', $type: 'string', $fallback: nexus::EnvVar::text($d7), $required: false, $secret: false, $doc: 'How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and keeps whichever is smaller, `1` or `2` only that one, for hosts short of CPU.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d8 = 0;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_WORKERS', $type: 'int64', $fallback: nexus::EnvVar::text($d8), $required: false, $secret: false, $doc: 'Threads compressing blocks and scanning them for queries; zero means half the cores.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d9 = 268435456;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_SEGMENT_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d9), $required: false, $secret: false, $doc: 'When a service\'s open segment is sealed and a new one started: at this size, or this age.', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d10 = std::time::duration::hours(24);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_SEGMENT_AGE', $type: 'duration', $fallback: nexus::EnvVar::text($d10), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d11 = std::time::duration::hours(24);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_SNAPSHOT_EVERY', $type: 'duration', $fallback: nexus::EnvVar::text($d11), $required: false, $secret: false, $doc: 'How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take users, tokens and services from; zero takes none.', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d12 = std::time::duration::millis(2);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_GROUP', $type: 'duration', $fallback: nexus::EnvVar::text($d12), $required: false, $secret: false, $doc: 'How long the journal gathers batches before one sync covers them all, and the most bytes one sync waits for.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d13 = 4194304;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_GROUP_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d13), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d14 = 67108864;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_FILE_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d14), $required: false, $secret: false, $doc: 'When a journal file is closed and the next one started.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d15 = 1024;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_QUEUE', $type: 'int64', $fallback: nexus::EnvVar::text($d15), $required: false, $secret: false, $doc: 'How many batches may wait for the journal before ingestion answers 503.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d16 = 1048576;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_MAX_EVENT', $type: 'int64', $fallback: nexus::EnvVar::text($d16), $required: false, $secret: false, $doc: 'The largest event and the largest batch taken. Bigger ones are refused, never truncated.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d17 = Sediment::Config::SedimentConfig::BATCH;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_MAX_BATCH', $type: 'int64', $fallback: nexus::EnvVar::text($d17), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d18 = std::time::duration::hours(24);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_DEDUP_WINDOW', $type: 'duration', $fallback: nexus::EnvVar::text($d18), $required: false, $secret: false, $doc: 'How long a producer\'s batch numbers are remembered, so a retry inside this window is acknowledged without being stored twice.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d19 = 90;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_RETENTION_DAYS', $type: 'int64', $fallback: nexus::EnvVar::text($d19), $required: false, $secret: false, $doc: 'How long a service\'s events are kept when the service has no retention of its own.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d20 = 0;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_DISK_BUDGET', $type: 'int64', $fallback: nexus::EnvVar::text($d20), $required: false, $secret: false, $doc: 'The most bytes sediment may use on disk; zero means the whole file system. At `HIGH_WATER` percent of it the oldest segments expire, at `CRITICAL` percent ingestion answers 503.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d21 = 85;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_HIGH_WATER', $type: 'int64', $fallback: nexus::EnvVar::text($d21), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d22 = 95;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_CRITICAL', $type: 'int64', $fallback: nexus::EnvVar::text($d22), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d23 = 2147483648;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_QUERY_MAX_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d23), $required: false, $secret: false, $doc: 'What one query may cost: raw bytes decompressed, and time.', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d24 = std::time::duration::secs(30);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_QUERY_TIMEOUT', $type: 'duration', $fallback: nexus::EnvVar::text($d24), $required: false, $secret: false, $doc: '', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d25 = 67108864;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_TAIL_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d25), $required: false, $secret: false, $doc: 'How many raw bytes of recent events the live tail keeps for clients that resume.', $owner: 'Sediment::Config::SedimentConfig');
-    string $d26 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE', $type: 'string', $fallback: nexus::EnvVar::text($d26), $required: false, $secret: false, $doc: 'Where the line intake listens for producers that keep a TCP connection open and write `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`. Empty leaves it off. Plain TCP: put TLS in front of it.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d27 = 1024;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE_CONNS', $type: 'int64', $fallback: nexus::EnvVar::text($d27), $required: false, $secret: false, $doc: 'The most connections the line intake keeps open at once; more are closed as they come.', $owner: 'Sediment::Config::SedimentConfig');
-    std::time::duration $d28 = std::time::duration::secs(2);
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_FLUSH', $type: 'duration', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'How often Guard writes what it counted about actors (and the strikes and bans its rules made) to the catalog.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d29 = 100000;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_QUEUE', $type: 'int64', $fallback: nexus::EnvVar::text($d29), $required: false, $secret: false, $doc: 'The most events that may wait for Guard; more are dropped from its counts (never from the logs), so Guard never holds up ingestion.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d30 = 200000;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_ACTORS', $type: 'int64', $fallback: nexus::EnvVar::text($d30), $required: false, $secret: false, $doc: 'The most actors whose rule windows Guard keeps in memory; the idlest are forgotten first.', $owner: 'Sediment::Config::SedimentConfig');
-    int64 $d31 = 90;
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_KEEP_DAYS', $type: 'int64', $fallback: nexus::EnvVar::text($d31), $required: false, $secret: false, $doc: 'How many days of an actor\'s daily counts Guard keeps. Bans and strikes are kept for good.', $owner: 'Sediment::Config::SedimentConfig');
-    string $d32 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d32), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`, for the recovery tests.', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d0 = 19;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_LEVEL', $type: 'int64', $fallback: nexus::EnvVar::text($d0), $required: false, $secret: false, $doc: 'Compaction rewrites sealed segments whose blocks are below this level, or small, into column blocks of `COMPACT_BLOCK_BYTES` at it. 19 with 8 MiB blocks stored the PJAS bench at a ratio of 208.5, against 179.4 at ingest.', $owner: 'Sediment::Config::CompactionConfig');
+    int64 $d1 = 8388608;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_BLOCK_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d1), $required: false, $secret: false, $doc: 'How big the column blocks compaction writes are, in raw bytes.', $owner: 'Sediment::Config::CompactionConfig');
+    string $d2 = '02-06';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_COMPACT_AT', $type: 'string', $fallback: nexus::EnvVar::text($d2), $required: false, $secret: false, $doc: 'The hours (UTC, `from-to`, `to` not included) compaction runs in; empty never runs it.', $owner: 'Sediment::Config::CompactionConfig');
+    string $d3 = '';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d3), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`, for the recovery tests.', $owner: 'Sediment::Config::FaultConfig');
+    std::time::duration $d4 = std::time::duration::secs(2);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_FLUSH', $type: 'duration', $fallback: nexus::EnvVar::text($d4), $required: false, $secret: false, $doc: 'How often Guard writes what it counted about actors (and the strikes and bans its rules made) to the app\'s database.', $owner: 'Sediment::Config::GuardConfig');
+    int64 $d5 = 100000;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_QUEUE', $type: 'int64', $fallback: nexus::EnvVar::text($d5), $required: false, $secret: false, $doc: 'The most events that may wait for Guard; more are dropped from its counts (never from the logs), so Guard never holds up ingestion.', $owner: 'Sediment::Config::GuardConfig');
+    int64 $d6 = 200000;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_ACTORS', $type: 'int64', $fallback: nexus::EnvVar::text($d6), $required: false, $secret: false, $doc: 'The most actors whose rule windows Guard keeps in memory; the idlest are forgotten first.', $owner: 'Sediment::Config::GuardConfig');
+    int64 $d7 = 90;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_KEEP_DAYS', $type: 'int64', $fallback: nexus::EnvVar::text($d7), $required: false, $secret: false, $doc: 'How many days of an actor\'s daily counts Guard keeps. Bans and strikes are kept for good.', $owner: 'Sediment::Config::GuardConfig');
+    string $d8 = '';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE', $type: 'string', $fallback: nexus::EnvVar::text($d8), $required: false, $secret: false, $doc: 'Where the line intake listens for producers that keep a TCP connection open and write `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`. Empty leaves it off. Plain TCP: put TLS in front of it.', $owner: 'Sediment::Config::IntakeConfig');
+    int64 $d9 = 1024;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE_CONNS', $type: 'int64', $fallback: nexus::EnvVar::text($d9), $required: false, $secret: false, $doc: 'The most connections the line intake keeps open at once; more are closed as they come.', $owner: 'Sediment::Config::IntakeConfig');
+    std::time::duration $d10 = std::time::duration::millis(2);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_GROUP', $type: 'duration', $fallback: nexus::EnvVar::text($d10), $required: false, $secret: false, $doc: 'How long the journal gathers batches before one sync covers them all.', $owner: 'Sediment::Config::JournalConfig');
+    int64 $d11 = 4194304;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_GROUP_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d11), $required: false, $secret: false, $doc: 'The most bytes one journal sync waits for.', $owner: 'Sediment::Config::JournalConfig');
+    int64 $d12 = 67108864;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_FILE_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d12), $required: false, $secret: false, $doc: 'When a journal file is closed and the next one started.', $owner: 'Sediment::Config::JournalConfig');
+    int64 $d13 = 1024;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_JOURNAL_QUEUE', $type: 'int64', $fallback: nexus::EnvVar::text($d13), $required: false, $secret: false, $doc: 'How many batches may wait for the journal before ingestion answers 503.', $owner: 'Sediment::Config::JournalConfig');
+    std::time::duration $d14 = std::time::duration::hours(24);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_DEDUP_WINDOW', $type: 'duration', $fallback: nexus::EnvVar::text($d14), $required: false, $secret: false, $doc: 'How long a producer\'s batch numbers are remembered, so a retry inside this window is acknowledged without being stored twice.', $owner: 'Sediment::Config::JournalConfig');
+    int64 $d15 = 1048576;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_MAX_EVENT', $type: 'int64', $fallback: nexus::EnvVar::text($d15), $required: false, $secret: false, $doc: 'The largest event taken; bigger ones are refused, never truncated.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d16 = Sediment::Config::LimitsConfig::BATCH;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_MAX_BATCH', $type: 'int64', $fallback: nexus::EnvVar::text($d16), $required: false, $secret: false, $doc: 'The largest batch taken, inflated; bigger ones are refused, never truncated.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d17 = 90;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_RETENTION_DAYS', $type: 'int64', $fallback: nexus::EnvVar::text($d17), $required: false, $secret: false, $doc: 'How long a service\'s events are kept when the service has no retention of its own.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d18 = 0;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_DISK_BUDGET', $type: 'int64', $fallback: nexus::EnvVar::text($d18), $required: false, $secret: false, $doc: 'The most bytes sediment may use on disk; zero means the whole file system.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d19 = 85;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_HIGH_WATER', $type: 'int64', $fallback: nexus::EnvVar::text($d19), $required: false, $secret: false, $doc: 'The percent of `DISK_BUDGET` (or of the file system) at which the oldest segments expire.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d20 = 95;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_CRITICAL', $type: 'int64', $fallback: nexus::EnvVar::text($d20), $required: false, $secret: false, $doc: 'The percent of `DISK_BUDGET` (or of the file system) at which ingestion answers 503.', $owner: 'Sediment::Config::LimitsConfig');
+    int64 $d21 = 2147483648;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_QUERY_MAX_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d21), $required: false, $secret: false, $doc: 'The most raw bytes one query may decompress.', $owner: 'Sediment::Config::QueryConfig');
+    std::time::duration $d22 = std::time::duration::secs(30);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_QUERY_TIMEOUT', $type: 'duration', $fallback: nexus::EnvVar::text($d22), $required: false, $secret: false, $doc: 'The longest one query may run.', $owner: 'Sediment::Config::QueryConfig');
+    string $d23 = 'var';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_DATA', $type: 'string', $fallback: nexus::EnvVar::text($d23), $required: false, $secret: false, $doc: 'The folder that holds everything: the catalog, the app database, the journal, the segments and the secret key. Back up this folder (with `sediment backup`, not a plain copy while serving).', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d24 = 0;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_WORKERS', $type: 'int64', $fallback: nexus::EnvVar::text($d24), $required: false, $secret: false, $doc: 'Threads compressing blocks and scanning them for queries; zero means half the cores.', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d25 = 4194304;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_BLOCK_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d25), $required: false, $secret: false, $doc: 'How many raw bytes a block collects before it is compressed. Bigger blocks compress better and cost more to open for a query; 4 MiB stored about 1.5 times less than 1 MiB on real logs (`sediment bench`).', $owner: 'Sediment::Config::StorageConfig');
+    std::time::duration $d26 = std::time::duration::secs(5);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_FLUSH_AGE', $type: 'duration', $fallback: nexus::EnvVar::text($d26), $required: false, $secret: false, $doc: 'The longest a block waits for more events before it is written anyway: how long until an accepted event is searchable (the live tail shows it at once).', $owner: 'Sediment::Config::StorageConfig');
+    int64 $d27 = 9;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_LEVEL', $type: 'int64', $fallback: nexus::EnvVar::text($d27), $required: false, $secret: false, $doc: 'The zstd level blocks are written at. Column blocks hand zstd a tenth of the bytes, so 9 costs little over 3 there. Compaction rewrites sealed segments at `COMPACT_LEVEL`.', $owner: 'Sediment::Config::StorageConfig');
+    string $d28 = 'auto';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_CODEC', $type: 'string', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'How blocks are encoded before zstd: `auto` tries frames (codec 1) and columns (codec 2) and keeps whichever is smaller, `1` or `2` only that one, for hosts short of CPU.', $owner: 'Sediment::Config::StorageConfig');
+    int64 $d29 = 268435456;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_SEGMENT_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d29), $required: false, $secret: false, $doc: 'When a service\'s open segment is sealed and a new one started: at this size.', $owner: 'Sediment::Config::StorageConfig');
+    std::time::duration $d30 = std::time::duration::hours(24);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_SEGMENT_AGE', $type: 'duration', $fallback: nexus::EnvVar::text($d30), $required: false, $secret: false, $doc: 'When a service\'s open segment is sealed and a new one started: at this age.', $owner: 'Sediment::Config::StorageConfig');
+    std::time::duration $d31 = std::time::duration::hours(24);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_SNAPSHOT_EVERY', $type: 'duration', $fallback: nexus::EnvVar::text($d31), $required: false, $secret: false, $doc: 'How often the catalog is copied to `catalog.snapshot.sqlite` (also once at every start), for a rebuild to take services and statistics from; zero takes none.', $owner: 'Sediment::Config::StorageConfig');
+    int64 $d32 = 67108864;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_TAIL_BYTES', $type: 'int64', $fallback: nexus::EnvVar::text($d32), $required: false, $secret: false, $doc: 'How many raw bytes of recent events the live tail keeps for clients that resume.', $owner: 'Sediment::Config::TailConfig');
     return $all;
 }
 
