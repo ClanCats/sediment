@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * A journal file whose events are all published could not be deleted.
+ */
+#[nexus::log: { level: "warn", message: "a published journal file could not be deleted" }]
+public struct JournalFileKept
+{
+    public string $file;
+    public string $error;
+}

@@ -1,0 +1,16 @@
+namespace Sediment::Logs;
+
+/**
+ * A service's small or old segments were rewritten into one.
+ */
+#[nexus::log: { level: "info", message: "compacted" }]
+public struct SegmentsCompacted
+{
+    public int64 $service;
+    public int64 $segments;
+    public int64 $into;
+    public int64 $blocksIn;
+    public int64 $blocksOut;
+    public int64 $bytesIn;
+    public int64 $bytesOut;
+}

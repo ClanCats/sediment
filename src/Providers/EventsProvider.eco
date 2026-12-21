@@ -24,7 +24,7 @@ public class EventsProvider : nexus::Provider
         $app->bindTransformer<Hit, EventTransformer>(EventTransformer($app->get<Directory>()));
         $app->bind<Search>(shared: function(Container $c) : Search {
             SedimentConfig $config = $c->get<SedimentConfig>();
-            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->threads(), $c->get<Readers>(), $c->get<Metrics>());
+            return Search($c->get<Catalog>(), $config->queryMaxBytes, $config->queryTimeout, $config->threads(), $c->get<Readers>(), $c->get<Metrics>(), $c->get<nexus::Logger>());
         });
         $app->bindAction<Events>((Container $c) => Events($c->get<Search>(), $c->get<Directory>(), $c->get<EventTransformer>()))
             ->route([.get], '/v1/events');

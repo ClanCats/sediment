@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The data folder is somewhere else than the catalog says: its segment paths were moved along.
+ */
+#[nexus::log: { level: "info", message: "the data folder moved: segment paths now name this one" }]
+public struct DataFolderMoved
+{
+    public int64 $segments;
+}

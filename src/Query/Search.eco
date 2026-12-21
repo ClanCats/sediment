@@ -8,6 +8,7 @@ use Sediment::Codec::Event;
 use Sediment::Native::{Decompressor, File};
 use Sediment::Metrics::Metrics;
 use Sediment::Store::{Blocks, Readers, StoreError};
+use Sediment::Logs::ReaderUnstarted;
 
 /**
  * Runs queries over the published blocks. The catalog picks the candidate blocks (service, time
@@ -21,6 +22,7 @@ use Sediment::Store::{Blocks, Readers, StoreError};
 #[atomic]
 public class Search
 {
+    private nexus::Logger $log;
     private Catalog $catalog;
     private int64 $maxBytes;
     private time::duration $timeout;
@@ -33,8 +35,9 @@ public class Search
     private thread::mutex<array<thread::handle>> $threads = thread::mutex<array<thread::handle>>(array<thread::handle>());
     private atomic<uint64> $turn = atomic<uint64>(0);
 
-    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers, Readers $readers, Metrics $metrics)
+    public constructor(Catalog $catalog, int64 $maxBytes, time::duration $timeout, int64 $workers, Readers $readers, Metrics $metrics, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->readers = $readers;
         $this->metrics = $metrics;
         $this->catalog = $catalog;
@@ -57,7 +60,7 @@ public class Search
                 }
             }) else ($e) {
                 // fewer readers, or none: blocks are then read on the query's own thread
-                nexus::Logger::process()->warn('a query reader did not start', ['error' => $e->message()]);
+                $this->log->emit<ReaderUnstarted>($e->message());
                 break;
             };
             $this->pool[] = $tx;

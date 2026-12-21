@@ -7,6 +7,7 @@ use Sediment::Codec::Clock;
 use Sediment::Journal::{Fault, Files, Journal};
 use Sediment::Native::FileError;
 use Sediment::Store::{Block, BlockHeader, OpenSegment};
+use Sediment::Logs::{PublishingStopped, RedactionsUncounted};
 
 /**
  * Publishes blocks in each service's order, in rounds: whatever blocks are waiting (up to `ROUND`)
@@ -25,6 +26,7 @@ use Sediment::Store::{Block, BlockHeader, OpenSegment};
 #[atomic]
 public class Coordinator
 {
+    private nexus::Logger $log;
     private fs::path $data;
     private Catalog $catalog;
     private Files $files;
@@ -43,8 +45,9 @@ public class Coordinator
     private map<int64, map<uint64, Encoded>> $waiting = map<int64, map<uint64, Encoded>>();
     private map<int64, OpenSegment> $open = map<int64, OpenSegment>();
 
-    public constructor(const fs::path& $data, Catalog $catalog, Files $files, Journal $journal, Fault $fault, int64 $segmentBytes, int64 $segmentAgeNs, Tally $tally, Ids $ids)
+    public constructor(const fs::path& $data, Catalog $catalog, Files $files, Journal $journal, Fault $fault, int64 $segmentBytes, int64 $segmentAgeNs, Tally $tally, Ids $ids, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->tally = $tally;
         $this->ids = $ids;
         $this->data = $data;
@@ -331,7 +334,7 @@ public class Coordinator
             return Tally::store($catalog, $left);
         });
         guard $r else ($why) {
-            nexus::Logger::process()->warn('redaction counts were not stored', ['error' => "{$why}"]);
+            $this->log->emit<RedactionsUncounted>("{$why}");
             return;
         };
     }
@@ -370,7 +373,7 @@ public class Coordinator
 
     private function halt(const string& $why) : void
     {
-        nexus::Logger::process()->error('publishing stopped', ['error' => $why]);
+        $this->log->emit<PublishingStopped>($why);
         $this->fault->trip();
     }
 }

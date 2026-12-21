@@ -1,5 +1,7 @@
 namespace Sediment::Journal;
 
+use Sediment::Logs::CrashingOnPurpose;
+
 /**
  * A crash on purpose, for the recovery tests (`SEDIMENT_FAULT`): when the pipeline reaches the
  * named point it stops right there, as if the process had died, and leaves the disk exactly as it
@@ -10,12 +12,14 @@ namespace Sediment::Journal;
 #[atomic]
 public class Fault
 {
+    private nexus::Logger $log;
     private string $point;
     // set on the journal and coordinator threads, read on request threads
     private atomic<bool> $tripped = atomic<bool>(false);
 
-    public constructor(const string& $point)
+    public constructor(const string& $point, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->point = $point;
     }
 
@@ -29,7 +33,7 @@ public class Fault
         }
         if (!$this->point->empty() && $this->point == $point) {
             $this->tripped->store(true);
-            nexus::Logger::process()->warn('crashing on purpose (SEDIMENT_FAULT)', ['at' => $point]);
+            $this->log->emit<CrashingOnPurpose>($point);
             return true;
         }
         return false;

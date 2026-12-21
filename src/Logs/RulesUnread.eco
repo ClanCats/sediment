@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard could not read its rules, so none apply until it can.
+ */
+#[nexus::log: { level: "warn", message: "guard could not read its rules: none apply" }]
+public struct RulesUnread
+{
+    public string $error;
+}

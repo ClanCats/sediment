@@ -29,9 +29,9 @@ public class GuardProvider : nexus::Provider
         carbon::DB $db = $app->get<carbon::DB>();
         Engine $engine = $app->get<Engine>();
         $changes = Changes();
-        $allow = AllowList($db, $changes);
-        $rules = RuleBook($db, $changes);
-        $guard = Guard($db, $app->get<Directory>(), $changes, $allow, $rules, $app->get<Metrics>(), $app->get<SedimentConfig>());
+        $allow = AllowList($db, $changes, $app->get<nexus::Logger>());
+        $rules = RuleBook($db, $changes, $app->get<nexus::Logger>());
+        $guard = Guard($db, $app->get<Directory>(), $changes, $allow, $rules, $app->get<Metrics>(), $app->get<SedimentConfig>(), $app->get<nexus::Logger>());
         $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
             $guard->take($rs);
         });

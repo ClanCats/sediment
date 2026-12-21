@@ -11,6 +11,7 @@ use Sediment::Lifecycle::{Compactor, Keeper, Pressure};
 use Sediment::Native::{File, Lock};
 use Sediment::Services::Directory;
 use Sediment::Store::{BlockHeader, OpenSegment, Readers, SegmentHeader, SegmentPaths};
+use Sediment::Logs::{CatalogRebuilding, CatalogRebuilt, DataFolderMoved, RebuildLeftOut, JournalReplayed, RecoveryProblem, SnapshotSkipped};
 
 /**
  * The write path, as one thing to start and stop: the journal, the batcher, the encoders and the
@@ -31,6 +32,7 @@ use Sediment::Store::{BlockHeader, OpenSegment, Readers, SegmentHeader, SegmentP
 #[atomic]
 public class Engine
 {
+    private nexus::Logger $log;
     private SedimentConfig $config;
     private fs::path $data;
 
@@ -60,13 +62,14 @@ public class Engine
     private Tally $tally = Tally();
     private Ids $ids = Ids();
 
-    public constructor(const SedimentConfig& $config, Catalog $shared, Readers $readers)
+    public constructor(const SedimentConfig& $config, Catalog $shared, Readers $readers, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->readers = $readers;
         $this->config = $config;
         $this->shared = $shared;
         $this->data = fs::path($config->data);
-        $this->fault = Fault($config->fault);
+        $this->fault = Fault($config->fault, $log);
     }
 
     /**
@@ -182,7 +185,7 @@ public class Engine
             try $this->rebuild($wrong);
         }
         $publishing = try Catalog::open($file);
-        $files = Files($this->data / 'journal');
+        $files = Files($this->data / 'journal', $this->log);
         result<Recovered, PipelineError> $tried = Engine::recover($this->data, $publishing, $files);
         string? $behind = Engine::behind($tried);
         if ($behind != null) {
@@ -191,24 +194,24 @@ public class Engine
             try $this->rebuild($behind ?? '');
             $reopened = try Catalog::open($file);
             $publishing = $reopened;
-            $files = Files($this->data / 'journal');
+            $files = Files($this->data / 'journal', $this->log);
             $tried = Engine::recover($this->data, $publishing, $files);
         }
         $r = try $tried;
         $journaling = try Catalog::open($file);
-        nexus::Logger::process()->info('recovered', ['replayed' => $r->replayed, 'cut_bytes' => $r->cut, 'next_seq' => $r->nextSeq as int64, 'journal_files' => $files->count() as int64]);
+        $this->log->emit<JournalReplayed>($r->replayed, $r->cut, $r->nextSeq as int64, $files->count() as int64);
         if ($r->moved > 0) {
-            nexus::Logger::process()->info('the data folder moved: segment paths now name this one', ['segments' => $r->moved]);
+            $this->log->emit<DataFolderMoved>($r->moved);
         }
         foreach ($r->problems as const &$p) {
-            nexus::Logger::process()->error('recovery found a problem', ['problem' => $p]);
+            $this->log->emit<RecoveryProblem>($p);
         }
 
         int64 $workers = $this->config->threads();
         int32 $level = $this->config->level as int32;
 
-        $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes);
-        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally, $this->ids);
+        $journal = Journal($this->data / 'journal', $files, $journaling, $this->fault, $this->config->journalQueue, $this->config->journalGroup, $this->config->journalGroupBytes, $this->config->journalFileBytes, $this->log);
+        $coordinator = Coordinator($this->data, $publishing, $files, $journal, $this->fault, $this->config->segmentBytes, $this->config->segmentAge->as_nanos() as int64, $this->tally, $this->ids, $this->log);
         $this->ids->seed($r->nextBlock, $r->nextSegment);
         $coordinator->resume($r->progress, $r->open);
 
@@ -257,17 +260,17 @@ public class Engine
             $cg->value = $coordinator;
         }
         $this->ticker = $ticker;
-        $keeper = Keeper($publishing, $this->readers, $this->pressure, $this->config);
+        $keeper = Keeper($publishing, $this->readers, $this->pressure, $this->config, $this->log);
         $keeper->start();
         $this->keeper = $keeper;
         // a connection of its own: its long reads never see another thread's open transaction
         $compacting = try Catalog::open($file);
-        $compactor = Compactor($this->data, $compacting, $this->ids, $keeper, $this->config);
+        $compactor = Compactor($this->data, $compacting, $this->ids, $keeper, $this->config, $this->log);
         $compactor->start();
         $this->compactor = $compactor;
-        Directory($this->shared, $this->data)->rememberAll();
+        Directory($this->shared, $this->data, $this->log)->rememberAll();
         if ($this->config->snapshotEvery->as_nanos() > 0) {
-            $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery);
+            $snapshots = Snapshots($file, $this->data / Catalog::SNAPSHOT, $this->config->snapshotEvery, $this->log);
             $snapshots->start();
             $this->snapshots = $snapshots;
         }
@@ -315,15 +318,15 @@ public class Engine
      */
     private function rebuild(const string& $why) : status<PipelineError>
     {
-        nexus::Logger::process()->error('the catalog is damaged or behind the segments: rebuilding it from them', ['why' => $why]);
+        $this->log->emit<CatalogRebuilding>($why);
         $this->shared->close();
         Rebuilt $done = guard Rebuild::run($this->data, $this->config->threads()) else ($e) {
             return .error(.rebuild("{$e}"));
         };
         foreach ($done->problems as const &$p) {
-            nexus::Logger::process()->warn('the rebuild left something out', ['problem' => $p]);
+            $this->log->emit<RebuildLeftOut>($p);
         }
-        nexus::Logger::process()->info('the catalog was rebuilt', ['segments' => $done->segments, 'blocks' => $done->blocks, 'set_aside' => $done->setAside]);
+        $this->log->emit<CatalogRebuilt>($done->segments, $done->blocks, $done->setAside);
         try $this->shared->reopen($this->data / Catalog::FILE);
         return .ok;
     }
@@ -631,14 +634,16 @@ internal struct Cut
 #[atomic]
 internal class Snapshots
 {
+    private nexus::Logger $log;
     private fs::path $catalog;
     private fs::path $to;
     private int64 $everyMs;
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
-    public constructor(const fs::path& $catalog, const fs::path& $to, time::duration $every)
+    public constructor(const fs::path& $catalog, const fs::path& $to, time::duration $every, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->catalog = $catalog;
         $this->to = $to;
         $this->everyMs = $every->as_millis() as int64;
@@ -673,11 +678,11 @@ internal class Snapshots
     public function take() : void
     {
         $c = guard Catalog::open($this->catalog) else ($e) {
-            nexus::Logger::process()->warn('no catalog snapshot was taken', ['error' => "{$e}"]);
+            $this->log->emit<SnapshotSkipped>("{$e}");
             return;
         };
         guard $c->snapshot($this->to) else ($e) {
-            nexus::Logger::process()->warn('no catalog snapshot was taken', ['error' => "{$e}"]);
+            $this->log->emit<SnapshotSkipped>("{$e}");
             $c->close();
             return;
         };

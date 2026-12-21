@@ -1,0 +1,12 @@
+namespace Sediment::Logs;
+
+/**
+ * The catalog was made again from the segments; the one it replaced is set aside.
+ */
+#[nexus::log: { level: "info", message: "the catalog was rebuilt" }]
+public struct CatalogRebuilt
+{
+    public int64 $segments;
+    public int64 $blocks;
+    public string $setAside;
+}

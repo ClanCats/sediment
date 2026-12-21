@@ -2,6 +2,7 @@ namespace Sediment::Catalog;
 
 use std::fs;
 use std::thread;
+use Sediment::Logs::RollbackFailed;
 
 /**
  * The SQLite catalog in the data folder: users, services, producers and their batch numbers, the
@@ -492,7 +493,7 @@ public class Catalog
     private function rollback() : void
     {
         guard $this->db->exec('ROLLBACK') else ($e) {
-            nexus::Logger::process()->error('a catalog transaction could not be rolled back', ['error' => "{$e}"]);
+            nexus::Logger::process()->emit<RollbackFailed>("{$e}");
             return;
         };
     }

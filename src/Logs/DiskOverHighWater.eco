@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * The disk is over its high-water mark and nothing sealed is left to let go of.
+ */
+#[nexus::log: { level: "warn", message: "the disk is over its high-water mark and nothing sealed is left to expire" }]
+public struct DiskOverHighWater
+{
+    public int64 $used;
+    public int64 $total;
+}

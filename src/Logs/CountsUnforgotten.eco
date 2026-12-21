@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard could not forget the counts past `SEDIMENT_GUARD_KEEP_DAYS`.
+ */
+#[nexus::log: { level: "warn", message: "guard could not forget old counts" }]
+public struct CountsUnforgotten
+{
+    public string $error;
+}

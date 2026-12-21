@@ -3,6 +3,7 @@ namespace Sediment::Ingest;
 use std::thread;
 use Sediment::Codec::{Attr, Event, Value};
 use Sediment::Filter::{Filter, Level, Regex, RegexError};
+use Sediment::Logs::RedactionBroken;
 
 /**
  * Keeps secrets out of every event before it reaches the journal: first the service's filter
@@ -17,6 +18,12 @@ public class Redactor
     private thread::mutex<map<int64, Compiled>> $cache = thread::mutex<map<int64, Compiled>>(map<int64, Compiled>());
     private Filter $quick = Filter(.quick);
     private Filter $heavy = Filter(.heavy);
+    private nexus::Logger $log;
+
+    public constructor(nexus::Logger $log)
+    {
+        $this->log = $log;
+    }
 
     /**
      * The rules in `$json` (`[{"pattern": "...", "replace": "..."}]`), compiled; the reason when
@@ -163,7 +170,7 @@ public class Redactor
                 $rules = $compiled;
             },
             .error($e) => {
-                nexus::Logger::process()->error('the redaction rules no longer compile; nothing is redacted', ['service' => $service, 'error' => "{$e}"]);
+                $this->log->emit<RedactionBroken>($service, "{$e}");
             },
         };
         $held->value[$service] = Compiled($json, $rules);

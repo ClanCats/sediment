@@ -8,6 +8,7 @@ use std::thread;
 use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Filter::Level;
+use Sediment::Logs::{SidecarUnwritten, SidecarsUnwritten};
 
 /**
  * The services, kept in the catalog and cached in memory, because ingestion asks for one on
@@ -18,6 +19,7 @@ use Sediment::Filter::Level;
 #[atomic]
 public class Directory
 {
+    private nexus::Logger $log;
     /**
      * The sidecar's name in a service's segment folder.
      */
@@ -27,8 +29,9 @@ public class Directory
     private fs::path $data;
     private thread::mutex<map<int64, Service>> $cache = thread::mutex<map<int64, Service>>(map<int64, Service>());
 
-    public constructor(Catalog $catalog, const fs::path& $data)
+    public constructor(Catalog $catalog, const fs::path& $data, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->catalog = $catalog;
         $this->data = $data;
     }
@@ -91,7 +94,7 @@ public class Directory
     public function rememberAll() : void
     {
         array<Service> $all = guard $this->all() else ($e) {
-            nexus::Logger::process()->warn('the service sidecars were not written', ['error' => "{$e}"]);
+            $this->log->emit<SidecarsUnwritten>("{$e}");
             return;
         };
         foreach ($all as const &$s) {
@@ -103,11 +106,11 @@ public class Directory
     {
         fs::path $dir = $this->data / 'segments' / "{$s->id}";
         guard fs::mkdir($dir, recursive: true) else ($e) {
-            nexus::Logger::process()->warn('a service sidecar was not written', ['service' => $s->name, 'error' => "{$e}"]);
+            $this->log->emit<SidecarUnwritten>($s->name, "{$e}");
             return;
         };
         guard fs::replace($dir / Directory::SIDECAR, Directory::sidecar($s)) else ($e) {
-            nexus::Logger::process()->warn('a service sidecar was not written', ['service' => $s->name, 'error' => "{$e}"]);
+            $this->log->emit<SidecarUnwritten>($s->name, "{$e}");
             return;
         };
     }

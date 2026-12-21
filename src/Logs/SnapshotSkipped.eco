@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The periodic copy of the catalog, which a rebuild reads when the catalog breaks, was not taken.
+ */
+#[nexus::log: { level: "warn", message: "no catalog snapshot was taken" }]
+public struct SnapshotSkipped
+{
+    public string $error;
+}

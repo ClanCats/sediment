@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * The catalog is damaged or behind the segments, and is rebuilt from them before the server takes
+ * traffic.
+ */
+#[nexus::log: { level: "error", message: "the catalog is damaged or behind the segments: rebuilding it from them" }]
+public struct CatalogRebuilding
+{
+    public string $why;
+}

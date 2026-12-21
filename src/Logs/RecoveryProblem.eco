@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Recovery found something wrong that it could work around.
+ */
+#[nexus::log: { level: "error", message: "recovery found a problem" }]
+public struct RecoveryProblem
+{
+    public string $problem;
+}

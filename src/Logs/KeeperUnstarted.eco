@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The keeper's thread did not start: nothing expires and the disk is not watched.
+ */
+#[nexus::log: { level: "error", message: "the keeper did not start: nothing expires" }]
+public struct KeeperUnstarted
+{
+    public string $error;
+}

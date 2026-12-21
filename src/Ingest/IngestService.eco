@@ -7,6 +7,7 @@ use Sediment::Journal::{Ack, Journal, Record, Refusal};
 use Sediment::Metrics::Metrics;
 use Sediment::Pipeline::Engine;
 use Sediment::Services::{Directory, Service};
+use Sediment::Logs::BatchNotStored;
 
 /**
  * Takes a parsed batch for a service: gives every event what the batch's resource says, names
@@ -18,6 +19,7 @@ use Sediment::Services::{Directory, Service};
 #[atomic]
 public class IngestService
 {
+    private nexus::Logger $log;
     private Engine $engine;
     private Directory $directory;
     private Producers $producers;
@@ -68,8 +70,9 @@ public class IngestService
         };
     }
 
-    public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config)
+    public constructor(Engine $engine, Directory $directory, Producers $producers, Instances $instances, Redactor $redactor, Quotas $quotas, Metrics $metrics, const SedimentConfig& $config, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->quotas = $quotas;
         $this->metrics = $metrics;
         $this->engine = $engine;
@@ -142,7 +145,7 @@ public class IngestService
                     .failed($why) => {
                         $this->metrics->failed->add(1);
                         // the producer hears only that it may retry; the cause is for the log
-                        nexus::Logger::process()->error('a batch could not be stored', ['error' => $why]);
+                        $this->log->emit<BatchNotStored>($why);
                     },
                 };
             },

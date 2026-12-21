@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Old batch numbers could not be forgotten.
+ */
+#[nexus::log: { level: "warn", message: "old batch numbers could not be forgotten" }]
+public struct BatchesUnforgotten
+{
+    public string $error;
+}

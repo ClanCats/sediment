@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A compaction was put off: the disk has not the room it needs.
+ */
+#[nexus::log: { level: "warn", message: "no room on the disk to compact" }]
+public struct NoRoomToCompact
+{
+    public int64 $bytes;
+}

@@ -2,6 +2,7 @@ namespace Sediment::Guard;
 
 use std::thread;
 use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
+use Sediment::Logs::{RuleLeftOut, RulesUnread};
 
 /**
  * The enabled rules, compiled once for Guard's thread, which asks for them with every group of
@@ -12,12 +13,14 @@ use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 #[atomic]
 public class RuleBook
 {
+    private nexus::Logger $log;
     private carbon::DB $db;
     private Changes $changes;
     private thread::mutex<Loaded> $loaded = thread::mutex<Loaded>(Loaded());
 
-    public constructor(carbon::DB $db, Changes $changes)
+    public constructor(carbon::DB $db, Changes $changes, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->db = $db;
         $this->changes = $changes;
     }
@@ -68,16 +71,16 @@ public class RuleBook
         }
         array<Compiled> $out = [];
         RuleRepository $repo = guard $this->db->scoped()->repo<RuleRepository>() else ($e) {
-            nexus::Logger::process()->warn('guard could not read its rules: none apply', ['error' => "{$e}"]);
+            $this->log->emit<RulesUnread>("{$e}");
             return $out;
         };
         array<Rule> $all = guard $repo->find()->where(RuleTable::$enabled == true)->order(asc: RuleTable::$name)->get() else ($e) {
-            nexus::Logger::process()->warn('guard could not read its rules: none apply', ['error' => "{$e}"]);
+            $this->log->emit<RulesUnread>("{$e}");
             return $out;
         };
         foreach ($all as $r) {
             Compiled $c = guard RuleBook::compile($r) else ($e) {
-                nexus::Logger::process()->warn('a guard rule does not compile: left out', ['rule' => $r->name, 'error' => "{$e}"]);
+                $this->log->emit<RuleLeftOut>($r->name, "{$e}");
                 continue;
             };
             $out[] = $c;

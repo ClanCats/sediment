@@ -223,7 +223,7 @@ test service_names_come_back_from_the_sidecar_without_a_snapshot
     // settings changed after the snapshot: the sidecar has them
     {
         $catalog = guard Catalog::open($w->data / 'catalog.sqlite');
-        $d = Directory($catalog, $w->data);
+        $d = Directory($catalog, $w->data, nexus::Logger::process());
         $s = guard $d->byId($billing);
         $s->retentionDays = 12;
         guard $d->update($s);

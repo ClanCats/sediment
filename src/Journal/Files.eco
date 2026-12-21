@@ -4,6 +4,7 @@ use std::fs;
 use std::thread;
 use Sediment::Codec::Clock;
 use Sediment::Native::File;
+use Sediment::Logs::{JournalFileKept, JournalFolderUnsynced};
 
 /**
  * Which journal files exist and what they hold, so a file is deleted the moment every event in it
@@ -13,11 +14,13 @@ use Sediment::Native::File;
 #[atomic]
 public class Files
 {
+    private nexus::Logger $log;
     private fs::path $dir;
     private thread::mutex<array<Mark>> $marks = thread::mutex<array<Mark>>(array<Mark>());
 
-    public constructor(const fs::path& $dir)
+    public constructor(const fs::path& $dir, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->dir = $dir;
     }
 
@@ -116,7 +119,7 @@ public class Files
             }
             // a file that stays keeps its mark, so the next reclaim tries it again
             guard fs::remove($m->path) else ($e) {
-                nexus::Logger::process()->warn('a published journal file could not be deleted', ['file' => "{$m->path}", 'error' => "{$e}"]);
+                $this->log->emit<JournalFileKept>("{$m->path}", "{$e}");
                 break;
             };
             $held->value->remove(0);
@@ -124,7 +127,7 @@ public class Files
         }
         if ($gone > 0) {
             guard File::syncDir($this->dir) else ($e) {
-                nexus::Logger::process()->warn('the journal folder could not be synced after deleting files', ['error' => "{$e}"]);
+                $this->log->emit<JournalFolderUnsynced>("{$e}");
                 return $gone;
             };
         }

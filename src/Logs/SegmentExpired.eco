@@ -1,0 +1,14 @@
+namespace Sediment::Logs;
+
+/**
+ * A segment was let go of, and why: retention or disk pressure.
+ */
+#[nexus::log: { level: "info", message: "segment expired" }]
+public struct SegmentExpired
+{
+    public int64 $segment;
+    public int64 $service;
+    public string $reason;
+    public int64 $events;
+    public int64 $bytes;
+}

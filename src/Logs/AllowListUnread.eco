@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Guard could not read its allow list.
+ */
+#[nexus::log: { level: "warn", message: "guard could not read its allow list" }]
+public struct AllowListUnread
+{
+    public string $error;
+}

@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The catalog did not open at boot; `serve` rebuilds it, or `rebuild-catalog` does.
+ */
+#[nexus::log: { level: "error", message: "the catalog did not open: serve rebuilds it, or run rebuild-catalog" }]
+public struct CatalogBroken
+{
+    public string $error;
+}

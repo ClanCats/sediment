@@ -14,6 +14,7 @@ use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
 use Sediment::Commands::{BackupCommand, BenchCommand, CheckCommand, RebuildCommand, RestoreCommand};
 use container::Container;
+use Sediment::Logs::CatalogBroken;
 
 /**
  * sediment as an extension: it opens the catalog in the data folder, builds what the whole app
@@ -47,21 +48,21 @@ public class App : nexus::Extension
             return .error(.extension('sediment', "{$e}"));
         };
         if (!$catalog->broken()->empty()) {
-            nexus::Logger::process()->error('the catalog did not open: serve rebuilds it, or run rebuild-catalog', ['error' => $catalog->broken()]);
+            $app->get<nexus::Logger>()->emit<CatalogBroken>($catalog->broken());
         }
         carbon::DB $db = $s->get<carbon::DB>();
         // users, tokens and OAuth that a catalog of an older sediment still holds move to the
         // app's database, once
-        guard Sediment::DB::Upgrade::fromCatalog($catalog, $data, $db) else ($e) {
+        guard Sediment::DB::Upgrade::fromCatalog($catalog, $data, $db, $app->get<nexus::Logger>()) else ($e) {
             return .error(.extension('sediment', "the users, tokens and OAuth grants of the catalog did not move to the app's database: {$e}"));
         };
-        $directory = Directory($catalog, $data);
+        $directory = Directory($catalog, $data, $app->get<nexus::Logger>());
         $s->bind<Catalog>(put: $catalog);
         $s->bind<Directory>(put: $directory);
         // the queries reading blocks, which retired segments' files wait for
         $readers = Readers();
         $s->bind<Readers>(put: $readers);
-        $engine = Engine($config, $catalog, $readers);
+        $engine = Engine($config, $catalog, $readers, $app->get<nexus::Logger>());
         $s->bind<Engine>(put: $engine);
         // the live tail hears every accepted group on the journal thread
         $tail = TailFeed($directory, $config->tailBytes);

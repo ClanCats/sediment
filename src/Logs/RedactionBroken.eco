@@ -1,0 +1,11 @@
+namespace Sediment::Logs;
+
+/**
+ * A service's redaction rules stopped compiling, so nothing of it is redacted.
+ */
+#[nexus::log: { level: "error", message: "the redaction rules no longer compile; nothing is redacted" }]
+public struct RedactionBroken
+{
+    public int64 $service;
+    public string $error;
+}

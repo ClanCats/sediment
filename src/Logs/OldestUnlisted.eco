@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * Over its high-water mark, the keeper could not list the oldest segments.
+ */
+#[nexus::log: { level: "warn", message: "the oldest segments could not be listed" }]
+public struct OldestUnlisted
+{
+    public string $error;
+}

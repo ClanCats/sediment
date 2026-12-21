@@ -18,7 +18,7 @@ public class IngestProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
-        $app->instance<IngestService>(IngestService($app->get<Engine>(), $app->get<Directory>(), Producers($app->get<Catalog>()), Instances($app->get<Catalog>()), Redactor(), Quotas($app->get<Catalog>()), $app->get<Metrics>(), $app->get<SedimentConfig>()));
+        $app->instance<IngestService>(IngestService($app->get<Engine>(), $app->get<Directory>(), Producers($app->get<Catalog>()), Instances($app->get<Catalog>()), Redactor($app->get<nexus::Logger>()), Quotas($app->get<Catalog>()), $app->get<Metrics>(), $app->get<SedimentConfig>(), $app->get<nexus::Logger>()));
         $app->bindTransformer<Accepted, AcceptedTransformer>();
         $app->bind<RequireProducer>(shared: (Container $c) => RequireProducer($c->get<nexus::auth::Guards>()));
         $app->bindAction<Ingest>((Container $c) => Ingest($c->get<IngestService>(), $c->get<AcceptedTransformer>()))

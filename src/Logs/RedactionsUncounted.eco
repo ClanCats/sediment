@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * How many values were redacted was not stored in the daily statistics.
+ */
+#[nexus::log: { level: "warn", message: "redaction counts were not stored" }]
+public struct RedactionsUncounted
+{
+    public string $error;
+}

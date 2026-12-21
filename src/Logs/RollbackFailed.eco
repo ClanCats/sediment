@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * A catalog transaction that failed could not be rolled back.
+ */
+#[nexus::log: { level: "error", message: "a catalog transaction could not be rolled back" }]
+public struct RollbackFailed
+{
+    public string $error;
+}

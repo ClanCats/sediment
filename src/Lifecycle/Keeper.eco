@@ -7,6 +7,7 @@ use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
 use Sediment::Native::{File, Space};
 use Sediment::Store::Readers;
+use Sediment::Logs::{BatchesUnforgotten, DiskFull, DiskOverHighWater, DiskUnmeasured, ExpiredUnlisted, KeeperUnstarted, OldestUnlisted, RemovedRowKept, RetiredKept, RetiredUnlisted, SegmentExpired, SegmentUnretired};
 
 /**
  * Looks after what is already published, on a thread of its own: once a minute it retires the
@@ -22,6 +23,7 @@ use Sediment::Store::Readers;
 #[atomic]
 public class Keeper
 {
+    private nexus::Logger $log;
     private Catalog $catalog;
     private Readers $readers;
     private Pressure $pressure;
@@ -34,8 +36,9 @@ public class Keeper
     private atomic<bool> $on = atomic<bool>(true);
     private thread::handle? $worker = null;
 
-    public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const SedimentConfig& $config)
+    public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const SedimentConfig& $config, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->catalog = $catalog;
         $this->readers = $readers;
         $this->pressure = $pressure;
@@ -69,7 +72,7 @@ public class Keeper
                 $n++;
             }
         }) else ($e) {
-            nexus::Logger::process()->error('the keeper did not start: nothing expires', ['error' => $e->message()]);
+            $this->log->emit<KeeperUnstarted>($e->message());
             return;
         };
         $this->worker = $h;
@@ -96,7 +99,7 @@ public class Keeper
     {
         array<sqlite::Value> $args = [.int($now), .int($this->retentionDays)];
         array<int64> $old = guard $this->catalog->rows<int64>('SELECT s.id FROM segments s LEFT JOIN services v ON v.id = s.service_id WHERE s.state = \'sealed\' AND s.max_ingest < ?1 - (CASE WHEN COALESCE(v.retention_days, 0) > 0 THEN v.retention_days ELSE ?2 END) * 86400000000000 ORDER BY s.id', $args, (const sqlite::Statement& $st) => $st->int(0) ?? 0) else ($e) {
-            nexus::Logger::process()->warn('expired segments could not be listed', ['error' => "{$e}"]);
+            $this->log->emit<ExpiredUnlisted>("{$e}");
             return 0;
         };
         int64 $n = 0;
@@ -123,14 +126,14 @@ public class Keeper
             return .ok;
         });
         guard $r else ($e) {
-            nexus::Logger::process()->warn('a segment could not be retired', ['segment' => $id, 'error' => "{$e}"]);
+            $this->log->emit<SegmentUnretired>($id, "{$e}");
             return null;
         };
         Retired $got = guard $done->value else {
             return null;
         };
         if ($reason != Reason::compacted) {
-            nexus::Logger::process()->info('segment expired', ['segment' => $id, 'service' => $got->service, 'reason' => "{$reason}", 'events' => $got->events, 'bytes' => $got->storedBytes]);
+            $this->log->emit<SegmentExpired>($id, $got->service, "{$reason}", $got->events, $got->storedBytes);
         }
         return $got;
     }
@@ -146,7 +149,7 @@ public class Keeper
         int64 $n = 0;
         while (true) {
             int64 $gone = guard $this->catalog->changed('DELETE FROM dedup WHERE rowid IN (SELECT rowid FROM dedup WHERE at < ? LIMIT 10000)', $before) else ($e) {
-                nexus::Logger::process()->warn('old batch numbers could not be forgotten', ['error' => "{$e}"]);
+                $this->log->emit<BatchesUnforgotten>("{$e}");
                 return $n;
             };
             $n = $n + $gone;
@@ -163,7 +166,7 @@ public class Keeper
     public function watch() : void
     {
         Usage $u = guard $this->measure() else ($why) {
-            nexus::Logger::process()->warn('the disk could not be measured', ['error' => $why]);
+            $this->log->emit<DiskUnmeasured>($why);
             return;
         };
         $this->guard($u);
@@ -202,7 +205,7 @@ public class Keeper
             int64 $under = $this->highWater - 5;
             array<sqlite::Value> $none = [];
             array<Sized> $oldest = guard $this->catalog->rows<Sized>('SELECT id, bytes FROM segments WHERE state = \'sealed\' ORDER BY max_ingest, id', $none, (const sqlite::Statement& $st) => Sized($st->int(0) ?? 0, $st->int(1) ?? 0)) else ($e) {
-                nexus::Logger::process()->warn('the oldest segments could not be listed', ['error' => "{$e}"]);
+                $this->log->emit<OldestUnlisted>("{$e}");
                 return 0;
             };
             usize $i = 0;
@@ -215,7 +218,7 @@ public class Keeper
                 $i++;
             }
             if ($u->over($under)) {
-                nexus::Logger::process()->warn('the disk is over its high-water mark and nothing sealed is left to expire', ['used' => $u->used, 'total' => $u->total]);
+                $this->log->emit<DiskOverHighWater>($u->used, $u->total);
             }
             $this->sweep();
         }
@@ -226,7 +229,7 @@ public class Keeper
             $f = .expiring;
         }
         if ($f == Fill::full && !$this->pressure->full()) {
-            nexus::Logger::process()->error('the disk is full: ingestion answers 503 until it is under the critical mark', ['used' => $u->used, 'total' => $u->total, 'critical' => $this->critical]);
+            $this->log->emit<DiskFull>($u->used, $u->total, $this->critical);
         }
         $this->pressure->set($f, $u);
         return $n;
@@ -276,18 +279,18 @@ public class Keeper
         int64 $before = $this->readers->oldest() ?? (Clock::now() + 1);
         array<sqlite::Value> $args = [.int($before)];
         array<Gone> $gone = guard $this->catalog->rows<Gone>('SELECT id, path FROM segments WHERE state = \'retiring\' AND retired_at < ?', $args, (const sqlite::Statement& $st) => Gone($st->int(0) ?? 0, $st->text(1) ?? '')) else ($e) {
-            nexus::Logger::process()->warn('retired segments could not be listed', ['error' => "{$e}"]);
+            $this->log->emit<RetiredUnlisted>("{$e}");
             return 0;
         };
         int64 $n = 0;
         foreach ($gone as const &$g) {
             guard Keeper::remove(fs::path($g->path)) else ($why) {
-                nexus::Logger::process()->warn('a retired segment could not be removed', ['segment' => $g->id, 'error' => $why]);
+                $this->log->emit<RetiredKept>($g->id, $why);
                 continue;
             };
             array<sqlite::Value> $one = [.int($g->id)];
             guard $this->catalog->write('DELETE FROM segments WHERE id = ?', $one) else ($e) {
-                nexus::Logger::process()->warn('a removed segment kept its row', ['segment' => $g->id, 'error' => "{$e}"]);
+                $this->log->emit<RemovedRowKept>($g->id, "{$e}");
                 continue;
             };
             $n++;

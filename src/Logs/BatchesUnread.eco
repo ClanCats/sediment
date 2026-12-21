@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The journal could not look up which batches were sent before, so repeats are not caught.
+ */
+#[nexus::log: { level: "warn", message: "sent batches could not be looked up" }]
+public struct BatchesUnread
+{
+    public string $error;
+}

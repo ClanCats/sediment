@@ -6,6 +6,7 @@ use std::time;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::{Clock, Out};
 use Sediment::Native::{File, FileError};
+use Sediment::Logs::{BatchesUnread, BatchesUnremembered, JournalFileUnstarted, JournalWriteFailed, TornWriteKept};
 
 /**
  * The write-ahead journal: where a batch becomes durable before it is acknowledged. One thread
@@ -17,6 +18,7 @@ use Sediment::Native::{File, FileError};
 #[atomic]
 public class Journal
 {
+    private nexus::Logger $log;
     private fs::path $dir;
     private Files $files;
     private Catalog $catalog;
@@ -42,8 +44,9 @@ public class Journal
     // where a record's body is built before it joins the group's bytes; kept between groups
     private Out $scratch = Out();
 
-    public constructor(const fs::path& $dir, Files $files, Catalog $catalog, Fault $fault, int64 $cap, time::duration $window, int64 $groupBytes, int64 $fileBytes)
+    public constructor(const fs::path& $dir, Files $files, Catalog $catalog, Fault $fault, int64 $cap, time::duration $window, int64 $groupBytes, int64 $fileBytes, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->dir = $dir;
         $this->files = $files;
         $this->catalog = $catalog;
@@ -234,7 +237,7 @@ public class Journal
             return;
         }
         guard $this->append($out) else ($e) {
-            nexus::Logger::process()->error('the journal write failed', ['error' => "{$e}"]);
+            $this->log->emit<JournalWriteFailed>("{$e}");
             $this->next = $start;
             foreach ($fresh as $k) {
                 $this->settle();
@@ -267,7 +270,7 @@ public class Journal
             match ($rolled) {
                 .ok => {},
                 .error($e) => {
-                    nexus::Logger::process()->error('the next journal file could not be started', ['error' => $e->message()]);
+                    $this->log->emit<JournalFileUnstarted>($e->message());
                 },
             };
         }
@@ -302,7 +305,7 @@ public class Journal
             if ($pairs > 0 && ($last || $pairs == Journal::LOOKUP)) {
                 status<CatalogError> $looked = $this->known($out, $values, $args);
                 if ($looked->failed()) {
-                    nexus::Logger::process()->warn('sent batches could not be looked up', ['error' => "{$looked->failure()}"]);
+                    $this->log->emit<BatchesUnread>("{$looked->failure()}");
                 }
                 $args = [];
                 $values = '';
@@ -354,7 +357,7 @@ public class Journal
         }
         guard Journal::keep($this->catalog, $rows) else ($e) {
             // the records are durable; recovery writes the batch numbers again from the journal
-            nexus::Logger::process()->warn('batch numbers were not remembered', ['batches' => ($rows->count() / 5) as int64, 'error' => "{$e}"]);
+            $this->log->emit<BatchesUnremembered>(($rows->count() / 5) as int64, "{$e}");
             return;
         };
     }
@@ -409,7 +412,7 @@ public class Journal
                     match ($c->truncate($before)) {
                         .ok => {},
                         .error($t) => {
-                            nexus::Logger::process()->warn('a torn journal write could not be cut off', ['error' => "{$t}"]);
+                            $this->log->emit<TornWriteKept>("{$t}");
                         },
                     };
                 },

@@ -6425,6 +6425,536 @@ public struct UpdateServiceToolMcp
 }
 
 
+namespace nexus::log;
+
+/**
+ * The log record of Sediment::Logs::AllowListUnread.
+ */
+public function record(const Sediment::Logs::AllowListUnread& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'guard could not read its allow list', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::BatchNotStored.
+ */
+public function record(const Sediment::Logs::BatchNotStored& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'a batch could not be stored', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::BatchesUnforgotten.
+ */
+public function record(const Sediment::Logs::BatchesUnforgotten& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'old batch numbers could not be forgotten', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::BatchesUnread.
+ */
+public function record(const Sediment::Logs::BatchesUnread& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'sent batches could not be looked up', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::BatchesUnremembered.
+ */
+public function record(const Sediment::Logs::BatchesUnremembered& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['batches'] = $r->batches;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'batch numbers were not remembered', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CatalogBroken.
+ */
+public function record(const Sediment::Logs::CatalogBroken& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'the catalog did not open: serve rebuilds it, or run rebuild-catalog', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CatalogRebuilding.
+ */
+public function record(const Sediment::Logs::CatalogRebuilding& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['why'] = $r->why;
+    return nexus::log::Record(.error, 'the catalog is damaged or behind the segments: rebuilding it from them', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CatalogRebuilt.
+ */
+public function record(const Sediment::Logs::CatalogRebuilt& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segments'] = $r->segments;
+    $f['blocks'] = $r->blocks;
+    $f['set_aside'] = $r->setAside;
+    return nexus::log::Record(.info, 'the catalog was rebuilt', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CatalogRecordsMoved.
+ */
+public function record(const Sediment::Logs::CatalogRecordsMoved& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['rows'] = $r->rows;
+    return nexus::log::Record(.info, 'users, tokens and OAuth grants moved from the catalog to the app database', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CompactionGivenUp.
+ */
+public function record(const Sediment::Logs::CompactionGivenUp& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['service'] = $r->service;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a compaction was given up', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CompactionsUnlisted.
+ */
+public function record(const Sediment::Logs::CompactionsUnlisted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'segments to compact could not be listed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CompactorUnstarted.
+ */
+public function record(const Sediment::Logs::CompactorUnstarted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'the compactor did not start', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CountsUnforgotten.
+ */
+public function record(const Sediment::Logs::CountsUnforgotten& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'guard could not forget old counts', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::CrashingOnPurpose.
+ */
+public function record(const Sediment::Logs::CrashingOnPurpose& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['at'] = $r->at;
+    return nexus::log::Record(.warn, 'crashing on purpose (SEDIMENT_FAULT)', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::DataFolderMoved.
+ */
+public function record(const Sediment::Logs::DataFolderMoved& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segments'] = $r->segments;
+    return nexus::log::Record(.info, 'the data folder moved: segment paths now name this one', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::DiskFull.
+ */
+public function record(const Sediment::Logs::DiskFull& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['used'] = $r->used;
+    $f['total'] = $r->total;
+    $f['critical'] = $r->critical;
+    return nexus::log::Record(.error, 'the disk is full: ingestion answers 503 until it is under the critical mark', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::DiskOverHighWater.
+ */
+public function record(const Sediment::Logs::DiskOverHighWater& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['used'] = $r->used;
+    $f['total'] = $r->total;
+    return nexus::log::Record(.warn, 'the disk is over its high-water mark and nothing sealed is left to expire', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::DiskUnmeasured.
+ */
+public function record(const Sediment::Logs::DiskUnmeasured& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'the disk could not be measured', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::ExpiredUnlisted.
+ */
+public function record(const Sediment::Logs::ExpiredUnlisted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'expired segments could not be listed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::GuardClockUnstarted.
+ */
+public function record(const Sediment::Logs::GuardClockUnstarted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'guard did not start its clock: nothing is written or released on time', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::GuardUnwritten.
+ */
+public function record(const Sediment::Logs::GuardUnwritten& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    $f['strikes'] = $r->strikes;
+    return nexus::log::Record(.warn, 'guard could not write its counts and strikes', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::JournalFileKept.
+ */
+public function record(const Sediment::Logs::JournalFileKept& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['file'] = $r->file;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a published journal file could not be deleted', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::JournalFileUnstarted.
+ */
+public function record(const Sediment::Logs::JournalFileUnstarted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'the next journal file could not be started', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::JournalFolderUnsynced.
+ */
+public function record(const Sediment::Logs::JournalFolderUnsynced& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'the journal folder could not be synced after deleting files', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::JournalReplayed.
+ */
+public function record(const Sediment::Logs::JournalReplayed& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['replayed'] = $r->replayed;
+    $f['cut_bytes'] = $r->cutBytes;
+    $f['next_seq'] = $r->nextSeq;
+    $f['journal_files'] = $r->journalFiles;
+    return nexus::log::Record(.info, 'recovered', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::JournalWriteFailed.
+ */
+public function record(const Sediment::Logs::JournalWriteFailed& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'the journal write failed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::KeeperUnstarted.
+ */
+public function record(const Sediment::Logs::KeeperUnstarted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'the keeper did not start: nothing expires', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::NoRoomToCompact.
+ */
+public function record(const Sediment::Logs::NoRoomToCompact& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['bytes'] = $r->bytes;
+    return nexus::log::Record(.warn, 'no room on the disk to compact', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::OldestUnlisted.
+ */
+public function record(const Sediment::Logs::OldestUnlisted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'the oldest segments could not be listed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::PublishingStopped.
+ */
+public function record(const Sediment::Logs::PublishingStopped& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'publishing stopped', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::QuietReleased.
+ */
+public function record(const Sediment::Logs::QuietReleased& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['bans'] = $r->bans;
+    return nexus::log::Record(.info, 'guard released quiet actors', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::ReaderUnstarted.
+ */
+public function record(const Sediment::Logs::ReaderUnstarted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a query reader did not start', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RebuildLeftOut.
+ */
+public function record(const Sediment::Logs::RebuildLeftOut& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['problem'] = $r->problem;
+    return nexus::log::Record(.warn, 'the rebuild left something out', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RecoveryProblem.
+ */
+public function record(const Sediment::Logs::RecoveryProblem& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['problem'] = $r->problem;
+    return nexus::log::Record(.error, 'recovery found a problem', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RedactionBroken.
+ */
+public function record(const Sediment::Logs::RedactionBroken& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['service'] = $r->service;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'the redaction rules no longer compile; nothing is redacted', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RedactionsUncounted.
+ */
+public function record(const Sediment::Logs::RedactionsUncounted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'redaction counts were not stored', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::ReleasesFailed.
+ */
+public function record(const Sediment::Logs::ReleasesFailed& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'guard could not release bans', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RemovedRowKept.
+ */
+public function record(const Sediment::Logs::RemovedRowKept& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segment'] = $r->segment;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a removed segment kept its row', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RetiredKept.
+ */
+public function record(const Sediment::Logs::RetiredKept& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segment'] = $r->segment;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a retired segment could not be removed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RetiredUnlisted.
+ */
+public function record(const Sediment::Logs::RetiredUnlisted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'retired segments could not be listed', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RollbackFailed.
+ */
+public function record(const Sediment::Logs::RollbackFailed& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.error, 'a catalog transaction could not be rolled back', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RuleLeftOut.
+ */
+public function record(const Sediment::Logs::RuleLeftOut& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['rule'] = $r->rule;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a guard rule does not compile: left out', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::RulesUnread.
+ */
+public function record(const Sediment::Logs::RulesUnread& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'guard could not read its rules: none apply', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SegmentExpired.
+ */
+public function record(const Sediment::Logs::SegmentExpired& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segment'] = $r->segment;
+    $f['service'] = $r->service;
+    $f['reason'] = $r->reason;
+    $f['events'] = $r->events;
+    $f['bytes'] = $r->bytes;
+    return nexus::log::Record(.info, 'segment expired', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SegmentUnretired.
+ */
+public function record(const Sediment::Logs::SegmentUnretired& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['segment'] = $r->segment;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a segment could not be retired', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SegmentsCompacted.
+ */
+public function record(const Sediment::Logs::SegmentsCompacted& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['service'] = $r->service;
+    $f['segments'] = $r->segments;
+    $f['into'] = $r->into;
+    $f['blocks_in'] = $r->blocksIn;
+    $f['blocks_out'] = $r->blocksOut;
+    $f['bytes_in'] = $r->bytesIn;
+    $f['bytes_out'] = $r->bytesOut;
+    return nexus::log::Record(.info, 'compacted', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SidecarUnwritten.
+ */
+public function record(const Sediment::Logs::SidecarUnwritten& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['service'] = $r->service;
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a service sidecar was not written', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SidecarsUnwritten.
+ */
+public function record(const Sediment::Logs::SidecarsUnwritten& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'the service sidecars were not written', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::SnapshotSkipped.
+ */
+public function record(const Sediment::Logs::SnapshotSkipped& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'no catalog snapshot was taken', mv $f);
+}
+
+/**
+ * The log record of Sediment::Logs::TornWriteKept.
+ */
+public function record(const Sediment::Logs::TornWriteKept& $r) : nexus::log::Record
+{
+    nexus::log::Fields $f = [];
+    $f['error'] = $r->error;
+    return nexus::log::Record(.warn, 'a torn journal write could not be cut off', mv $f);
+}
+
 namespace nexusgen::sediment;
 
 /**
@@ -6789,6 +7319,56 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
     $g->name<Sediment::Lifecycle::Taken>('Sediment::Lifecycle::Taken');
     $g->name<Sediment::Lifecycle::Usage>('Sediment::Lifecycle::Usage');
+    $g->name<Sediment::Logs::AllowListUnread>('Sediment::Logs::AllowListUnread');
+    $g->name<Sediment::Logs::BatchNotStored>('Sediment::Logs::BatchNotStored');
+    $g->name<Sediment::Logs::BatchesUnforgotten>('Sediment::Logs::BatchesUnforgotten');
+    $g->name<Sediment::Logs::BatchesUnread>('Sediment::Logs::BatchesUnread');
+    $g->name<Sediment::Logs::BatchesUnremembered>('Sediment::Logs::BatchesUnremembered');
+    $g->name<Sediment::Logs::CatalogBroken>('Sediment::Logs::CatalogBroken');
+    $g->name<Sediment::Logs::CatalogRebuilding>('Sediment::Logs::CatalogRebuilding');
+    $g->name<Sediment::Logs::CatalogRebuilt>('Sediment::Logs::CatalogRebuilt');
+    $g->name<Sediment::Logs::CatalogRecordsMoved>('Sediment::Logs::CatalogRecordsMoved');
+    $g->name<Sediment::Logs::CompactionGivenUp>('Sediment::Logs::CompactionGivenUp');
+    $g->name<Sediment::Logs::CompactionsUnlisted>('Sediment::Logs::CompactionsUnlisted');
+    $g->name<Sediment::Logs::CompactorUnstarted>('Sediment::Logs::CompactorUnstarted');
+    $g->name<Sediment::Logs::CountsUnforgotten>('Sediment::Logs::CountsUnforgotten');
+    $g->name<Sediment::Logs::CrashingOnPurpose>('Sediment::Logs::CrashingOnPurpose');
+    $g->name<Sediment::Logs::DataFolderMoved>('Sediment::Logs::DataFolderMoved');
+    $g->name<Sediment::Logs::DiskFull>('Sediment::Logs::DiskFull');
+    $g->name<Sediment::Logs::DiskOverHighWater>('Sediment::Logs::DiskOverHighWater');
+    $g->name<Sediment::Logs::DiskUnmeasured>('Sediment::Logs::DiskUnmeasured');
+    $g->name<Sediment::Logs::ExpiredUnlisted>('Sediment::Logs::ExpiredUnlisted');
+    $g->name<Sediment::Logs::GuardClockUnstarted>('Sediment::Logs::GuardClockUnstarted');
+    $g->name<Sediment::Logs::GuardUnwritten>('Sediment::Logs::GuardUnwritten');
+    $g->name<Sediment::Logs::JournalFileKept>('Sediment::Logs::JournalFileKept');
+    $g->name<Sediment::Logs::JournalFileUnstarted>('Sediment::Logs::JournalFileUnstarted');
+    $g->name<Sediment::Logs::JournalFolderUnsynced>('Sediment::Logs::JournalFolderUnsynced');
+    $g->name<Sediment::Logs::JournalReplayed>('Sediment::Logs::JournalReplayed');
+    $g->name<Sediment::Logs::JournalWriteFailed>('Sediment::Logs::JournalWriteFailed');
+    $g->name<Sediment::Logs::KeeperUnstarted>('Sediment::Logs::KeeperUnstarted');
+    $g->name<Sediment::Logs::NoRoomToCompact>('Sediment::Logs::NoRoomToCompact');
+    $g->name<Sediment::Logs::OldestUnlisted>('Sediment::Logs::OldestUnlisted');
+    $g->name<Sediment::Logs::PublishingStopped>('Sediment::Logs::PublishingStopped');
+    $g->name<Sediment::Logs::QuietReleased>('Sediment::Logs::QuietReleased');
+    $g->name<Sediment::Logs::ReaderUnstarted>('Sediment::Logs::ReaderUnstarted');
+    $g->name<Sediment::Logs::RebuildLeftOut>('Sediment::Logs::RebuildLeftOut');
+    $g->name<Sediment::Logs::RecoveryProblem>('Sediment::Logs::RecoveryProblem');
+    $g->name<Sediment::Logs::RedactionBroken>('Sediment::Logs::RedactionBroken');
+    $g->name<Sediment::Logs::RedactionsUncounted>('Sediment::Logs::RedactionsUncounted');
+    $g->name<Sediment::Logs::ReleasesFailed>('Sediment::Logs::ReleasesFailed');
+    $g->name<Sediment::Logs::RemovedRowKept>('Sediment::Logs::RemovedRowKept');
+    $g->name<Sediment::Logs::RetiredKept>('Sediment::Logs::RetiredKept');
+    $g->name<Sediment::Logs::RetiredUnlisted>('Sediment::Logs::RetiredUnlisted');
+    $g->name<Sediment::Logs::RollbackFailed>('Sediment::Logs::RollbackFailed');
+    $g->name<Sediment::Logs::RuleLeftOut>('Sediment::Logs::RuleLeftOut');
+    $g->name<Sediment::Logs::RulesUnread>('Sediment::Logs::RulesUnread');
+    $g->name<Sediment::Logs::SegmentExpired>('Sediment::Logs::SegmentExpired');
+    $g->name<Sediment::Logs::SegmentUnretired>('Sediment::Logs::SegmentUnretired');
+    $g->name<Sediment::Logs::SegmentsCompacted>('Sediment::Logs::SegmentsCompacted');
+    $g->name<Sediment::Logs::SidecarUnwritten>('Sediment::Logs::SidecarUnwritten');
+    $g->name<Sediment::Logs::SidecarsUnwritten>('Sediment::Logs::SidecarsUnwritten');
+    $g->name<Sediment::Logs::SnapshotSkipped>('Sediment::Logs::SnapshotSkipped');
+    $g->name<Sediment::Logs::TornWriteKept>('Sediment::Logs::TornWriteKept');
     $g->name<Sediment::Metrics::Metrics>('Sediment::Metrics::Metrics');
     $g->name<Sediment::Middleware::AdminToolGate>('Sediment::Middleware::AdminToolGate');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');

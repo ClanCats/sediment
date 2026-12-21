@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The users, tokens and OAuth grants of an older catalog moved to the app's database.
+ */
+#[nexus::log: { level: "info", message: "users, tokens and OAuth grants moved from the catalog to the app database" }]
+public struct CatalogRecordsMoved
+{
+    public int64 $rows;
+}

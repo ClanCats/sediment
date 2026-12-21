@@ -6,6 +6,7 @@ use Sediment::Catalog::Catalog;
 use Sediment::DB::Model::{UserRepository, UserService, UserServiceRepository};
 use nexus::auth::carbon::{AuthToken, AuthTokenRepository};
 use nexus::oauth::carbon::{ClientRow, ClientRowRepository, GrantRow, GrantRowRepository};
+use Sediment::Logs::CatalogRecordsMoved;
 
 /**
  * Moves what sediment 0.1 kept in the catalog and now keeps in the app's database (users, the
@@ -32,7 +33,7 @@ public struct Upgrade
      * broken) into `$db` when the app's database holds no user and no token yet, then drops them
      * from a catalog that opened.
      */
-    public static function fromCatalog(Catalog $catalog, const fs::path& $data, carbon::DB $db) : status<string>
+    public static function fromCatalog(Catalog $catalog, const fs::path& $data, carbon::DB $db, nexus::Logger $log) : status<string>
     {
         bool $broken = !$catalog->broken()->empty();
         fs::path $file = $data / Catalog::FILE;
@@ -78,7 +79,7 @@ public struct Upgrade
                 $src->close();
                 return .error("{$e}");
             };
-            nexus::Logger::process()->info('users, tokens and OAuth grants moved from the catalog to the app database', ['rows' => $moved]);
+            $log->emit<CatalogRecordsMoved>($moved);
         }
         $src->close();
         if ($broken) {

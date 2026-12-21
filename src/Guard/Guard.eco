@@ -9,6 +9,7 @@ use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
 use Sediment::Metrics::Metrics;
 use Sediment::Services::Directory;
+use Sediment::Logs::{CountsUnforgotten, GuardClockUnstarted, GuardUnwritten, QuietReleased, ReleasesFailed};
 
 /**
  * One actor's events since the last flush, on their way to `guard_actors`. Times are unix seconds.
@@ -61,6 +62,7 @@ internal enum GuardJob
 #[atomic]
 public class Guard
 {
+    private nexus::Logger $log;
     private Directory $directory;
     private Metrics $metrics;
     private GuardState $state;
@@ -70,8 +72,9 @@ public class Guard
     private atomic<bool> $on = atomic<bool>(false);
     private thread::handle? $worker = null;
 
-    public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const SedimentConfig& $config)
+    public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const SedimentConfig& $config, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->directory = $directory;
         $this->metrics = $metrics;
         $this->most = $config->guardQueue;
@@ -79,7 +82,7 @@ public class Guard
         if ($this->flushMs < 50) {
             $this->flushMs = 50;
         }
-        $state = GuardState($db, $changes, $allow, $rules, $metrics, $config->guardKeepDays, $config->guardActors);
+        $state = GuardState($db, $changes, $allow, $rules, $metrics, $config->guardKeepDays, $config->guardActors, $log);
         $this->state = $state;
         $this->mail = nexus::Mailbox<GuardJob>(function[$state](GuardJob $job) : void {
             $state->run($job);
@@ -149,7 +152,7 @@ public class Guard
                 }
             }
         }) else ($e) {
-            nexus::Logger::process()->error('guard did not start its clock: nothing is written or released on time', ['error' => $e->message()]);
+            $this->log->emit<GuardClockUnstarted>($e->message());
             return;
         };
         $this->worker = $h;
@@ -230,6 +233,7 @@ public class Guard
 #[atomic]
 internal class GuardState
 {
+    private nexus::Logger $log;
     /**
      * How many values one `IN (...)` names.
      */
@@ -248,8 +252,9 @@ internal class GuardState
     private map<string, DayCounted> $days = map<string, DayCounted>();
     private array<Verdict> $verdicts = [];
 
-    public constructor(carbon::DB $db, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, int64 $keepDays, int64 $actors)
+    public constructor(carbon::DB $db, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, int64 $keepDays, int64 $actors, nexus::Logger $log)
     {
+        $this->log = $log;
         $this->db = $db;
         $this->changes = $changes;
         $this->allow = $allow;
@@ -370,13 +375,13 @@ internal class GuardState
         $this->actors = map<string, Counted>();
         $this->days = map<string, DayCounted>();
         Flush $f = guard Flush::of($s, $this->changes) else ($e) {
-            nexus::Logger::process()->warn('guard could not write its counts and strikes', ['error' => "{$e}"]);
+            $this->log->emit<GuardUnwritten>("{$e}", 0);
             return;
         };
         guard $s->transaction(function[$f, $actors, $days, $verdicts]() : status<carbon::Error> {
             return $f->write($actors, $days, $verdicts);
         }) else ($e) {
-            nexus::Logger::process()->warn('guard could not write its counts and strikes', ['error' => "{$e}", 'strikes' => $verdicts->count() as int64]);
+            $this->log->emit<GuardUnwritten>("{$e}", $verdicts->count() as int64);
             return;
         };
         if ($f->banned) {
@@ -390,15 +395,15 @@ internal class GuardState
             return;
         };
         BanRepository $repo = guard $s->repo<BanRepository>() else ($e) {
-            nexus::Logger::process()->warn('guard could not release bans', ['error' => "{$e}"]);
+            $this->log->emit<ReleasesFailed>("{$e}");
             return;
         };
         int64 $n = guard BanWriter::due($repo, $this->changes, $now) else ($e) {
-            nexus::Logger::process()->warn('guard could not release bans', ['error' => "{$e}"]);
+            $this->log->emit<ReleasesFailed>("{$e}");
             return;
         };
         if ($n > 0) {
-            nexus::Logger::process()->info('guard released quiet actors', ['bans' => $n]);
+            $this->log->emit<QuietReleased>($n);
         }
     }
 
@@ -410,7 +415,7 @@ internal class GuardState
         int64 $cutoff = $now - $this->keepDays * 86400;
         string $day = Clock::day($cutoff * 1000000000);
         guard GuardState::forget($s, $day, $cutoff) else ($e) {
-            nexus::Logger::process()->warn('guard could not forget old counts', ['error' => "{$e}"]);
+            $this->log->emit<CountsUnforgotten>("{$e}");
             return;
         };
     }

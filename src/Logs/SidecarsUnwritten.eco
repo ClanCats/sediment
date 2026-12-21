@@ -1,0 +1,10 @@
+namespace Sediment::Logs;
+
+/**
+ * The service sidecars beside the segments, which a rebuild reads names from, were not written.
+ */
+#[nexus::log: { level: "warn", message: "the service sidecars were not written" }]
+public struct SidecarsUnwritten
+{
+    public string $error;
+}
