@@ -1,0 +1,27 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * The actors Guard counted.
+ */
+#[carbon::migration: '20261221100100_create_guard_actors']
+public class CreateGuardActors : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('guard_actors')
+            ->id()
+            ->string('kind', 32)
+            ->string('value', 200)
+            ->bigint('first_seen')
+            ->bigint('last_seen')
+            ->bigint('events', $default: 0)
+            ->bigint('strikes', $default: 0)
+            ->unique(['kind', 'value'])
+            ->index(['last_seen']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_actors');
+    }
+}

@@ -1,6 +1,6 @@
-namespace Sediment::Guard::DB::Query;
+namespace Sediment::DB::Query;
 
-use Sediment::Guard::DB::Model::{Ban, BanRows, BanTable};
+use Sediment::DB::Model::{Ban, BanRows, BanTable};
 
 /**
  * Reading bans.

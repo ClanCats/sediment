@@ -427,7 +427,7 @@ test a_backup_keeps_guards_bans_and_rules
     guard Sediment::Lifecycle::Backup::take($w->app->kernel->services->get<Sediment::Catalog::Catalog>(), $w->data, $tmp / 'backup') else ($why) {
         die("no backup: {$why}");
     };
-    expect(std::fs::exists($tmp / 'backup' / 'guard.sqlite')->or(false))->yes();
+    expect(std::fs::exists($tmp / 'backup' / 'app.sqlite')->or(false))->yes();
     guard Sediment::Lifecycle::Backup::restore($tmp / 'backup', $tmp / 'restored') else ($why) {
         die("not restored: {$why}");
     };

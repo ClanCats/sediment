@@ -1,7 +1,7 @@
 namespace Sediment::Actions::Guard;
 
 use Sediment::Guard::{ActorService, BanFilter, BanService};
-use Sediment::Guard::DB::Model::Ban;
+use Sediment::DB::Model::Ban;
 use Sediment::Inputs::{BanRelease, NewBan};
 use Sediment::Middleware::Caller;
 use Sediment::Query::Params;

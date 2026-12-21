@@ -3,13 +3,13 @@
 use carbon;
 use hydrahon;
 
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * The columns of `guard_actors` and how `Actor` maps onto them.
  */
 #[atomic]
-public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::Actor, int64>
+public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Actor, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_actors', 'id');
     public static hydrahon::Term<string> $kind = carbon::select::column<string>('guard_actors', 'kind');
@@ -76,12 +76,12 @@ public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::Actor& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::Actor& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::Actor, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Actor, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         string $c1 = guard $row->text(1) else { return .error(.column('kind', carbon::Problem::of($row, 1))); }
@@ -90,10 +90,10 @@ public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::
         int64 $c4 = guard $row->int(4) else { return .error(.column('last_seen', carbon::Problem::of($row, 4))); }
         int64 $c5 = guard $row->int(5) else { return .error(.column('events', carbon::Problem::of($row, 5))); }
         int64 $c6 = guard $row->int(6) else { return .error(.column('strikes', carbon::Problem::of($row, 6))); }
-        return .ok(Sediment::Guard::DB::Model::Actor($id: $c0, $kind: $c1, $value: $c2, $firstSeen: $c3, $lastSeen: $c4, $events: $c5, $strikes: $c6));
+        return .ok(Sediment::DB::Model::Actor($id: $c0, $kind: $c1, $value: $c2, $firstSeen: $c3, $lastSeen: $c4, $events: $c5, $strikes: $c6));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::Actor& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::Actor& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -113,7 +113,7 @@ public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::Actor& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::Actor& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -145,26 +145,26 @@ public class ActorTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::Actor& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::Actor& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::Actor& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::Actor& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::Actor& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::Actor& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::Actor& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::Actor& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::Actor& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::Actor& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -215,13 +215,13 @@ public class ActorTableAlias : hydrahon::Source
 /**
  * What a query for `Actor` models gathers: the field a query struct keeps.
  */
-public type ActorRows = carbon::Rows<Sediment::Guard::DB::Model::Actor, int64, Sediment::Guard::DB::Model::ActorTable>;
+public type ActorRows = carbon::Rows<Sediment::DB::Model::Actor, int64, Sediment::DB::Model::ActorTable>;
 
 /**
  * A query for `Actor` models. Declare a struct conforming to
  * `carbon::Query<Actor, …>` in its place to give it scopes of its own.
  */
-public struct ActorQuery : carbon::Query<Sediment::Guard::DB::Model::Actor, ActorQuery>
+public struct ActorQuery : carbon::Query<Sediment::DB::Model::Actor, ActorQuery>
 {
     internal ActorRows $rows;
 
@@ -240,7 +240,7 @@ public struct ActorQuery : carbon::Query<Sediment::Guard::DB::Model::Actor, Acto
  * The repository of `Actor` models: writes and queries, nothing of its own. Declare a
  * struct conforming to `carbon::Repository<Actor, …>` in its place for finders and hooks.
  */
-public struct ActorRepository : carbon::Repository<Sediment::Guard::DB::Model::Actor, Sediment::Guard::DB::Model::ActorQuery, int64>, ActorWiring
+public struct ActorRepository : carbon::Repository<Sediment::DB::Model::Actor, Sediment::DB::Model::ActorQuery, int64>, ActorWiring
 {
     public carbon::Session $session;
 }
@@ -263,10 +263,10 @@ public interface ActorWiring
     /**
      * The store of `Actor` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::Actor, int64, Sediment::Guard::DB::Model::ActorTable>
+    function store() : carbon::Store<Sediment::DB::Model::Actor, int64, Sediment::DB::Model::ActorTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::Actor, int64, Sediment::Guard::DB::Model::ActorTable>();
+        return $s->store<Sediment::DB::Model::Actor, int64, Sediment::DB::Model::ActorTable>();
     }
 }
 
@@ -274,7 +274,7 @@ public interface ActorWiring
  * The columns of `guard_daily` and how `ActorDay` maps onto them.
  */
 #[atomic]
-public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::ActorDay, int64>
+public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::ActorDay, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_daily', 'id');
     public static hydrahon::Term<int64> $actorId = carbon::select::column<int64>('guard_daily', 'actor_id');
@@ -340,12 +340,12 @@ public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::Guard::D
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::ActorDay& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::ActorDay& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::ActorDay, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::ActorDay, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         int64 $c1 = guard $row->int(1) else { return .error(.column('actor_id', carbon::Problem::of($row, 1))); }
@@ -353,10 +353,10 @@ public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::Guard::D
         int64 $c3 = guard $row->int(3) else { return .error(.column('service_id', carbon::Problem::of($row, 3))); }
         int64 $c4 = guard $row->int(4) else { return .error(.column('events', carbon::Problem::of($row, 4))); }
         int64 $c5 = guard $row->int(5) else { return .error(.column('warnings', carbon::Problem::of($row, 5))); }
-        return .ok(Sediment::Guard::DB::Model::ActorDay($id: $c0, $actorId: $c1, $day: $c2, $serviceId: $c3, $events: $c4, $warnings: $c5));
+        return .ok(Sediment::DB::Model::ActorDay($id: $c0, $actorId: $c1, $day: $c2, $serviceId: $c3, $events: $c4, $warnings: $c5));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::ActorDay& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::ActorDay& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -374,7 +374,7 @@ public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::Guard::D
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::ActorDay& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::ActorDay& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -402,26 +402,26 @@ public class ActorDayTable : hydrahon::Source, carbon::Schema<Sediment::Guard::D
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::ActorDay& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::ActorDay& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::ActorDay& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::ActorDay& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::ActorDay& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::ActorDay& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::ActorDay& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::ActorDay& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::ActorDay& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::ActorDay& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -470,13 +470,13 @@ public class ActorDayTableAlias : hydrahon::Source
 /**
  * What a query for `ActorDay` models gathers: the field a query struct keeps.
  */
-public type ActorDayRows = carbon::Rows<Sediment::Guard::DB::Model::ActorDay, int64, Sediment::Guard::DB::Model::ActorDayTable>;
+public type ActorDayRows = carbon::Rows<Sediment::DB::Model::ActorDay, int64, Sediment::DB::Model::ActorDayTable>;
 
 /**
  * A query for `ActorDay` models. Declare a struct conforming to
  * `carbon::Query<ActorDay, …>` in its place to give it scopes of its own.
  */
-public struct ActorDayQuery : carbon::Query<Sediment::Guard::DB::Model::ActorDay, ActorDayQuery>
+public struct ActorDayQuery : carbon::Query<Sediment::DB::Model::ActorDay, ActorDayQuery>
 {
     internal ActorDayRows $rows;
 
@@ -495,7 +495,7 @@ public struct ActorDayQuery : carbon::Query<Sediment::Guard::DB::Model::ActorDay
  * The repository of `ActorDay` models: writes and queries, nothing of its own. Declare a
  * struct conforming to `carbon::Repository<ActorDay, …>` in its place for finders and hooks.
  */
-public struct ActorDayRepository : carbon::Repository<Sediment::Guard::DB::Model::ActorDay, Sediment::Guard::DB::Model::ActorDayQuery, int64>, ActorDayWiring
+public struct ActorDayRepository : carbon::Repository<Sediment::DB::Model::ActorDay, Sediment::DB::Model::ActorDayQuery, int64>, ActorDayWiring
 {
     public carbon::Session $session;
 }
@@ -518,10 +518,10 @@ public interface ActorDayWiring
     /**
      * The store of `ActorDay` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::ActorDay, int64, Sediment::Guard::DB::Model::ActorDayTable>
+    function store() : carbon::Store<Sediment::DB::Model::ActorDay, int64, Sediment::DB::Model::ActorDayTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::ActorDay, int64, Sediment::Guard::DB::Model::ActorDayTable>();
+        return $s->store<Sediment::DB::Model::ActorDay, int64, Sediment::DB::Model::ActorDayTable>();
     }
 }
 
@@ -529,7 +529,7 @@ public interface ActorDayWiring
  * The columns of `guard_allow` and how `Allowed` maps onto them.
  */
 #[atomic]
-public class AllowedTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::Allowed, int64>
+public class AllowedTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Allowed, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_allow', 'id');
     public static hydrahon::Term<string> $kind = carbon::select::column<string>('guard_allow', 'kind');
@@ -594,22 +594,22 @@ public class AllowedTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::Allowed& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::Allowed& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::Allowed, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Allowed, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         string $c1 = guard $row->text(1) else { return .error(.column('kind', carbon::Problem::of($row, 1))); }
         string $c2 = guard $row->text(2) else { return .error(.column('value', carbon::Problem::of($row, 2))); }
         string $c3 = guard $row->text(3) else { return .error(.column('note', carbon::Problem::of($row, 3))); }
         int64 $c4 = guard $row->int(4) else { return .error(.column('created_at', carbon::Problem::of($row, 4))); }
-        return .ok(Sediment::Guard::DB::Model::Allowed($id: $c0, $kind: $c1, $value: $c2, $note: $c3, $createdAt: $c4));
+        return .ok(Sediment::DB::Model::Allowed($id: $c0, $kind: $c1, $value: $c2, $note: $c3, $createdAt: $c4));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::Allowed& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::Allowed& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -625,7 +625,7 @@ public class AllowedTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::Allowed& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::Allowed& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -649,26 +649,26 @@ public class AllowedTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::Allowed& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::Allowed& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::Allowed& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::Allowed& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::Allowed& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::Allowed& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::Allowed& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::Allowed& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::Allowed& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::Allowed& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -715,13 +715,13 @@ public class AllowedTableAlias : hydrahon::Source
 /**
  * What a query for `Allowed` models gathers: the field a query struct keeps.
  */
-public type AllowedRows = carbon::Rows<Sediment::Guard::DB::Model::Allowed, int64, Sediment::Guard::DB::Model::AllowedTable>;
+public type AllowedRows = carbon::Rows<Sediment::DB::Model::Allowed, int64, Sediment::DB::Model::AllowedTable>;
 
 /**
  * A query for `Allowed` models. Declare a struct conforming to
  * `carbon::Query<Allowed, …>` in its place to give it scopes of its own.
  */
-public struct AllowedQuery : carbon::Query<Sediment::Guard::DB::Model::Allowed, AllowedQuery>
+public struct AllowedQuery : carbon::Query<Sediment::DB::Model::Allowed, AllowedQuery>
 {
     internal AllowedRows $rows;
 
@@ -740,7 +740,7 @@ public struct AllowedQuery : carbon::Query<Sediment::Guard::DB::Model::Allowed, 
  * The repository of `Allowed` models: writes and queries, nothing of its own. Declare a
  * struct conforming to `carbon::Repository<Allowed, …>` in its place for finders and hooks.
  */
-public struct AllowedRepository : carbon::Repository<Sediment::Guard::DB::Model::Allowed, Sediment::Guard::DB::Model::AllowedQuery, int64>, AllowedWiring
+public struct AllowedRepository : carbon::Repository<Sediment::DB::Model::Allowed, Sediment::DB::Model::AllowedQuery, int64>, AllowedWiring
 {
     public carbon::Session $session;
 }
@@ -763,10 +763,10 @@ public interface AllowedWiring
     /**
      * The store of `Allowed` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::Allowed, int64, Sediment::Guard::DB::Model::AllowedTable>
+    function store() : carbon::Store<Sediment::DB::Model::Allowed, int64, Sediment::DB::Model::AllowedTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::Allowed, int64, Sediment::Guard::DB::Model::AllowedTable>();
+        return $s->store<Sediment::DB::Model::Allowed, int64, Sediment::DB::Model::AllowedTable>();
     }
 }
 
@@ -774,7 +774,7 @@ public interface AllowedWiring
  * The columns of `guard_bans` and how `Ban` maps onto them.
  */
 #[atomic]
-public class BanTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::Ban, int64>
+public class BanTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Ban, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_bans', 'id');
     public static hydrahon::Term<string> $kind = carbon::select::column<string>('guard_bans', 'kind');
@@ -850,12 +850,12 @@ public class BanTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Mo
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::Ban& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::Ban& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::Ban, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Ban, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         string $c1 = guard $row->text(1) else { return .error(.column('kind', carbon::Problem::of($row, 1))); }
@@ -897,10 +897,10 @@ public class BanTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Mo
         }
         string $c14 = guard $row->text(14) else { return .error(.column('note', carbon::Problem::of($row, 14))); }
         string $c15 = guard $row->text(15) else { return .error(.column('release_note', carbon::Problem::of($row, 15))); }
-        return .ok(Sediment::Guard::DB::Model::Ban($id: $c0, $kind: $c1, $value: $c2, $source: $c3, $ruleId: $c4, $state: $c5, $bannedAt: $c6, $lastStrikeAt: $c7, $releaseAfter: $c8, $releasesAt: $c9, $releasedAt: $c10, $releaseReason: $c11, $byUser: $c12, $releasedBy: $c13, $note: $c14, $releaseNote: $c15));
+        return .ok(Sediment::DB::Model::Ban($id: $c0, $kind: $c1, $value: $c2, $source: $c3, $ruleId: $c4, $state: $c5, $bannedAt: $c6, $lastStrikeAt: $c7, $releaseAfter: $c8, $releasesAt: $c9, $releasedAt: $c10, $releaseReason: $c11, $byUser: $c12, $releasedBy: $c13, $note: $c14, $releaseNote: $c15));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::Ban& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::Ban& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -938,7 +938,7 @@ public class BanTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Mo
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::Ban& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::Ban& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -1006,26 +1006,26 @@ public class BanTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Mo
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::Ban& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::Ban& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::Ban& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::Ban& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::Ban& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::Ban& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::Ban& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::Ban& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::Ban& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::Ban& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -1094,7 +1094,7 @@ public class BanTableAlias : hydrahon::Source
 /**
  * What a query for `Ban` models gathers: the field a query struct keeps.
  */
-public type BanRows = carbon::Rows<Sediment::Guard::DB::Model::Ban, int64, Sediment::Guard::DB::Model::BanTable>;
+public type BanRows = carbon::Rows<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>;
 
 /**
  * What a repository of `Ban` models reaches through carbon: its session and the model's
@@ -1114,10 +1114,10 @@ public interface BanWiring
     /**
      * The store of `Ban` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::Ban, int64, Sediment::Guard::DB::Model::BanTable>
+    function store() : carbon::Store<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::Ban, int64, Sediment::Guard::DB::Model::BanTable>();
+        return $s->store<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>();
     }
 }
 
@@ -1125,7 +1125,7 @@ public interface BanWiring
  * The columns of `guard_rules` and how `Rule` maps onto them.
  */
 #[atomic]
-public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::Rule, int64>
+public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Rule, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_rules', 'id');
     public static hydrahon::Term<string> $name = carbon::select::column<string>('guard_rules', 'name');
@@ -1198,12 +1198,12 @@ public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::M
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::Rule& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::Rule& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::Rule, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Rule, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         string $c1 = guard $row->text(1) else { return .error(.column('name', carbon::Problem::of($row, 1))); }
@@ -1223,10 +1223,10 @@ public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::M
         string $c10 = guard $row->text(10) else { return .error(.column('note', carbon::Problem::of($row, 10))); }
         int64 $c11 = guard $row->int(11) else { return .error(.column('created_at', carbon::Problem::of($row, 11))); }
         int64 $c12 = guard $row->int(12) else { return .error(.column('updated_at', carbon::Problem::of($row, 12))); }
-        return .ok(Sediment::Guard::DB::Model::Rule($id: $c0, $name: $c1, $expr: $c2, $withinSecs: $c3, $unlessExpr: $c4, $kind: $c5, $services: $c6, $mode: $c7, $releaseAfter: $c8, $enabled: $c9, $note: $c10, $createdAt: $c11, $updatedAt: $c12));
+        return .ok(Sediment::DB::Model::Rule($id: $c0, $name: $c1, $expr: $c2, $withinSecs: $c3, $unlessExpr: $c4, $kind: $c5, $services: $c6, $mode: $c7, $releaseAfter: $c8, $enabled: $c9, $note: $c10, $createdAt: $c11, $updatedAt: $c12));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::Rule& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::Rule& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -1258,7 +1258,7 @@ public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::M
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::Rule& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::Rule& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -1314,26 +1314,26 @@ public class RuleTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::M
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::Rule& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::Rule& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::Rule& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::Rule& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::Rule& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::Rule& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::Rule& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::Rule& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::Rule& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::Rule& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -1396,13 +1396,13 @@ public class RuleTableAlias : hydrahon::Source
 /**
  * What a query for `Rule` models gathers: the field a query struct keeps.
  */
-public type RuleRows = carbon::Rows<Sediment::Guard::DB::Model::Rule, int64, Sediment::Guard::DB::Model::RuleTable>;
+public type RuleRows = carbon::Rows<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>;
 
 /**
  * A query for `Rule` models. Declare a struct conforming to
  * `carbon::Query<Rule, …>` in its place to give it scopes of its own.
  */
-public struct RuleQuery : carbon::Query<Sediment::Guard::DB::Model::Rule, RuleQuery>
+public struct RuleQuery : carbon::Query<Sediment::DB::Model::Rule, RuleQuery>
 {
     internal RuleRows $rows;
 
@@ -1421,7 +1421,7 @@ public struct RuleQuery : carbon::Query<Sediment::Guard::DB::Model::Rule, RuleQu
  * The repository of `Rule` models: writes and queries, nothing of its own. Declare a
  * struct conforming to `carbon::Repository<Rule, …>` in its place for finders and hooks.
  */
-public struct RuleRepository : carbon::Repository<Sediment::Guard::DB::Model::Rule, Sediment::Guard::DB::Model::RuleQuery, int64>, RuleWiring
+public struct RuleRepository : carbon::Repository<Sediment::DB::Model::Rule, Sediment::DB::Model::RuleQuery, int64>, RuleWiring
 {
     public carbon::Session $session;
 }
@@ -1444,10 +1444,10 @@ public interface RuleWiring
     /**
      * The store of `Rule` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::Rule, int64, Sediment::Guard::DB::Model::RuleTable>
+    function store() : carbon::Store<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::Rule, int64, Sediment::Guard::DB::Model::RuleTable>();
+        return $s->store<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>();
     }
 }
 
@@ -1455,7 +1455,7 @@ public interface RuleWiring
  * The columns of `guard_strikes` and how `Strike` maps onto them.
  */
 #[atomic]
-public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB::Model::Strike, int64>
+public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::DB::Model::Strike, int64>
 {
     public static hydrahon::Term<int64> $id = carbon::select::column<int64>('guard_strikes', 'id');
     public static hydrahon::Term<string> $kind = carbon::select::column<string>('guard_strikes', 'kind');
@@ -1525,12 +1525,12 @@ public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB:
         return true;
     }
 
-    public const function keyOf(const Sediment::Guard::DB::Model::Strike& $m) : int64
+    public const function keyOf(const Sediment::DB::Model::Strike& $m) : int64
     {
         return $m->id;
     }
 
-    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::Guard::DB::Model::Strike, carbon::Error>
+    public const function read(const carbon::Cursor& $row, const carbon::select::Selected& $extra) : result<Sediment::DB::Model::Strike, carbon::Error>
     {
         int64 $c0 = guard $row->int(0) else { return .error(.column('id', carbon::Problem::of($row, 0))); }
         string $c1 = guard $row->text(1) else { return .error(.column('kind', carbon::Problem::of($row, 1))); }
@@ -1551,10 +1551,10 @@ public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB:
         int64 $c8 = guard $row->int(8) else { return .error(.column('at', carbon::Problem::of($row, 8))); }
         string $r9 = guard $row->text(9) else { return .error(.column('evidence', carbon::Problem::of($row, 9))); }
         json::Value $c9 = guard carbon::codec::Json()->decode($r9) else ($p) { return .error(.column('evidence', $p)); }
-        return .ok(Sediment::Guard::DB::Model::Strike($id: $c0, $kind: $c1, $value: $c2, $banId: $c3, $ruleId: $c4, $ruleName: $c5, $ruleExpr: $c6, $mode: $c7, $at: $c8, $evidence: $c9));
+        return .ok(Sediment::DB::Model::Strike($id: $c0, $kind: $c1, $value: $c2, $banId: $c3, $ruleId: $c4, $ruleName: $c5, $ruleExpr: $c6, $mode: $c7, $at: $c8, $evidence: $c9));
     }
 
-    public const function snapshot(const Sediment::Guard::DB::Model::Strike& $m) : carbon::change::Snapshot
+    public const function snapshot(const Sediment::DB::Model::Strike& $m) : carbon::change::Snapshot
     {
         carbon::change::Snapshot $out = carbon::change::Snapshot();
         int64 $s0 = $m->id;
@@ -1580,7 +1580,7 @@ public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB:
         return $out;
     }
 
-    public const function write(const Sediment::Guard::DB::Model::Strike& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
+    public const function write(const Sediment::DB::Model::Strike& $m, const carbon::change::Changes& $only, hydrahon::Values& $into) : void
     {
         if ($only->has(0)) {
             int64 $s0 = $m->id;
@@ -1624,26 +1624,26 @@ public class StrikeTable : hydrahon::Source, carbon::Schema<Sediment::Guard::DB:
         }
     }
 
-    public const function inserted(Sediment::Guard::DB::Model::Strike& $m, int64 $key) : void
+    public const function inserted(Sediment::DB::Model::Strike& $m, int64 $key) : void
     {
         $m->id = $key;
     }
 
-    public const function link(Sediment::Guard::DB::Model::Strike& $m) : carbon::Link&
+    public const function link(Sediment::DB::Model::Strike& $m) : carbon::Link&
     {
         return $m->link;
     }
 
-    public const function stamp(Sediment::Guard::DB::Model::Strike& $m, carbon::Event $event, std::time::timestamp $now) : void
+    public const function stamp(Sediment::DB::Model::Strike& $m, carbon::Event $event, std::time::timestamp $now) : void
     {
     }
 
-    public const function trash(Sediment::Guard::DB::Model::Strike& $m, std::time::timestamp? $at) : bool
+    public const function trash(Sediment::DB::Model::Strike& $m, std::time::timestamp? $at) : bool
     {
         return false;
     }
 
-    public const function trashed(const Sediment::Guard::DB::Model::Strike& $m) : std::time::timestamp?
+    public const function trashed(const Sediment::DB::Model::Strike& $m) : std::time::timestamp?
     {
         return null;
     }
@@ -1700,13 +1700,13 @@ public class StrikeTableAlias : hydrahon::Source
 /**
  * What a query for `Strike` models gathers: the field a query struct keeps.
  */
-public type StrikeRows = carbon::Rows<Sediment::Guard::DB::Model::Strike, int64, Sediment::Guard::DB::Model::StrikeTable>;
+public type StrikeRows = carbon::Rows<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>;
 
 /**
  * A query for `Strike` models. Declare a struct conforming to
  * `carbon::Query<Strike, …>` in its place to give it scopes of its own.
  */
-public struct StrikeQuery : carbon::Query<Sediment::Guard::DB::Model::Strike, StrikeQuery>
+public struct StrikeQuery : carbon::Query<Sediment::DB::Model::Strike, StrikeQuery>
 {
     internal StrikeRows $rows;
 
@@ -1725,7 +1725,7 @@ public struct StrikeQuery : carbon::Query<Sediment::Guard::DB::Model::Strike, St
  * The repository of `Strike` models: writes and queries, nothing of its own. Declare a
  * struct conforming to `carbon::Repository<Strike, …>` in its place for finders and hooks.
  */
-public struct StrikeRepository : carbon::Repository<Sediment::Guard::DB::Model::Strike, Sediment::Guard::DB::Model::StrikeQuery, int64>, StrikeWiring
+public struct StrikeRepository : carbon::Repository<Sediment::DB::Model::Strike, Sediment::DB::Model::StrikeQuery, int64>, StrikeWiring
 {
     public carbon::Session $session;
 }
@@ -1748,10 +1748,10 @@ public interface StrikeWiring
     /**
      * The store of `Strike` models, shared by every session.
      */
-    function store() : carbon::Store<Sediment::Guard::DB::Model::Strike, int64, Sediment::Guard::DB::Model::StrikeTable>
+    function store() : carbon::Store<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>
     {
         carbon::Session $s = $this->session();
-        return $s->store<Sediment::Guard::DB::Model::Strike, int64, Sediment::Guard::DB::Model::StrikeTable>();
+        return $s->store<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>();
     }
 }
 
@@ -1766,11 +1766,11 @@ public struct Carbon
      */
     public static function register(carbon::DB $db) : status<carbon::Error>
     {
-        guard $db->register<Sediment::Guard::DB::Model::ActorRepository>() else ($e) { return .error($e); }
-        guard $db->register<Sediment::Guard::DB::Model::ActorDayRepository>() else ($e) { return .error($e); }
-        guard $db->register<Sediment::Guard::DB::Model::AllowedRepository>() else ($e) { return .error($e); }
-        guard $db->register<Sediment::Guard::DB::Model::RuleRepository>() else ($e) { return .error($e); }
-        guard $db->register<Sediment::Guard::DB::Model::StrikeRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::ActorRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::ActorDayRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::AllowedRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::RuleRepository>() else ($e) { return .error($e); }
+        guard $db->register<Sediment::DB::Model::StrikeRepository>() else ($e) { return .error($e); }
         return .ok();
     }
 
@@ -1784,38 +1784,38 @@ public struct Carbon
     public static function check(carbon::DB $db) : status<carbon::Error>
     {
         array<string> $missing = [];
-        if (!$db->has<Sediment::Guard::DB::Model::ActorRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Model::ActorRepository';
+        if (!$db->has<Sediment::DB::Model::ActorRepository>()) {
+            $missing[] = 'Sediment::DB::Model::ActorRepository';
         }
-        if (!$db->has<Sediment::Guard::DB::Model::ActorDayRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Model::ActorDayRepository';
+        if (!$db->has<Sediment::DB::Model::ActorDayRepository>()) {
+            $missing[] = 'Sediment::DB::Model::ActorDayRepository';
         }
-        if (!$db->has<Sediment::Guard::DB::Model::AllowedRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Model::AllowedRepository';
+        if (!$db->has<Sediment::DB::Model::AllowedRepository>()) {
+            $missing[] = 'Sediment::DB::Model::AllowedRepository';
         }
-        if (!$db->has<Sediment::Guard::DB::Repository::BanRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Repository::BanRepository';
+        if (!$db->has<Sediment::DB::Repository::BanRepository>()) {
+            $missing[] = 'Sediment::DB::Repository::BanRepository';
         }
-        if (!$db->has<Sediment::Guard::DB::Model::RuleRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Model::RuleRepository';
+        if (!$db->has<Sediment::DB::Model::RuleRepository>()) {
+            $missing[] = 'Sediment::DB::Model::RuleRepository';
         }
-        if (!$db->has<Sediment::Guard::DB::Model::StrikeRepository>()) {
-            $missing[] = 'Sediment::Guard::DB::Model::StrikeRepository';
+        if (!$db->has<Sediment::DB::Model::StrikeRepository>()) {
+            $missing[] = 'Sediment::DB::Model::StrikeRepository';
         }
         if ($missing->count() > 0) {
             return .error(.unregistered(str::join($missing, ', ')));
         }
-        $db->store<Sediment::Guard::DB::Model::Actor, int64, Sediment::Guard::DB::Model::ActorTable>();
-        $db->store<Sediment::Guard::DB::Model::ActorDay, int64, Sediment::Guard::DB::Model::ActorDayTable>();
-        $db->store<Sediment::Guard::DB::Model::Allowed, int64, Sediment::Guard::DB::Model::AllowedTable>();
-        $db->store<Sediment::Guard::DB::Model::Ban, int64, Sediment::Guard::DB::Model::BanTable>();
-        $db->store<Sediment::Guard::DB::Model::Rule, int64, Sediment::Guard::DB::Model::RuleTable>();
-        $db->store<Sediment::Guard::DB::Model::Strike, int64, Sediment::Guard::DB::Model::StrikeTable>();
+        $db->store<Sediment::DB::Model::Actor, int64, Sediment::DB::Model::ActorTable>();
+        $db->store<Sediment::DB::Model::ActorDay, int64, Sediment::DB::Model::ActorDayTable>();
+        $db->store<Sediment::DB::Model::Allowed, int64, Sediment::DB::Model::AllowedTable>();
+        $db->store<Sediment::DB::Model::Ban, int64, Sediment::DB::Model::BanTable>();
+        $db->store<Sediment::DB::Model::Rule, int64, Sediment::DB::Model::RuleTable>();
+        $db->store<Sediment::DB::Model::Strike, int64, Sediment::DB::Model::StrikeTable>();
         return .ok();
     }
 }
 
-namespace Sediment::Guard::DB::Migration;
+namespace Sediment::DB::Migration;
 
 /**
  * The migrations of this namespace.
@@ -1828,9 +1828,12 @@ public struct Carbon
     public static function migrations() : array<carbon::migrate::Step>
     {
         array<carbon::migrate::Step> $out = [
-            carbon::migrate::Step('20261221100000_create_guard_rules', Sediment::Guard::DB::Migration::CreateGuardRules(), true),
-            carbon::migrate::Step('20261221100100_create_guard_actors', Sediment::Guard::DB::Migration::CreateGuardActors(), true),
-            carbon::migrate::Step('20261221100200_create_guard_bans', Sediment::Guard::DB::Migration::CreateGuardBans(), true),
+            carbon::migrate::Step('20261221100000_create_guard_rules', Sediment::DB::Migration::CreateGuardRules(), true),
+            carbon::migrate::Step('20261221100100_create_guard_actors', Sediment::DB::Migration::CreateGuardActors(), true),
+            carbon::migrate::Step('20261221100150_create_guard_daily', Sediment::DB::Migration::CreateGuardDaily(), true),
+            carbon::migrate::Step('20261221100200_create_guard_bans', Sediment::DB::Migration::CreateGuardBans(), true),
+            carbon::migrate::Step('20261221100250_create_guard_strikes', Sediment::DB::Migration::CreateGuardStrikes(), true),
+            carbon::migrate::Step('20261221100300_create_guard_allowed', Sediment::DB::Migration::CreateGuardAllowed(), true),
         ];
         return $out;
     }

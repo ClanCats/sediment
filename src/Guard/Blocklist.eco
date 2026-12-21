@@ -1,7 +1,7 @@
 namespace Sediment::Guard;
 
 use std::thread;
-use Sediment::Guard::DB::Repository::BanRepository;
+use Sediment::DB::Repository::BanRepository;
 use Sediment::Native::Gzip;
 
 /**

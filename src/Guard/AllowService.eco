@@ -2,7 +2,7 @@ namespace Sediment::Guard;
 
 use std::thread;
 use std::time;
-use Sediment::Guard::DB::Model::{Allowed, AllowedRepository, AllowedTable};
+use Sediment::DB::Model::{Allowed, AllowedRepository, AllowedTable};
 
 /**
  * The allow list as read from the database, at one version of `Changes`.

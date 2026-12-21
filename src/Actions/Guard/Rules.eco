@@ -2,7 +2,7 @@ namespace Sediment::Actions::Guard;
 
 use Sediment::Config::SedimentConfig;
 use Sediment::Guard::{AllowList, RuleService, Trial};
-use Sediment::Guard::DB::Model::Rule;
+use Sediment::DB::Model::Rule;
 use Sediment::Inputs::{NewRule, RuleChange, RuleTrial};
 use Sediment::Query::{Params, Search};
 use Sediment::Services::Directory;

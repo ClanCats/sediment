@@ -1,6 +1,6 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
-use Sediment::Guard::DB::Repository::BanRepository;
+use Sediment::DB::Repository::BanRepository;
 
 /**
  * One ban of an actor (or, made by hand, of a range of addresses). A ban is never deleted: a

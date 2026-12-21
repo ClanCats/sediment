@@ -1,4 +1,4 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * One actor's events in one service on one day (`YYYY-MM-DD`, UTC), and how many of them were

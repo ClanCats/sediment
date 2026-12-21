@@ -6,7 +6,7 @@
 use ecotest::expect;
 use Sediment::Codec::{Attr, Event, Severity, Value};
 use Sediment::Guard::{Compiled, Expr, ExprError, Glob, Judge, Program, RuleBook, Verdict};
-use Sediment::Guard::DB::Model::Rule;
+use Sediment::DB::Model::Rule;
 
 internal function hit(const string& $expr, const Event& $e) : bool
 {

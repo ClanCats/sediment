@@ -1,4 +1,4 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * A rule: what it looks for (`expr`), over how long (`withinSecs`, for rules with `count` or

@@ -44,7 +44,11 @@ public class BackupCommand : nexus::Command
             return 2;
         }
         fs::path $data = fs::path($kernel->services->get<SedimentConfig>()->data);
-        $taken = guard Backup::take($kernel->services->get<Catalog>(), $data, fs::path($dir)) else ($why) {
+        fs::path $app = guard Sediment::DB::file($kernel->services->get<nexus::carbon::DatabaseConfig>()) else ($why) {
+            io::eprintln("no backup: {$why}");
+            return 1;
+        };
+        $taken = guard Backup::take($kernel->services->get<Catalog>(), $data, fs::path($dir), app: $app) else ($why) {
             io::eprintln("no backup: {$why}");
             return 1;
         };

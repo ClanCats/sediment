@@ -342,7 +342,7 @@ For IPv6, do the same with a second set of `family inet6`, fed by `grep ':'`, an
 
 ## Where Guard keeps its data
 
-Guard keeps its rules, actors, statistics, strikes, bans and allow list in a database of its own, `guard.sqlite` in the data folder. It is not part of the catalog, so a [catalog rebuild](./how-it-works.md#when-the-catalog-breaks) leaves it alone. [Backups](./backups.md) include it, and a restore brings it back. List tokens are ordinary tokens, so they live in the catalog with the others.
+Guard keeps its rules, actors, statistics, strikes, bans and allow list in the app's database, `app.sqlite` in the data folder (see [`NEXUS_DATABASE_URL`](./configuration.md#nexus_database_url)). It is not part of the catalog, so a [catalog rebuild](./how-it-works.md#when-the-catalog-breaks) leaves it alone. [Backups](./backups.md) include it, and a restore brings it back. List tokens are ordinary tokens, so they live in the catalog with the others.
 
 ## Watching Guard
 

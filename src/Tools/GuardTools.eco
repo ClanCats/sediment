@@ -4,7 +4,7 @@ use Sediment::Actions::Guard::{ListActors, ListBans, Spans, TestRule};
 use Sediment::Codec::Clock;
 use Sediment::Config::SedimentConfig;
 use Sediment::Guard::{ActorFilter, ActorService, AllowList, BanFilter, BanService, RuleService};
-use Sediment::Guard::DB::Model::{Ban, Rule};
+use Sediment::DB::Model::{Ban, Rule};
 use Sediment::Inputs::RuleTrial;
 use Sediment::Middleware::Caller;
 use Sediment::Query::Search;

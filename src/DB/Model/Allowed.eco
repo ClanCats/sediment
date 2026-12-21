@@ -1,4 +1,4 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * One entry of the allow list: an actor, or for `ip` a range, that rules never ban.

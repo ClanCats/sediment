@@ -1,8 +1,8 @@
 namespace Sediment::Guard;
 
 use std::time;
-use Sediment::Guard::DB::Model::{Ban, BanTable};
-use Sediment::Guard::DB::Repository::BanRepository;
+use Sediment::DB::Model::{Ban, BanTable};
+use Sediment::DB::Repository::BanRepository;
 
 /**
  * Which bans to list: by state (`active`, `released` or `all`), kind, a part of the value, and

@@ -34,6 +34,10 @@ The public address a proxy serves sediment on, like `https://logs.example.com`. 
 
 The server secret browser sessions are signed with, at least 32 characters. Without it, sediment makes one at its first start and keeps it in `secret.key` in the data folder. Changing it signs everyone out.
 
+#### NEXUS_DATABASE_URL
+
+Where the app's database is: everything sediment keeps beside the log store itself, like [Guard](./guard.md)'s rules and bans. An SQLite file, written `sqlite:/var/lib/sediment/app.sqlite`. Default `app.sqlite` in the data folder. sediment brings it up to date by itself at every start; `sediment migrate:status` shows what ran.
+
 #### NEXUS_AUTH_TOKENS
 
 How long a login token lives. Default `720h` (30 days). Personal and ingest tokens never expire.
@@ -62,7 +66,7 @@ The lowest level sediment writes to its own log (default `info`), and its format
 
 #### SEDIMENT_DATA
 
-The folder that holds everything: the catalog, the journal, the segments, the secret key and Guard's database. Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
+The folder that holds everything: the catalog, the journal, the segments, the secret key and the app's database (`app.sqlite`). Default `var`, relative to the working directory; `/var/lib/sediment` on a server.
 
 #### SEDIMENT_BLOCK_BYTES
 

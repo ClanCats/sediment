@@ -1,0 +1,24 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * Guard's allow list: actors no rule strikes.
+ */
+#[carbon::migration: '20261221100300_create_guard_allowed']
+public class CreateGuardAllowed : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->create(carbon::ddl::Table('guard_allow')
+            ->id()
+            ->string('kind', 32)
+            ->string('value', 200)
+            ->text('note')
+            ->bigint('created_at')
+            ->unique(['kind', 'value']));
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_allow');
+    }
+}

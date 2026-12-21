@@ -1,0 +1,25 @@
+namespace Sediment::DB;
+
+/**
+ * Runs the migrations that have not run yet, at every boot, before anything uses the database:
+ * sediment is one binary that upgrades itself, so nobody has to remember `migrate` after an
+ * update. `migrate:status`, `migrate:down` and `migrate:reset` still work by hand. List it after
+ * the extensions whose migrations `migrations()` holds.
+ */
+public class Migrate : nexus::Extension
+{
+    public function name() : string
+    {
+        return 'sediment-migrate';
+    }
+
+    public function services(nexus::Services& $s) : status<nexus::BootError>
+    {
+        carbon::DB $db = $s->get<carbon::DB>();
+        carbon::Migrator $migrator = carbon::Migrator($db, migrations(), carbon::ddl::Sqlite());
+        guard $migrator->up() else ($e) {
+            return .error(.extension('sediment', "the database did not migrate: {$e}"));
+        };
+        return .ok;
+    }
+}

@@ -5,8 +5,8 @@ use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, Create
 use Sediment::Auth::CatalogTokens;
 use Sediment::Config::SedimentConfig;
 use Sediment::Guard::{ActorService, AllowList, AllowService, BanService, Blocklist, BlocklistTokens, Changes, RuleService};
-use Sediment::Guard::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
-use Sediment::Guard::DB::Repository::BanRepository;
+use Sediment::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
+use Sediment::DB::Repository::BanRepository;
 use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Middleware::RequireListReader;

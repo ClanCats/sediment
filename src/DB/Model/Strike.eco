@@ -1,4 +1,4 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * One firing of a rule for one actor: when (unix seconds, the time of the event that made it),

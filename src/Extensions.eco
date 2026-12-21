@@ -11,8 +11,15 @@ public function extensions(console: array<nexus::Extension> $console = []) : arr
         // the HTTP/1.1 server behind `serve`
         nexus::http::Extension(),
 
-        // NEXUS_AUTH_KEY from the data folder when it is not set
+        // NEXUS_AUTH_KEY and NEXUS_DATABASE_URL from the data folder when they are not set
         Sediment::Auth::SecretKey(),
+        Sediment::DB::DatabaseUrl(),
+
+        // the app's database (app.sqlite), a session per request and the migrate commands
+        nexus::carbon::Extension((nexus::carbon::DatabaseConfig $c) => Sediment::DB::open($c), Sediment::DB::migrations(), grammar: carbon::ddl::Sqlite()),
+
+        // and what it has not run yet of them, before anything uses it
+        Sediment::DB::Migrate(),
 
         // bearer tokens (`sed_...`) for browsers, users' scripts and producers, kept in the catalog
         nexus::auth::Extension(Sediment::Services::Users::PREFIX, stores: .provided, guards: [nexus::auth::BuiltinGuard::bearer]),

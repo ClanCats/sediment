@@ -46,9 +46,10 @@ public struct Backup
     public const string MANIFEST = 'manifest.json';
 
     /**
-     * Backs up data folder `$data`, whose catalog `$live` reads, into the new or empty folder `$to`.
+     * Backs up data folder `$data`, whose catalog `$live` reads, and the app's database at `$app`
+     * (`app.sqlite` in `$data` unless given), into the new or empty folder `$to`.
      */
-    public static function take(Catalog $live, const fs::path& $data, const fs::path& $to) : result<Taken, string>
+    public static function take(Catalog $live, const fs::path& $data, const fs::path& $to, app: fs::path? $app = null) : result<Taken, string>
     {
         try Backup::fresh($to);
         $out = Taken();
@@ -106,10 +107,11 @@ public struct Backup
             Copied $k = try Backup::copy($key, $to / 'secret.key', 'secret.key', -1);
             $out->files[] = $k;
         }
-        // Guard's rules, bans and counts, from a consistent snapshot of their own
-        fs::path $guardFile = $data / Sediment::Guard::DB::FILE;
-        if (fs::exists($guardFile)->or(false)) {
-            Copied $g = try Backup::vacuum($guardFile, $to / Sediment::Guard::DB::FILE, Sediment::Guard::DB::FILE);
+        // the app's database (Guard's rules, bans and counts), from a consistent snapshot of its
+        // own; a restore puts it where the default NEXUS_DATABASE_URL looks
+        fs::path $appFile = $app ?? $data / Sediment::DB::FILE;
+        if (fs::exists($appFile)->or(false)) {
+            Copied $g = try Backup::vacuum($appFile, $to / Sediment::DB::FILE, Sediment::DB::FILE);
             $out->files[] = $g;
         }
         // the backup's catalog names only what the backup holds, under its own folder

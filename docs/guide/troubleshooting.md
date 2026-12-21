@@ -54,7 +54,7 @@ as_sediment sediment rebuild-catalog
 systemctl start sediment
 ```
 
-Users, tokens and services come back from the old catalog where it still reads, otherwise from the daily snapshot (`catalog.snapshot.sqlite`), and service names also from each segment folder's `service.json`. A rebuild never deletes a segment that holds a block, and never touches `guard.sqlite`, so Guard's rules and bans stay as they were.
+Users, tokens and services come back from the old catalog where it still reads, otherwise from the daily snapshot (`catalog.snapshot.sqlite`), and service names also from each segment folder's `service.json`. A rebuild never deletes a segment that holds a block, and never touches `app.sqlite`, so Guard's rules and bans stay as they were.
 
 ## A segment is damaged
 

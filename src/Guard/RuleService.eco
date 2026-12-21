@@ -2,7 +2,7 @@ namespace Sediment::Guard;
 
 use std::thread;
 use std::time;
-use Sediment::Guard::DB::Model::{Rule, RuleRepository, RuleTable};
+use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 
 /**
  * A rule with its texts compiled.

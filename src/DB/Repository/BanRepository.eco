@@ -1,7 +1,7 @@
-namespace Sediment::Guard::DB::Repository;
+namespace Sediment::DB::Repository;
 
-use Sediment::Guard::DB::Model::{Ban, BanWiring};
-use Sediment::Guard::DB::Query::BanQuery;
+use Sediment::DB::Model::{Ban, BanWiring};
+use Sediment::DB::Query::BanQuery;
 
 /**
  * Writing bans.

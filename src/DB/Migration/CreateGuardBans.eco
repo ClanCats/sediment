@@ -1,0 +1,38 @@
+namespace Sediment::DB::Migration;
+
+/**
+ * Guard's bans, at most one active a value.
+ */
+#[carbon::migration: '20261221100200_create_guard_bans']
+public class CreateGuardBans : carbon::Migration
+{
+    public function up(carbon::Migrating $m) : status<carbon::Error>
+    {
+        try $m->create(carbon::ddl::Table('guard_bans')
+            ->id()
+            ->string('kind', 32)
+            ->string('value', 200)
+            ->string('source', 16)
+            ->bigint('rule_id', $nullable: true)
+            ->string('state', 16)
+            ->bigint('banned_at')
+            ->bigint('last_strike_at')
+            ->bigint('release_after', $nullable: true)
+            ->bigint('releases_at', $nullable: true)
+            ->bigint('released_at', $nullable: true)
+            ->string('release_reason', 16, $default: '')
+            ->bigint('by_user', $nullable: true)
+            ->bigint('released_by', $nullable: true)
+            ->text('note')
+            ->text('release_note')
+            ->index(['kind', 'value'])
+            ->index(['state', 'releases_at']));
+        // one active ban a value: carbon's DDL has no partial index, so this one statement is SQL
+        return $m->run('CREATE UNIQUE INDEX guard_bans_active ON guard_bans (kind, value) WHERE state = \'active\'');
+    }
+
+    public function down(carbon::Migrating $m) : status<carbon::Error>
+    {
+        return $m->drop('guard_bans');
+    }
+}

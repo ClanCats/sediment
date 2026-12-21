@@ -1,4 +1,4 @@
-namespace Sediment::Guard::DB::Model;
+namespace Sediment::DB::Model;
 
 /**
  * An actor Guard counted: a kind (`ip`, `user`, ...) and a value, when it was first and last seen

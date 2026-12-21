@@ -2,7 +2,7 @@ namespace Sediment::Guard;
 
 use std::time;
 use Sediment::Codec::Clock;
-use Sediment::Guard::DB::Model::Rule;
+use Sediment::DB::Model::Rule;
 use Sediment::Query::{Hit, Query, Search};
 use Sediment::Services::{Directory, Service};
 

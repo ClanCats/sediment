@@ -1,7 +1,7 @@
 namespace Sediment::Guard;
 
 use Sediment::Codec::Clock;
-use Sediment::Guard::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, Strike, StrikeRepository, StrikeTable};
+use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, Strike, StrikeRepository, StrikeTable};
 use Sediment::Services::{Directory, Service};
 
 /**

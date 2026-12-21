@@ -72,16 +72,9 @@ public class App : nexus::Extension
         $s->bind<TailFeed>(put: $tail);
         $metrics = Metrics();
         $s->bind<Metrics>(put: $metrics);
-        // Guard's own database beside the catalog, with a session per request; Guard counts actors
-        // and judges them on the same groups as the tail, and writes while the engine runs
-        carbon::DB $db = guard Sediment::Guard::DB::open($data / Sediment::Guard::DB::FILE) else ($e) {
-            return .error(.extension('sediment', "guard's database did not open: {$e}"));
-        };
-        $db->seal();
-        $s->bind<carbon::DB>(put: $db);
-        $s->bind<carbon::Session>(scope: function(Container $c) : carbon::Session {
-            return $c->get<carbon::DB>()->scoped();
-        });
+        // Guard counts actors and judges them on the same groups as the tail, and writes to the
+        // app's database while the engine runs
+        carbon::DB $db = $s->get<carbon::DB>();
         $changes = Changes();
         $allow = AllowList($db, $changes);
         $rules = RuleBook($db, $changes);
