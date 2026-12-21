@@ -1,0 +1,128 @@
+namespace Sediment::Guard;
+
+use Sediment::Codec::{Event, Value};
+
+/**
+ * The fields a rule reads off an event, as text: its own (`message`, `level`, `severity`,
+ * `instance`, `stream`, `trace`, `service`), then an attribute by its whole key, dots and all
+ * (`http.path`), then a path into an attribute that holds JSON (`http.path` in `{"http":
+ * {"path": ...}}`), the way the event's JSON reads.
+ */
+public struct Fields
+{
+    /**
+     * The text of field `$path` of `$e`, which came from service `$service`; null when it has no
+     * such field.
+     */
+    public static function get(const Event& $e, const string& $service, const string& $path) : string?
+    {
+        foreach ($e->attrs as const &$a) {
+            if ($a->key == $path) {
+                return Fields::text($a->value);
+            }
+        }
+        if ($path == 'message' || $path == 'msg') {
+            return $e->message;
+        }
+        if ($path == 'severity') {
+            return $e->severity->name();
+        }
+        if ($path == 'level') {
+            if ($e->level->empty()) {
+                return $e->severity->name();
+            }
+            return $e->level;
+        }
+        if ($path == 'instance') {
+            return $e->instance;
+        }
+        if ($path == 'stream') {
+            return $e->stream;
+        }
+        if ($path == 'trace') {
+            if ($e->trace->empty()) {
+                return null;
+            }
+            return $e->trace;
+        }
+        if ($path == 'service') {
+            return $service;
+        }
+        // a path into an attribute that holds JSON
+        foreach ($e->attrs as const &$a) {
+            if (!$path->starts($a->key) || $path->size() <= $a->key->size() || $path->byte($a->key->size()) != 46) {
+                continue;
+            }
+            string $raw = match ($a->value) {
+                .json($r) => $r,
+                else => '',
+            };
+            if ($raw->empty()) {
+                continue;
+            }
+            json::Value $doc = guard json::parse($raw) else {
+                continue;
+            };
+            string $rest = $path->sub($a->key->size() + 1, $path->size() - $a->key->size() - 1)->clone();
+            string? $found = Fields::walk($doc, $rest);
+            if ($found != null) {
+                return $found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * An attribute's value as text, the way `attr.*` filters compare it: JSON as its text.
+     */
+    public static function text(const Value& $v) : string?
+    {
+        return match ($v) {
+            .text($s) => $s,
+            .int($i) => "{$i}",
+            .float($f) => json::dump(json::Value::float($f)),
+            .bool($b) => Fields::yes($b),
+            .none => null,
+            .json($raw) => $raw,
+        };
+    }
+
+    private static function yes(bool $b) : string
+    {
+        if ($b) {
+            return 'true';
+        }
+        return 'false';
+    }
+
+    // `$path` into `$doc`: a member whose name is the whole rest first, then one segment at a time
+    private static function walk(const json::Value& $doc, const string& $path) : string?
+    {
+        json::Value? $whole = $doc->get($path);
+        if ($whole != null) {
+            json::Value $w = guard $whole;
+            return Fields::scalar($w);
+        }
+        usize $dot = $path->find('.');
+        if ($dot >= $path->size()) {
+            return null;
+        }
+        string $head = $path->sub(0, $dot)->clone();
+        json::Value $next = guard $doc->get($head) else {
+            return null;
+        };
+        return Fields::walk($next, $path->sub($dot + 1, $path->size() - $dot - 1)->clone());
+    }
+
+    private static function scalar(const json::Value& $v) : string?
+    {
+        if ($v->isNull()) {
+            return null;
+        }
+        string? $s = $v->asStr();
+        if ($s != null) {
+            return $s;
+        }
+        return json::dump($v);
+    }
+}

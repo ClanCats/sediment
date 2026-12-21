@@ -1,10 +1,13 @@
 namespace Sediment::Providers;
 
 use container::Container;
-use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, DeleteAllowed, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ReleaseBan, RevokeListToken};
+use Sediment::Actions::Guard::{CreateAllowed, CreateBan, CreateListToken, CreateRule, DeleteAllowed, DeleteRule, GetActor, GetBlocklist, ListActors, ListAllowed, ListBans, ListListTokens, ListRules, ReleaseBan, RevokeListToken, TestRule, UpdateRule};
 use Sediment::Auth::CatalogTokens;
-use Sediment::Catalog::Catalog;
-use Sediment::Guard::{Allow, Bans, Blocklist, BlocklistTokens};
+use Sediment::Config::SedimentConfig;
+use Sediment::Guard::{ActorService, AllowList, AllowService, BanService, Blocklist, BlocklistTokens, Changes, RuleService};
+use Sediment::Guard::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
+use Sediment::Guard::DB::Repository::BanRepository;
+use Sediment::Query::Search;
 use Sediment::Metrics::Metrics;
 use Sediment::Middleware::RequireListReader;
 use Sediment::Services::{Directory, Users};
@@ -17,24 +20,46 @@ public class GuardProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
+        // the repositories come from the request's session, the services each request builds on them
+        $app->bindRepository<RuleRepository>();
+        $app->bindRepository<ActorRepository>();
+        $app->bindRepository<ActorDayRepository>();
+        $app->bindRepository<BanRepository>();
+        $app->bindRepository<StrikeRepository>();
+        $app->bindRepository<AllowedRepository>();
+        $app->bind<BanService>(scoped: (Container $c) => BanService($c->get<BanRepository>(), $c->get<Changes>()));
+        $app->bind<RuleService>(scoped: (Container $c) => RuleService($c->get<RuleRepository>(), $c->get<Changes>()));
+        $app->bind<AllowService>(scoped: (Container $c) => AllowService($c->get<AllowedRepository>(), $c->get<Changes>()));
+        $app->bind<ActorService>(scoped: (Container $c) => ActorService($c->get<ActorRepository>(), $c->get<ActorDayRepository>(), $c->get<StrikeRepository>(), $c->get<BanService>(), $c->get<AllowList>(), $c->get<Directory>()));
+
         $app->bind<RequireListReader>(shared: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
         $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<Blocklist>(), $c->get<Metrics>()))
             ->route([.get], '/v1/guard/blocklist');
-        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<Bans>()))
+        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>()))
             ->route([.get], '/v1/admin/guard/bans');
-        $app->bindAction<CreateBan>((Container $c) => CreateBan($c->get<Bans>()))
+        $app->bindAction<CreateBan>((Container $c) => CreateBan($c->get<BanService>()))
             ->route([.post], '/v1/admin/guard/bans');
-        $app->bindAction<ReleaseBan>((Container $c) => ReleaseBan($c->get<Bans>()))
+        $app->bindAction<ReleaseBan>((Container $c) => ReleaseBan($c->get<BanService>()))
             ->route([.post], '/v1/admin/guard/bans/{id}/release');
-        $app->bindAction<ListActors>((Container $c) => ListActors($c->get<Catalog>()))
+        $app->bindAction<ListActors>((Container $c) => ListActors($c->get<ActorService>()))
             ->route([.get], '/v1/admin/guard/actors');
-        $app->bindAction<GetActor>((Container $c) => GetActor($c->get<Catalog>(), $c->get<Bans>(), $c->get<Allow>(), $c->get<Directory>()))
+        $app->bindAction<GetActor>((Container $c) => GetActor($c->get<ActorService>()))
             ->route([.get], '/v1/admin/guard/actors/{id}');
-        $app->bindAction<ListAllowed>((Container $c) => ListAllowed($c->get<Allow>()))
+        $app->bindAction<ListRules>((Container $c) => ListRules($c->get<RuleService>()))
+            ->route([.get], '/v1/admin/guard/rules');
+        $app->bindAction<CreateRule>((Container $c) => CreateRule($c->get<RuleService>(), $c->get<Directory>()))
+            ->route([.post], '/v1/admin/guard/rules');
+        $app->bindAction<TestRule>((Container $c) => TestRule($c->get<Search>(), $c->get<Directory>(), $c->get<AllowList>(), $c->get<SedimentConfig>()))
+            ->route([.post], '/v1/admin/guard/rules/test');
+        $app->bindAction<UpdateRule>((Container $c) => UpdateRule($c->get<RuleService>(), $c->get<Directory>()))
+            ->route([.patch], '/v1/admin/guard/rules/{id}');
+        $app->bindAction<DeleteRule>((Container $c) => DeleteRule($c->get<RuleService>()))
+            ->route([.delete], '/v1/admin/guard/rules/{id}');
+        $app->bindAction<ListAllowed>((Container $c) => ListAllowed($c->get<AllowService>()))
             ->route([.get], '/v1/admin/guard/allow');
-        $app->bindAction<CreateAllowed>((Container $c) => CreateAllowed($c->get<Allow>()))
+        $app->bindAction<CreateAllowed>((Container $c) => CreateAllowed($c->get<AllowService>()))
             ->route([.post], '/v1/admin/guard/allow');
-        $app->bindAction<DeleteAllowed>((Container $c) => DeleteAllowed($c->get<Allow>()))
+        $app->bindAction<DeleteAllowed>((Container $c) => DeleteAllowed($c->get<AllowService>()))
             ->route([.delete], '/v1/admin/guard/allow/{id}');
         $app->bindAction<ListListTokens>((Container $c) => ListListTokens($c->get<CatalogTokens>()))
             ->route([.get], '/v1/admin/guard/tokens');

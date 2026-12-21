@@ -1,6 +1,7 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Guard::{Allow, Allowed};
+use Sediment::Guard::AllowService;
+use Sediment::Guard::DB::Model::Allowed;
 use Sediment::Inputs::NewAllowed;
 
 /**
@@ -9,9 +10,9 @@ use Sediment::Inputs::NewAllowed;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListAllowed : nexus::Action
 {
-    private Allow $allow;
+    private AllowService $allow;
 
-    public constructor(Allow $allow)
+    public constructor(AllowService $allow)
     {
         $this->allow = $allow;
     }
@@ -34,9 +35,9 @@ public class ListAllowed : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class CreateAllowed : nexus::Action
 {
-    private Allow $allow;
+    private AllowService $allow;
 
-    public constructor(Allow $allow)
+    public constructor(AllowService $allow)
     {
         $this->allow = $allow;
     }
@@ -54,9 +55,9 @@ public class CreateAllowed : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class DeleteAllowed : nexus::Action
 {
-    private Allow $allow;
+    private AllowService $allow;
 
-    public constructor(Allow $allow)
+    public constructor(AllowService $allow)
     {
         $this->allow = $allow;
     }

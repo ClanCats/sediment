@@ -1,6 +1,7 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::Guard::{Ban, BanFilter, Bans};
+use Sediment::Guard::{BanFilter, BanService};
+use Sediment::Guard::DB::Model::Ban;
 use Sediment::Inputs::{BanRelease, NewBan};
 use Sediment::Middleware::Caller;
 use Sediment::Query::Params;
@@ -12,9 +13,9 @@ use Sediment::Query::Params;
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListBans : nexus::Action
 {
-    private Bans $bans;
+    private BanService $bans;
 
-    public constructor(Bans $bans)
+    public constructor(BanService $bans)
     {
         $this->bans = $bans;
     }
@@ -62,7 +63,7 @@ public class ListBans : nexus::Action
     /**
      * One page of bans as `{"bans": [...], "next": <id>|null}`.
      */
-    public static function page(Bans $bans, const BanFilter& $f) : result<json::Value, nexus::Problem>
+    public static function page(BanService $bans, const BanFilter& $f) : result<json::Value, nexus::Problem>
     {
         array<Ban> $found = try $bans->list($f);
         json::Value $list = json::arr();
@@ -84,9 +85,9 @@ public class ListBans : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class CreateBan : nexus::Action
 {
-    private Bans $bans;
+    private BanService $bans;
 
-    public constructor(Bans $bans)
+    public constructor(BanService $bans)
     {
         $this->bans = $bans;
     }
@@ -107,9 +108,9 @@ public class CreateBan : nexus::Action
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ReleaseBan : nexus::Action
 {
-    private Bans $bans;
+    private BanService $bans;
 
-    public constructor(Bans $bans)
+    public constructor(BanService $bans)
     {
         $this->bans = $bans;
     }

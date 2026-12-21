@@ -1,0 +1,24 @@
+namespace Sediment::Guard::DB::Model;
+
+/**
+ * One actor's events in one service on one day (`YYYY-MM-DD`, UTC), and how many of them were
+ * warnings or worse.
+ */
+#[carbon::model: 'guard_daily']
+public class ActorDay : carbon::Model<ActorDay, ActorDayRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public int64 $actorId;
+    public string $day;
+    public int64 $serviceId;
+    public int64 $events = 0;
+    public int64 $warnings = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+}

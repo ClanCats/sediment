@@ -1,0 +1,44 @@
+namespace Sediment::Guard;
+
+/**
+ * Versions of what Guard keeps in memory: each grows when the bans, the rules or the allow list
+ * change, so the blocklist, the compiled rules and the allow list know to read them again. Shared
+ * by every thread.
+ */
+#[atomic]
+public class Changes
+{
+    private atomic<int64> $bans = atomic<int64>(1);
+    private atomic<int64> $rules = atomic<int64>(1);
+    private atomic<int64> $allow = atomic<int64>(1);
+
+    public const function bans() : int64
+    {
+        return $this->bans->load();
+    }
+
+    public const function rules() : int64
+    {
+        return $this->rules->load();
+    }
+
+    public const function allow() : int64
+    {
+        return $this->allow->load();
+    }
+
+    public function banned() : void
+    {
+        $this->bans->add(1);
+    }
+
+    public function ruled() : void
+    {
+        $this->rules->add(1);
+    }
+
+    public function allowed() : void
+    {
+        $this->allow->add(1);
+    }
+}

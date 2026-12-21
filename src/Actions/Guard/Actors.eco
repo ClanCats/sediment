@@ -1,41 +1,6 @@
 namespace Sediment::Actions::Guard;
 
-use std::time;
-use Sediment::Catalog::Catalog;
-use Sediment::Codec::Clock;
-use Sediment::Guard::{Allow, Ban, Bans};
-use Sediment::Services::{Directory, Service};
-
-/**
- * One actor as the lists show it.
- */
-public struct ActorRow
-{
-    public int64 $id;
-    public string $kind;
-    public string $value;
-    public int64 $firstSeen;
-    public int64 $lastSeen;
-    public int64 $events;
-    public int64 $strikes;
-    public bool $banned;
-    public int64 $recent = 0;
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'kind' => $this->kind,
-            'value' => $this->value,
-            'first_seen' => $this->firstSeen,
-            'last_seen' => $this->lastSeen,
-            'events' => $this->events,
-            'strikes' => $this->strikes,
-            'banned' => $this->banned,
-            'recent' => $this->recent,
-        ]);
-    }
-}
+use Sediment::Guard::{ActorFilter, ActorService};
 
 /**
  * `GET /v1/admin/guard/actors?kind=ip&q=203.0&sort=last_seen|events|strikes|recent&days=1&limit=100`:
@@ -45,64 +10,38 @@ public struct ActorRow
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListActors : nexus::Action
 {
-    private Catalog $catalog;
+    private ActorService $actors;
 
-    public constructor(Catalog $catalog)
+    public constructor(ActorService $actors)
     {
-        $this->catalog = $catalog;
+        $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
     {
-        const nexus::Query& $p = $payload->request->query;
-        string $sort = $p->get('sort') ?? 'last_seen';
-        if ($sort != 'last_seen' && $sort != 'events' && $sort != 'strikes' && $sort != 'recent') {
-            return .error(.invalid([nexus::FieldError('sort', 'oneOf', 'sort is last_seen, events, strikes or recent')]));
-        }
-        int64 $days = try ListActors::number($p, 'days', 1, 1, 90);
-        int64 $limit = try ListActors::number($p, 'limit', 100, 1, 1000);
-        json::Value $out = try ListActors::list($this->catalog, $p->get('kind') ?? '', string::from(str::trim($p->get('q') ?? '')), $sort, $days, $limit);
+        ActorFilter $f = try ListActors::filter($payload->request->query);
+        json::Value $out = try $this->actors->list($f);
         return .ok(nexus::Response(json: json::object(['actors' => $out])));
     }
 
     /**
-     * The actors of kind `$kind` (every kind when empty) whose value holds `$q`, sorted by
-     * `$sort`, at most `$limit`.
+     * The filter the query parameters `kind`, `q`, `sort`, `days` and `limit` say.
      */
-    public static function list(Catalog $catalog, const string& $kind, const string& $q, const string& $sort, int64 $days, int64 $limit) : result<json::Value, nexus::Problem>
+    public static function filter(const nexus::Query& $p) : result<ActorFilter, nexus::Problem>
     {
-        int64 $now = Clock::now();
-        string $since = Clock::day($now - ($days - 1) * 86400000000000);
-        array<sqlite::Value> $args = [.text($since)];
-        string $where = '1 = 1';
-        if (!$kind->empty()) {
-            $where->append(' AND a.kind = ?');
-            $args[] = .text($kind);
+        ActorFilter $f = ActorFilter();
+        string $sort = $p->get('sort') ?? 'last_seen';
+        if ($sort != 'last_seen' && $sort != 'events' && $sort != 'strikes' && $sort != 'recent') {
+            return .error(.invalid([nexus::FieldError('sort', 'oneOf', 'sort is last_seen, events, strikes or recent')]));
         }
-        if (!$q->empty()) {
-            $where->append(' AND instr(a.value, ?) > 0');
-            $args[] = .text($q);
-        }
-        string $order = 'a.last_seen DESC';
-        if ($sort == 'events') {
-            $order = 'a.events DESC';
-        } else if ($sort == 'strikes') {
-            $order = 'a.strikes DESC, a.last_seen DESC';
-        } else if ($sort == 'recent') {
-            $order = 'recent DESC, a.last_seen DESC';
-        }
-        $args[] = .int($limit);
-        array<ActorRow> $rows = try $catalog->rows<ActorRow>("SELECT a.id, a.kind, a.value, a.first_seen, a.last_seen, a.events, a.strikes, EXISTS (SELECT 1 FROM guard_bans b WHERE b.kind = a.kind AND b.value = a.value AND b.state = 'active'), COALESCE((SELECT SUM(d.events) FROM guard_daily d WHERE d.actor_id = a.id AND d.day >= ?1), 0) AS recent FROM guard_actors a WHERE {$where} ORDER BY {$order} LIMIT ?", $args, (const sqlite::Statement& $st) => ListActors::row($st));
-        json::Value $out = json::arr();
-        foreach ($rows as const &$r) {
-            $out[] = $r->toJson();
-        }
-        return .ok($out);
-    }
-
-    public static function row(const sqlite::Statement& $st) : ActorRow
-    {
-        return ActorRow($st->int(0) ?? 0, $st->text(1) ?? '', $st->text(2) ?? '', $st->int(3) ?? 0, $st->int(4) ?? 0, $st->int(5) ?? 0, $st->int(6) ?? 0, ($st->int(7) ?? 0) != 0, $st->int(8) ?? 0);
+        $f->sort = $sort;
+        $f->kind = $p->get('kind') ?? '';
+        $f->q = string::from(str::trim($p->get('q') ?? ''));
+        int64 $days = try ListActors::number($p, 'days', 1, 1, 90);
+        $f->days = $days;
+        int64 $limit = try ListActors::number($p, 'limit', 100, 1, 1000);
+        $f->limit = $limit;
+        return .ok($f);
     }
 
     /**
@@ -126,55 +65,6 @@ public class ListActors : nexus::Action
 }
 
 /**
- * One day of one actor in one service.
- */
-internal struct ActorDay
-{
-    public string $day;
-    public int64 $service;
-    public int64 $events;
-    public int64 $warnings;
-}
-
-/**
- * An actor's bans, each with its strikes, and the strikes in no ban.
- */
-public struct History
-{
-    public json::Value $bans;
-    public json::Value $strikes;
-}
-
-/**
- * One strike as an actor's history shows it.
- */
-public struct StrikeRow
-{
-    public int64 $id;
-    public int64? $banId;
-    public int64? $ruleId;
-    public string $ruleName;
-    public string $ruleExpr;
-    public string $mode;
-    public int64 $at;
-    public string $evidence;
-
-    public const function toJson() : json::Value
-    {
-        return json::object([
-            'id' => $this->id,
-            'ban_id' => Bans::num($this->banId),
-            'rule_id' => Bans::num($this->ruleId),
-            'rule' => $this->ruleName,
-            'expr' => $this->ruleExpr,
-            'mode' => $this->mode,
-            'at' => $this->at,
-            'evidence' => json::parse($this->evidence)->or(json::object()),
-        ]);
-    }
-}
-
-/**
  * `GET /v1/admin/guard/actors/{id}`: one actor with everything Guard knows about it: its totals,
  * its events per day and service (the last 90 days), the services it was seen in with the
  * attribute that names it there (for a search of its events), whether it is on the allow list,
@@ -184,92 +74,16 @@ public struct StrikeRow
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class GetActor : nexus::Action
 {
-    private Catalog $catalog;
-    private Bans $bans;
-    private Allow $allow;
-    private Directory $directory;
+    private ActorService $actors;
 
-    public constructor(Catalog $catalog, Bans $bans, Allow $allow, Directory $directory)
+    public constructor(ActorService $actors)
     {
-        $this->catalog = $catalog;
-        $this->bans = $bans;
-        $this->allow = $allow;
-        $this->directory = $directory;
+        $this->actors = $actors;
     }
 
     public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
     {
-        json::Value $out = try GetActor::of($this->catalog, $this->bans, $this->allow, $this->directory, $id);
+        json::Value $out = try $this->actors->one($id);
         return .ok(nexus::Response(json: $out));
-    }
-
-    /**
-     * Actor `$id` as `GET /v1/admin/guard/actors/{id}` answers it.
-     */
-    public static function of(Catalog $catalog, Bans $bans, Allow $allow, Directory $directory, int64 $id) : result<json::Value, nexus::Problem>
-    {
-        int64 $since = Clock::now() - 89 * 86400000000000;
-        array<sqlite::Value> $byId = [.text(Clock::day($since)), .int($id)];
-        array<ActorRow> $found = try $catalog->rows<ActorRow>("SELECT a.id, a.kind, a.value, a.first_seen, a.last_seen, a.events, a.strikes, EXISTS (SELECT 1 FROM guard_bans b WHERE b.kind = a.kind AND b.value = a.value AND b.state = 'active'), COALESCE((SELECT SUM(d.events) FROM guard_daily d WHERE d.actor_id = a.id AND d.day >= ?1), 0) FROM guard_actors a WHERE a.id = ?2", $byId, (const sqlite::Statement& $st) => ListActors::row($st));
-        if ($found->empty()) {
-            return .error(.notFound("actor {$id}"));
-        }
-        ActorRow $a = $found[0];
-        array<ActorDay> $days = try $catalog->rows<ActorDay>('SELECT day, service_id, events, warnings FROM guard_daily WHERE day >= ?1 AND actor_id = ?2 ORDER BY day DESC, service_id', $byId, (const sqlite::Statement& $st) => ActorDay($st->text(0) ?? '', $st->int(1) ?? 0, $st->int(2) ?? 0, $st->int(3) ?? 0));
-        json::Value $daily = json::arr();
-        array<int64> $seen = [];
-        foreach ($days as const &$d) {
-            $daily[] = json::object(['day' => $d->day, 'service' => $directory->nameOf($d->service), 'events' => $d->events, 'warnings' => $d->warnings]);
-            bool $known = false;
-            foreach ($seen as $s) {
-                if ($s == $d->service) {
-                    $known = true;
-                }
-            }
-            if (!$known) {
-                $seen[] = $d->service;
-            }
-        }
-        json::Value $services = json::arr();
-        foreach ($seen as $sid) {
-            Service $s = guard $directory->byId($sid) else {
-                continue;
-            };
-            $services[] = json::object(['name' => $s->name, 'attr' => $s->actorAttr]);
-        }
-        json::Value $actor = $a->toJson();
-        $actor['allowed'] = $allow->holds($a->kind, $a->value);
-        History $h = try GetActor::history($catalog, $bans, $a->kind, $a->value);
-        return .ok(json::object(['actor' => $actor, 'daily' => $daily, 'services' => $services, 'bans' => $h->bans, 'strikes' => $h->strikes]));
-    }
-
-    /**
-     * Every ban of `$value` with its strikes, and the strikes that are in no ban (made by rules
-     * that only watch, or of an allowed actor).
-     */
-    public static function history(Catalog $catalog, Bans $bans, const string& $kind, const string& $value) : result<History, nexus::Problem>
-    {
-        array<Ban> $all = try $bans->of($kind, $value);
-        array<sqlite::Value> $args = [.text($kind), .text($value)];
-        array<StrikeRow> $strikes = try $catalog->rows<StrikeRow>('SELECT id, ban_id, rule_id, rule_name, rule_expr, mode, at, evidence FROM guard_strikes WHERE kind = ? AND value = ? ORDER BY at DESC, id DESC LIMIT 500', $args, (const sqlite::Statement& $st) => StrikeRow($st->int(0) ?? 0, $st->int(1), $st->int(2), $st->text(3) ?? '', $st->text(4) ?? '', $st->text(5) ?? '', $st->int(6) ?? 0, $st->text(7) ?? '{}'));
-        json::Value $list = json::arr();
-        foreach ($all as const &$b) {
-            json::Value $o = $b->toJson();
-            json::Value $own = json::arr();
-            foreach ($strikes as const &$s) {
-                if ($s->banId != null && ($s->banId ?? 0) == $b->id) {
-                    $own[] = $s->toJson();
-                }
-            }
-            $o['strikes'] = $own;
-            $list[] = $o;
-        }
-        json::Value $loose = json::arr();
-        foreach ($strikes as const &$s) {
-            if ($s->banId == null) {
-                $loose[] = $s->toJson();
-            }
-        }
-        return .ok(History($list, $loose));
     }
 }

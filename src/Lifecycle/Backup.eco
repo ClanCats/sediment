@@ -36,8 +36,8 @@ public struct Taken
  *
  * The journal files are copied first, then the catalog (`VACUUM INTO`, one consistent snapshot),
  * then every open and sealed segment it names, each up to the bytes the snapshot gives it (an
- * open segment's unpublished tail is left out), then the service sidecars and `secret.key`, and last a
- * `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
+ * open segment's unpublished tail is left out), then the service sidecars, `secret.key` and Guard's
+ * database (`VACUUM INTO` too), and last a `manifest.json` with every file's size and crc32c. So the backup is the state of the snapshot,
  * plus whatever of the journal was not yet published then, which the first start after a restore
  * replays as recovery always does.
  */
@@ -105,6 +105,12 @@ public struct Backup
         if (fs::exists($key)->or(false)) {
             Copied $k = try Backup::copy($key, $to / 'secret.key', 'secret.key', -1);
             $out->files[] = $k;
+        }
+        // Guard's rules, bans and counts, from a consistent snapshot of their own
+        fs::path $guardFile = $data / Sediment::Guard::DB::FILE;
+        if (fs::exists($guardFile)->or(false)) {
+            Copied $g = try Backup::vacuum($guardFile, $to / Sediment::Guard::DB::FILE, Sediment::Guard::DB::FILE);
+            $out->files[] = $g;
         }
         // the backup's catalog names only what the backup holds, under its own folder
         Catalog $c = $snap;
@@ -191,6 +197,30 @@ public struct Backup
         };
         $c->close();
         return .ok($files);
+    }
+
+    /**
+     * A consistent copy of the SQLite database at `$from`, in use or not, written to `$to` and
+     * named `$name` in the manifest.
+     */
+    private static function vacuum(const fs::path& $from, const fs::path& $to, const string& $name) : result<Copied, string>
+    {
+        $db = guard sqlite::Database::open($from) else ($e) {
+            return .error("{$name} could not be opened: {$e}");
+        };
+        $db->busyTimeout(std::time::duration::secs(10));
+        $st = guard $db->prepare('VACUUM INTO ?') else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        array<sqlite::Value> $args = [.text("{$to}")];
+        guard $st->bind($args) else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        guard $st->run() else ($e) {
+            return .error("{$name} could not be copied: {$e}");
+        };
+        $db->close();
+        return Backup::sum($to, $name);
     }
 
     /**

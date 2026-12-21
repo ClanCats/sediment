@@ -434,7 +434,9 @@ test mcp_offers_the_admin_tools_to_admins_only
     $admin->post('/mcp', json: $list)->status(200)->has('create_ingest_token')->has('search_logs');
     $admin->post('/mcp', json: $hello)->status(200)->lacks('You may read logs only');
     // a reader's assistant never sees them, and calling one anyway is a tool error
-    $r->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_ingest_token')->lacks('list_ingest_tokens');
+    $r->post('/mcp', json: $list)->status(200)->has('search_logs')->lacks('create_ingest_token')->lacks('list_ingest_tokens')->lacks('list_bans')->lacks('get_actor')->lacks('ban_actor')->lacks('test_guard_rule');
+    $admin->post('/mcp', json: $list)->status(200)->has('list_bans')->has('get_actor')->has('ban_actor')->has('test_guard_rule');
+    expect(failure($w->app->api()->bearer($token), 'ban_actor', '{"value":"203.0.113.7"}')->contains('needs an admin'))->yes();
     $r->post('/mcp', json: $hello)->status(200)->has('You may read logs only');
     expect(failure($w->app->api()->bearer($token), 'create_ingest_token', '{"service":"web"}')->contains('needs an admin'))->yes();
     expect(failure($w->app->api()->bearer($token), 'list_ingest_tokens', '{}')->contains('needs an admin'))->yes();

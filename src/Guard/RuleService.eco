@@ -1,0 +1,209 @@
+namespace Sediment::Guard;
+
+use std::thread;
+use std::time;
+use Sediment::Guard::DB::Model::{Rule, RuleRepository, RuleTable};
+
+/**
+ * A rule with its texts compiled.
+ */
+public struct Compiled
+{
+    public Rule $rule;
+    public Program $when;
+    public Program? $unless = null;
+}
+
+/**
+ * Why a rule is refused, naming the field.
+ */
+public enum RuleError
+{
+    case when(ExprError $e);
+    case unless(ExprError $e);
+    case unlessCounts;
+    case window;
+    case mode(string $mode);
+    case kind;
+}
+
+/**
+ * The rules compiled at one version of `Changes`.
+ */
+internal struct Loaded
+{
+    public int64 $version = 0;
+    public array<Compiled> $rules = [];
+}
+
+/**
+ * The enabled rules, compiled once for Guard's thread, which asks for them with every group of
+ * events: read with a session of its own, compiled again when they changed. A rule is checked
+ * when it is saved, so one that is kept always compiles; one that somehow does not is logged and
+ * left out.
+ */
+#[atomic]
+public class RuleBook
+{
+    private carbon::DB $db;
+    private Changes $changes;
+    private thread::mutex<Loaded> $loaded = thread::mutex<Loaded>(Loaded());
+
+    public constructor(carbon::DB $db, Changes $changes)
+    {
+        $this->db = $db;
+        $this->changes = $changes;
+    }
+
+    /**
+     * `$r`'s texts compiled; the reason, naming the field, when one does not compile or the rule
+     * does not hang together.
+     */
+    public static function compile(Rule $r) : result<Compiled, RuleError>
+    {
+        if ($r->mode != 'ban' && $r->mode != 'watch') {
+            return .error(.mode($r->mode));
+        }
+        if (!Actors::kind($r->kind)) {
+            return .error(.kind);
+        }
+        Program $when = guard Expr::compile($r->expr) else ($e) {
+            return .error(.when($e));
+        };
+        if ($when->aggregate && $r->withinSecs <= 0) {
+            return .error(.window);
+        }
+        Program? $unless = null;
+        if (!string::from(str::trim($r->unlessExpr))->empty()) {
+            Program $u = guard Expr::compile($r->unlessExpr) else ($e) {
+                return .error(.unless($e));
+            };
+            if ($u->aggregate) {
+                return .error(.unlessCounts);
+            }
+            $unless = $u;
+        }
+        return .ok(Compiled($r, $when, $unless));
+    }
+
+    /**
+     * The enabled rules, compiled: from memory unless they changed. For one thread at a time, the
+     * one that judges.
+     */
+    public function compiled() : array<Compiled>
+    {
+        int64 $v = $this->changes->rules();
+        {
+            $held = $this->loaded->lock();
+            if ($held->value->version == $v) {
+                return $held->value->rules;
+            }
+        }
+        array<Compiled> $out = [];
+        RuleRepository $repo = guard $this->db->scoped()->repo<RuleRepository>() else ($e) {
+            nexus::Logger::process()->warn('guard could not read its rules: none apply', ['error' => "{$e}"]);
+            return $out;
+        };
+        array<Rule> $all = guard $repo->find()->where(RuleTable::$enabled == true)->order(asc: RuleTable::$name)->get() else ($e) {
+            nexus::Logger::process()->warn('guard could not read its rules: none apply', ['error' => "{$e}"]);
+            return $out;
+        };
+        foreach ($all as $r) {
+            Compiled $c = guard RuleBook::compile($r) else ($e) {
+                nexus::Logger::process()->warn('a guard rule does not compile: left out', ['rule' => $r->name, 'error' => "{$e}"]);
+                continue;
+            };
+            $out[] = $c;
+        }
+        $held = $this->loaded->lock();
+        $held->value = Loaded($v, $out);
+        return $out;
+    }
+
+    public static function problem(const RuleError& $e) : nexus::Problem
+    {
+        string $field = match ($e) {
+            .when($x) => 'when',
+            .unless($x) => 'unless',
+            .unlessCounts => 'unless',
+            .window => 'within',
+            .mode($m) => 'mode',
+            .kind => 'kind',
+        };
+        return .invalid([nexus::FieldError($field, 'rule', "{$e}")]);
+    }
+}
+
+/**
+ * Keeping rules: each is compiled before it is kept, so one that does not compile is refused with
+ * the place it goes wrong and never reaches Guard.
+ */
+public class RuleService
+{
+    private RuleRepository $rules;
+    private Changes $changes;
+
+    public constructor(RuleRepository $rules, Changes $changes)
+    {
+        $this->rules = $rules;
+        $this->changes = $changes;
+    }
+
+    public function all() : result<array<Rule>, carbon::Error>
+    {
+        return $this->rules->find()->order(asc: RuleTable::$name)->get();
+    }
+
+    public function get(int64 $id) : result<Rule?, carbon::Error>
+    {
+        return $this->rules->find()->get($id);
+    }
+
+    /**
+     * Keeps `$r`, a new rule when it was never saved, after it compiled and when no other rule has
+     * its name.
+     */
+    public function save(Rule& $r) : status<nexus::Problem>
+    {
+        guard RuleBook::compile($r) else ($e) {
+            return .error(RuleBook::problem($e));
+        };
+        bool $taken = try $this->rules->find()->where(RuleTable::$name == $r->name)->where(RuleTable::$id != $r->id)->exists();
+        if ($taken) {
+            return .error(.conflict("there is a rule {$r->name} already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        if ($r->createdAt == 0) {
+            $r->createdAt = $now;
+        }
+        $r->updatedAt = $now;
+        try $this->rules->save($r);
+        $this->changes->ruled();
+        return .ok;
+    }
+
+    /**
+     * Removes rule `$id`; false when there is none. Its strikes stay: each one says which rule it
+     * was and what it said, and its bans are still released on time.
+     */
+    public function remove(int64 $id) : result<bool, carbon::Error>
+    {
+        uint64 $gone = try $this->rules->find()->where(RuleTable::$id == $id)->purge();
+        $this->changes->ruled();
+        return .ok($gone > 0);
+    }
+}
+
+namespace str;
+
+public function from(const Sediment::Guard::RuleError& $e) : string
+{
+    return match ($e) {
+        .when($x) => "{$x}",
+        .unless($x) => "{$x}",
+        .unlessCounts => 'unless looks at one event at a time: it takes no count() or seen()',
+        .window => 'a rule with count() or seen() needs a window: within like 10m or 1d',
+        .mode($m) => "'{$m}' is no mode: ban or watch",
+        .kind => Sediment::Guard::Actors::KIND_RULE,
+    };
+}

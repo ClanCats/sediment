@@ -1,0 +1,49 @@
+namespace Sediment::Guard::DB;
+
+use std::fs;
+use std::time;
+use Sediment::Guard::DB::Model::{ActorDayRepository, ActorRepository, AllowedRepository, RuleRepository, StrikeRepository};
+use Sediment::Guard::DB::Repository::BanRepository;
+
+/**
+ * Guard's database, `guard.sqlite` in the data folder: rules, actors and their daily counts, bans,
+ * strikes and the allow list. It lives beside the catalog rather than in it, so a catalog rebuilt
+ * from the segments leaves it alone. It is made and migrated when it opens.
+ */
+public const string FILE = 'guard.sqlite';
+
+/**
+ * The database at `$file`, its repositories registered and checked, migrated.
+ */
+public function open(const fs::path& $file) : result<carbon::DB, carbon::Error>
+{
+    fs::mkdir($file->dirname(), recursive: true);
+    $db = carbon::DB(carbon::sqlite::Source($file, wait: time::duration::secs(30)));
+    try wire($db);
+    carbon::Migrator $migrator = carbon::Migrator($db, migrations(), carbon::ddl::Sqlite());
+    try $migrator->up();
+    return .ok($db);
+}
+
+/**
+ * Registers Guard's repositories on `$db` and checks every one the models need.
+ */
+public function wire(carbon::DB $db) : status<carbon::Error>
+{
+    try $db->register<RuleRepository>();
+    try $db->register<ActorRepository>();
+    try $db->register<ActorDayRepository>();
+    try $db->register<BanRepository>();
+    try $db->register<StrikeRepository>();
+    try $db->register<AllowedRepository>();
+    try Sediment::Guard::DB::Model::Carbon::check($db);
+    return .ok;
+}
+
+/**
+ * Guard's migrations, in id order.
+ */
+public function migrations() : array<carbon::migrate::Step>
+{
+    return Sediment::Guard::DB::Migration::Carbon::migrations();
+}

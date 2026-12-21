@@ -1,0 +1,12 @@
+namespace Sediment::Guard::DB::Repository;
+
+use Sediment::Guard::DB::Model::{Ban, BanWiring};
+use Sediment::Guard::DB::Query::BanQuery;
+
+/**
+ * Writing bans.
+ */
+public struct BanRepository : carbon::Repository<Ban, BanQuery, int64>, BanWiring
+{
+    public carbon::Session $session;
+}

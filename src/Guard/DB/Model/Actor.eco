@@ -1,0 +1,25 @@
+namespace Sediment::Guard::DB::Model;
+
+/**
+ * An actor Guard counted: a kind (`ip`, `user`, ...) and a value, when it was first and last seen
+ * (unix seconds, by its events' times), how many events it sent and how many strikes it took.
+ */
+#[carbon::model: 'guard_actors']
+public class Actor : carbon::Model<Actor, ActorRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public string $kind;
+    public string $value;
+    public int64 $firstSeen;
+    public int64 $lastSeen;
+    public int64 $events = 0;
+    public int64 $strikes = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+}

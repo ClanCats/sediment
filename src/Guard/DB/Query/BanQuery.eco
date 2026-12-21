@@ -1,0 +1,46 @@
+namespace Sediment::Guard::DB::Query;
+
+use Sediment::Guard::DB::Model::{Ban, BanRows, BanTable};
+
+/**
+ * Reading bans.
+ */
+public struct BanQuery : carbon::Query<Ban, BanQuery>
+{
+    internal BanRows $rows;
+
+    public constructor(carbon::Session $session)
+    {
+        $this->rows = BanRows($session);
+    }
+
+    public function rows() : BanRows&
+    {
+        return $this->rows;
+    }
+
+    /**
+     * The bans in force.
+     */
+    public function active() : BanQuery
+    {
+        return $this->where(BanTable::$state == Ban::ACTIVE);
+    }
+
+    /**
+     * The bans of `$value` of kind `$kind`, as `Actors::entry` writes it.
+     */
+    public function of(const string& $kind, const string& $value) : BanQuery
+    {
+        return $this->where(BanTable::$kind == $kind)->where(BanTable::$value == $value);
+    }
+
+    /**
+     * The bans whose value holds `$text`. A `%` or `_` in it is a character to find.
+     */
+    public function matching(const string& $text) : BanQuery
+    {
+        string $plain = str::replace(str::replace(str::replace($text, '\\', '\\\\'), '%', '\\%'), '_', '\\_');
+        return $this->where(BanTable::$value like "%{$plain}%");
+    }
+}

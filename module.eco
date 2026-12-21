@@ -27,12 +27,14 @@
 // OAuth 2.1 for /mcp, so MCP clients connect with a click; clients and grants kept in the catalog
 #[requires: "echopack/nexus/modules/oauth" { version: "^0.1.4" }]
 #[requires: "echopack/nexus/modules/work" { version: "^0.1.4" }]
-// nexus-app builds on these; sediment keeps its own catalog
+// nexus-app builds on these; sediment keeps its own catalog, Guard its own carbon database
 #[requires: "echopack/nexus/modules/carbon" { version: "^0.1.4" }]
 #[requires: "echopack/nexus/modules/rest" { version: "^0.1.4" }]
 #[requires: "echopack/nexus/modules/realtime" { version: "^0.1.4" }]
 #[requires: "echopack/nexus/modules/files" { version: "^0.1.4" }]
 #[requires: "echopack/carbon" { version: "^0.2.2" }]
+#[requires: "echopack/carbon/drivers/sqlite" { version: "^0.2.2" }]
+#[requires: "echopack/hydrahon" { version: "^0.1.4" }]
 #[requires: "echolang/libsqlite" { version: "^0.1.1" }]
 #[requires: "echopack/container" { version: "^0.1.0" }]
 #[requires: "echopack/calendar" { version: "^0.1.2" }]
@@ -59,6 +61,9 @@
 #[sources: "src/**/*.eco"]
 #[if: !NEXUS_NOGEN]
 #[sources: ".nexus/*.eco"]
+#[end]
+#[if: !CARBON_NOGEN]
+#[sources: ".carbon/*.eco"]
 #[end]
 
 #[target: exe { name: "sediment", entry: "src/main.eco" }]

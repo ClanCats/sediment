@@ -1,0 +1,45 @@
+namespace Sediment::Guard::DB::Model;
+
+/**
+ * One firing of a rule for one actor: when (unix seconds, the time of the event that made it),
+ * which rule as it said then, the ban it made or extended (none for a rule that only watches),
+ * and the evidence: for each thing the rule counted, how many and a few of the events.
+ */
+#[carbon::model: 'guard_strikes']
+public class Strike : carbon::Model<Strike, StrikeRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public string $kind;
+    public string $value;
+    public int64? $banId = null;
+    public int64? $ruleId = null;
+    public string $ruleName;
+    public string $ruleExpr;
+    public string $mode;
+    public int64 $at;
+
+    #[carbon::codec: 'json']
+    public json::Value $evidence = json::object();
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'ban_id' => Json::num($this->banId),
+            'rule_id' => Json::num($this->ruleId),
+            'rule' => $this->ruleName,
+            'expr' => $this->ruleExpr,
+            'mode' => $this->mode,
+            'at' => $this->at,
+            'evidence' => $this->evidence,
+        ]);
+    }
+}

@@ -388,3 +388,161 @@ public struct TokenIdArgs
     #[nexus::rule: { trim: true, notBlank: true, max: 100 }]
     public string $id;
 }
+
+/**
+ * The bans to list.
+ */
+#[nexus::input]
+public struct BansArgs
+{
+    /**
+     * `active` (the default: in force now), `released` or `all`.
+     */
+    #[nexus::rule: { trim: true, lower: true }]
+    public string $state = 'active';
+
+    /**
+     * Only this kind of actor, like `ip`; every kind when empty.
+     */
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text, like `203.0.113`.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * Only bans older than this id: the `next: before=` of the page before.
+     */
+    public int64 $before = 0;
+
+    /**
+     * The most bans to list, 1 to 500.
+     */
+    #[nexus::rule: { min: 1, max: 500 }]
+    public int64 $limit = 50;
+
+    /**
+     * Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are.
+     */
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
+ * The actors to list.
+ */
+#[nexus::input]
+public struct ActorsArgs
+{
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = '';
+
+    /**
+     * Only values holding this text.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $q = '';
+
+    /**
+     * `last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first).
+     */
+    #[nexus::rule: { trim: true, lower: true }]
+    public string $sort = 'last_seen';
+
+    /**
+     * The days `recent` counts, 1 to 90.
+     */
+    public int64 $days = 1;
+
+    /**
+     * The most actors to list, 1 to 500.
+     */
+    #[nexus::rule: { min: 1, max: 500 }]
+    public int64 $limit = 50;
+
+    #[nexus::rule: { trim: true, max: 500 }]
+    public string $fields = '';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
+ * One actor: its id, or its value and kind.
+ */
+#[nexus::input]
+public struct ActorArgs
+{
+    /**
+     * The actor's id (list_actors, list_bans).
+     */
+    public int64 $id = 0;
+
+    /**
+     * Or its value, like `203.0.113.7`.
+     */
+    #[nexus::rule: { trim: true, max: 200 }]
+    public string $value = '';
+
+    #[nexus::rule: { trim: true, lower: true, max: 32 }]
+    public string $kind = 'ip';
+
+    #[nexus::rule: { trim: true, lower: true, oneOf: ['text', 'json'] }]
+    public string $format = 'text';
+}
+
+/**
+ * A ban to make by hand.
+ */
+#[nexus::input]
+public struct BanArgs
+{
+    /**
+     * The actor, like `203.0.113.7`, or for ip a range like `198.51.100.0/24`.
+     */
+    #[nexus::rule: { trim: true, notBlank: true, max: 200 }]
+    public string $value;
+
+    /**
+     * The kind of actor: `ip` (the default) or another a service names, like `user`.
+     */
+    #[nexus::rule: { trim: true, lower: true, notBlank: true, max: 32 }]
+    public string $kind = 'ip';
+
+    /**
+     * Why, for whoever reads the ban later.
+     */
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string $note = '';
+
+    /**
+     * How long until it ends, like `14d` or `12h`; none keeps it until released.
+     */
+    #[nexus::name: 'release_after']
+    #[nexus::rule: { trim: true, max: 16 }]
+    public string? $releaseAfter = null;
+}
+
+/**
+ * A ban to release by hand.
+ */
+#[nexus::input]
+public struct ReleaseArgs
+{
+    /**
+     * The ban's id (list_bans).
+     */
+    public int64 $id;
+
+    /**
+     * Why, for whoever reads the ban later.
+     */
+    #[nexus::rule: { trim: true, max: 2000 }]
+    public string $note = '';
+}

@@ -1,6 +1,7 @@
 namespace Sediment::Guard;
 
 use std::thread;
+use Sediment::Guard::DB::Repository::BanRepository;
 use Sediment::Native::Gzip;
 
 /**
@@ -18,18 +19,20 @@ public struct Listed
 
 /**
  * The active bans as plain text, for firewalls and proxies that fetch them every few minutes. The
- * text of each kind is built once and kept until a ban changes, so a fetch that changed nothing
- * costs a compare of the ETag.
+ * text of each kind is built once, with a session of its own, and kept until a ban changes, so a
+ * fetch that changed nothing costs a compare of the ETag.
  */
 #[atomic]
 public class Blocklist
 {
-    private Bans $bans;
+    private carbon::DB $db;
+    private Changes $changes;
     private thread::mutex<map<string, Listed>> $built = thread::mutex<map<string, Listed>>(map<string, Listed>());
 
-    public constructor(Bans $bans)
+    public constructor(carbon::DB $db, Changes $changes)
     {
-        $this->bans = $bans;
+        $this->db = $db;
+        $this->changes = $changes;
     }
 
     /**
@@ -37,14 +40,15 @@ public class Blocklist
      */
     public function of(const string& $kind) : result<Listed, nexus::Problem>
     {
-        int64 $version = $this->bans->version();
+        int64 $version = $this->changes->bans();
         {
             $held = $this->built->lock();
             if ($held->value->has($kind) && $held->value->get($kind)->version == $version) {
                 return .ok($held->value[$kind]);
             }
         }
-        array<string> $values = try $this->bans->values($kind);
+        BanRepository $repo = try $this->db->scoped()->repo<BanRepository>();
+        array<string> $values = try BanService($repo, $this->changes)->values($kind);
         string $text = '';
         foreach ($values as const &$v) {
             $text->append($v);

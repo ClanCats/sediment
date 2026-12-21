@@ -8,7 +8,7 @@ use Sediment::Config::SedimentConfig;
 use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
-use Sediment::Guard::{Allow, Bans, Blocklist, BlocklistTokens, Guard};
+use Sediment::Guard::{AllowList, Blocklist, BlocklistTokens, Changes, Guard, RuleBook};
 use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::Services::{Directory, Keys, Users};
 use Sediment::Metrics::Metrics;
@@ -72,27 +72,33 @@ public class App : nexus::Extension
         $s->bind<TailFeed>(put: $tail);
         $metrics = Metrics();
         $s->bind<Metrics>(put: $metrics);
-        // Guard counts actors and keeps bans; it hears the same groups as the tail, and writes on
-        // a catalog connection of its own while the engine runs
-        $bans = Bans($catalog);
-        $allow = Allow($catalog);
-        $guard = Guard($directory, $bans, $allow, $metrics, $config);
+        // Guard's own database beside the catalog, with a session per request; Guard counts actors
+        // and judges them on the same groups as the tail, and writes while the engine runs
+        carbon::DB $db = guard Sediment::Guard::DB::open($data / Sediment::Guard::DB::FILE) else ($e) {
+            return .error(.extension('sediment', "guard's database did not open: {$e}"));
+        };
+        $db->seal();
+        $s->bind<carbon::DB>(put: $db);
+        $s->bind<carbon::Session>(scope: function(Container $c) : carbon::Session {
+            return $c->get<carbon::DB>()->scoped();
+        });
+        $changes = Changes();
+        $allow = AllowList($db, $changes);
+        $rules = RuleBook($db, $changes);
+        $guard = Guard($db, $directory, $changes, $allow, $rules, $metrics, $config);
         $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
             $guard->take($rs);
         });
-        fs::path $file = $data / Catalog::FILE;
-        $engine->alongside(function[$guard, $file]() : void {
-            guard $guard->start($file) else ($e) {
-                nexus::Logger::process()->error('guard did not start: actors are not counted', ['error' => "{$e}"]);
-                return;
-            };
+        $engine->alongside(function[$guard]() : void {
+            $guard->start();
         }, function[$guard]() : void {
             $guard->stop();
         });
-        $s->bind<Bans>(put: $bans);
-        $s->bind<Allow>(put: $allow);
+        $s->bind<Changes>(put: $changes);
+        $s->bind<AllowList>(put: $allow);
+        $s->bind<RuleBook>(put: $rules);
         $s->bind<Guard>(put: $guard);
-        $s->bind<Blocklist>(put: Blocklist($bans));
+        $s->bind<Blocklist>(put: Blocklist($db, $changes));
         $s->bind<BlocklistTokens>(put: BlocklistTokens($tokens));
         $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
         $s->bind<IngestService>(put: $ingest);

@@ -1,0 +1,33 @@
+namespace Sediment::Guard::DB::Model;
+
+/**
+ * One entry of the allow list: an actor, or for `ip` a range, that rules never ban.
+ */
+#[carbon::model: 'guard_allow']
+public class Allowed : carbon::Model<Allowed, AllowedRepository>
+{
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public string $kind;
+    public string $value;
+    public string $note = '';
+    public int64 $createdAt = 0;
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'kind' => $this->kind,
+            'value' => $this->value,
+            'note' => $this->note,
+            'created_at' => $this->createdAt,
+        ]);
+    }
+}

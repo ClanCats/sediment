@@ -74,7 +74,7 @@ public struct Rebuild
      */
     public static function kept() : array<string>
     {
-        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired', 'guard_rules', 'guard_actors', 'guard_daily', 'guard_bans', 'guard_strikes', 'guard_allow'];
+        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
         return $tables;
     }
 

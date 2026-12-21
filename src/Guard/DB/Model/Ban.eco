@@ -1,0 +1,104 @@
+namespace Sediment::Guard::DB::Model;
+
+use Sediment::Guard::DB::Repository::BanRepository;
+
+/**
+ * One ban of an actor (or, made by hand, of a range of addresses). A ban is never deleted: a
+ * released one stays, so an actor's history says every time it was banned and why. Times are
+ * unix seconds.
+ */
+#[carbon::model: 'guard_bans']
+public class Ban : carbon::Model<Ban, BanRepository>
+{
+    public const string ACTIVE = 'active';
+    public const string RELEASED = 'released';
+
+    public carbon::Link $link = .detached();
+
+    #[carbon::key]
+    public int64 $id = 0;
+    public string $kind;
+    public string $value;
+
+    /**
+     * `manual`, or `rule` for one a rule made.
+     */
+    public string $source;
+    public int64? $ruleId = null;
+
+    /**
+     * `active` or `released`.
+     */
+    public string $state = Ban::ACTIVE;
+    public int64 $bannedAt;
+
+    /**
+     * The newest strike that made or extended it; `bannedAt` for a manual ban.
+     */
+    public int64 $lastStrikeAt;
+
+    /**
+     * Seconds without a strike after which it is released; null never releases it on its own.
+     */
+    public int64? $releaseAfter = null;
+    public int64? $releasesAt = null;
+    public int64? $releasedAt = null;
+
+    /**
+     * Why it was released: `quiet` (no strike for `releaseAfter`) or `manual`; empty while active.
+     */
+    public string $releaseReason = '';
+    public int64? $byUser = null;
+    public int64? $releasedBy = null;
+    public string $note = '';
+    public string $releaseNote = '';
+
+    public function link() : carbon::Link&
+    {
+        return $this->link;
+    }
+
+    public const function active() : bool
+    {
+        return $this->state == Ban::ACTIVE;
+    }
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'kind' => $this->kind,
+            'value' => $this->value,
+            'source' => $this->source,
+            'rule_id' => Json::num($this->ruleId),
+            'state' => $this->state,
+            'banned_at' => $this->bannedAt,
+            'last_strike_at' => $this->lastStrikeAt,
+            'release_after' => Json::num($this->releaseAfter),
+            'releases_at' => Json::num($this->releasesAt),
+            'released_at' => Json::num($this->releasedAt),
+            'release_reason' => $this->releaseReason,
+            'by_user' => Json::num($this->byUser),
+            'released_by' => Json::num($this->releasedBy),
+            'note' => $this->note,
+            'release_note' => $this->releaseNote,
+        ]);
+    }
+}
+
+/**
+ * Small helpers for the models' JSON.
+ */
+public struct Json
+{
+    /**
+     * A nullable integer as JSON: a number, or null.
+     */
+    public static function num(int64? $v) : json::Value
+    {
+        int64 $n = guard $v else {
+            return json::Value::nil();
+        };
+        return json::Value::int($n);
+    }
+}
