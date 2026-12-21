@@ -1,7 +1,7 @@
 /**
  * A sediment in process on a data folder in a temp folder, with an admin, an ingest token for
- * service `billing`, and the engine started (a test is `serve` without the socket). `reboot` boots
- * a fresh one on the same folder, the way a restart after a crash would.
+ * service `billing`, and the app started as `serve` starts it (a test is `serve` without the
+ * socket). `reboot` boots a fresh one on the same folder, the way a restart after a crash would.
  */
 
 use std::fs;
@@ -95,16 +95,22 @@ internal class World
         return $this->app->kernel->services->get<Engine>();
     }
 
+    // the start hooks `serve` runs before it listens: the engine, the tail's floor, the intake
     private function start() : void
     {
-        guard $this->engine()->start() else ($e) {
-            die("the engine did not start: {$e}");
+        guard $this->app->kernel->start(nexus::Serve()) else ($e) {
+            string $why = str::join($e->lines(), '; ');
+            die("the app did not start: {$why}");
         };
     }
 
+    /**
+     * The drain hooks `serve` runs once it stopped listening: the intake, the tail, the engine and
+     * the query readers stop.
+     */
     public function stop() : void
     {
-        $this->engine()->stop();
+        $this->app->kernel->drain();
     }
 
     /**

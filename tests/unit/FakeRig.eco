@@ -1,0 +1,83 @@
+/**
+ * Two admins banning (or allowing) the same actor at once: both see no entry, both insert, and the
+ * database's unique index refuses the second. carbon's fake driver plays the database, so the race
+ * is the same every run: the second write must answer 409, never a 500.
+ */
+
+use ecotest::expect;
+use Sediment::DB::Model::{AllowedRepository, User};
+use Sediment::DB::Repository::BanRepository;
+use Sediment::Guard::Changes;
+use Sediment::Services::{AllowService, BanService};
+
+internal struct FakeRig
+{
+    /**
+     * A database on the fake driver, its repositories registered as the app registers them.
+     */
+    public static function db(carbon::fake::Driver<hydrahon::Sqlite> $fake) : carbon::DB
+    {
+        carbon::DB $db = carbon::DB($fake);
+        guard Sediment::DB::wire($db) else ($e) {
+            die("the fake database was not wired: {$e}");
+        };
+        return $db;
+    }
+
+    /**
+     * What a unique index refusing an insert looks like to carbon.
+     */
+    public static function duplicate() : carbon::Error
+    {
+        return .driver(carbon::Failure($fault: .duplicate, $message: 'UNIQUE constraint failed'));
+    }
+
+    public static function conflict<T>(const result<T, nexus::Problem>& $r) : bool
+    {
+        return match ($r) {
+            .ok($v) => false,
+            .error($p) => match ($p) {
+                .conflict($detail) => true,
+                else => false,
+            },
+        };
+    }
+
+    /**
+     * Whether the last statement `$fake` ran was an insert: the refusal came from the write, not
+     * from the check before it.
+     */
+    public static function inserted(carbon::fake::Driver<hydrahon::Sqlite> $fake) : bool
+    {
+        if ($fake->statements->empty()) {
+            return false;
+        }
+        return $fake->statements[$fake->statements->count() - 1]->text->starts('INSERT');
+    }
+}
+
+#[group: "unit"]
+test a_ban_another_admin_just_made_answers_409
+{
+    $fake = carbon::fake::Driver<hydrahon::Sqlite>();
+    // no active ban yet, then the unique index of active bans refuses the insert
+    $fake->rows([])->fails(FakeRig::duplicate());
+    carbon::DB $db = FakeRig::db($fake);
+    BanRepository $bans = guard $db->scoped()->repo<BanRepository>();
+    BanService $service = BanService($bans, Changes());
+    User $admin = User($id: 1, $email: 'admin@example.com', $pwHash: '', $role: 'admin');
+    expect(FakeRig::conflict($service->ban($admin, 'ip', '203.0.113.7', 'probing', null)))->yes();
+    expect(FakeRig::inserted($fake))->yes();
+}
+
+#[group: "unit"]
+test an_entry_another_admin_just_allowed_answers_409
+{
+    $fake = carbon::fake::Driver<hydrahon::Sqlite>();
+    $fake->rows([])->fails(FakeRig::duplicate());
+    carbon::DB $db = FakeRig::db($fake);
+    AllowedRepository $allowed = guard $db->scoped()->repo<AllowedRepository>();
+    AllowService $service = AllowService($allowed, Changes());
+    expect(FakeRig::conflict($service->add('ip', '10.0.0.0/8', 'office')))->yes();
+    expect(FakeRig::inserted($fake))->yes();
+}

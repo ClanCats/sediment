@@ -48,7 +48,8 @@
         { text: "Commands", link: "/guide/commands" }
     ] },
     { text: "Project", items: [
-        { text: "Working on sediment", link: "/guide/contributing" }
+        { text: "Working on sediment", link: "/guide/contributing" },
+        { text: "How the code is laid out", link: "/guide/architecture" }
     ] }
 ] }]]
 #[docs::footer: { message: "MIT. Built with ecodoc." }]
