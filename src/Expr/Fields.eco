@@ -17,6 +17,17 @@ public struct Fields
      */
     public static function get(const Event& $e, const string& $service, const string& $path) : string?
     {
+        Docs $docs = Docs();
+        return Fields::get($e, $docs, $service, $path);
+    }
+
+    /**
+     * The text of field `$path` of `$e`, which came from service `$service`; null when it has no
+     * such field. A path into JSON reads the attribute from `$docs`, the parsed JSON of `$e`, which
+     * parses it the first time any path reads into it.
+     */
+    public static function get(const Event& $e, Docs& $docs, const string& $service, const string& $path) : string?
+    {
         foreach ($e->attrs as const &$a) {
             if ($a->key == $path) {
                 return Fields::text($a->value);
@@ -50,18 +61,11 @@ public struct Fields
             return $service;
         }
         // a path into an attribute that holds JSON
-        foreach ($e->attrs as const &$a) {
+        foreach ($e->attrs as $i => const &$a) {
             if (!$path->starts($a->key) || $path->size() <= $a->key->size() || $path->byte($a->key->size()) != 46) {
                 continue;
             }
-            string $raw = match ($a->value) {
-                .json($r) => $r,
-                else => '',
-            };
-            if ($raw->empty()) {
-                continue;
-            }
-            json::Value $doc = guard json::parse($raw) else {
+            json::Value $doc = guard $docs->doc($e, $i) else {
                 continue;
             };
             string $rest = $path->sub($a->key->size() + 1, $path->size() - $a->key->size() - 1)->clone();

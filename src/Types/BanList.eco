@@ -1,0 +1,25 @@
+namespace Sediment::Types;
+
+use Sediment::DB::Model::Ban;
+
+/**
+ * The bans a listing found, newest first, with the actor ids of their values by "kind\nvalue" (a
+ * range, or a value Guard never saw, has none) and the `before` of the next page, null on the last.
+ */
+public struct BanList
+{
+    public array<Ban> $bans = [];
+    public map<string, int64> $ids = map<string, int64>();
+    public int64? $next = null;
+
+    /**
+     * `next` as an answer writes it: the id, or null on the last page.
+     */
+    public const function nextValue() : json::Value
+    {
+        if ($this->next != null) {
+            return json::Value::int($this->next ?? 0);
+        }
+        return json::Value::nil();
+    }
+}

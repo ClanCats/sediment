@@ -1,0 +1,21 @@
+namespace Sediment::Config;
+
+/**
+ * The value of a setting as the admin page shows it: a number (a duration in milliseconds), a
+ * flag, or text.
+ */
+public enum SettingValue
+{
+    case number(int64 $n);
+    case flag(bool $on);
+    case text(string $s);
+
+    public const function json() : json::Value
+    {
+        return match ($this) {
+            .number($n) => json::Value::int($n),
+            .flag($on) => json::Value::bool($on),
+            .text($s) => json::str($s),
+        };
+    }
+}

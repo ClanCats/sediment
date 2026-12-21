@@ -5,27 +5,22 @@
  * restart.
  */
 
-use std::thread;
 use std::time;
 use ecotest::expect;
 use Sediment::Guard::Guard;
+use Sediment::Lifecycle::Worker;
 use Sediment::Metrics::Metrics;
 
 internal struct Watch
 {
     /**
-     * Waits until Guard looked at `$events` events in all, then has it write what it counted.
+     * Has Guard judge and write what the answered requests handed it, which is `$events` events in
+     * all.
      */
     public static function counted(World $w, int64 $events) : void
     {
-        Metrics $m = $w->app->kernel->services->get<Metrics>();
-        int32 $tries = 0;
-        while ($m->guardEvents->load() < $events && $tries < 1000) {
-            thread::sleep(10);
-            $tries++;
-        }
-        expect($m->guardEvents->load() >= $events)->yes();
         $w->app->kernel->services->get<Guard>()->sync();
+        expect($w->app->kernel->services->get<Metrics>()->guardEvents->load())->is($events);
     }
 
     public static function body(const ecotest::http::Reply& $r) : string
@@ -166,12 +161,11 @@ test a_quiet_actor_is_released_and_keeps_its_history
     Watch::counted($w, 1);
     $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.7","note":"probing","release_after":"14d"}')->status(201);
     $w->api->post('/v1/admin/guard/bans', json: '{"value":"203.0.113.8","note":"for good"}')->status(201)->isNull('data.releases_at');
-    Guard $g = $w->app->kernel->services->get<Guard>();
-    int64 $now = time::timestamp::now()->unix_secs();
+    Worker $clock = $w->app->kernel->services->get<Guard>()->clock();
     // not yet
-    $g->release($now + 13 * 86400);
+    $clock->advance(13 * 86400000);
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n203.0.113.8\n");
-    $g->release($now + 15 * 86400);
+    $clock->advance(2 * 86400000);
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.8\n");
     int64 $id = Watch::actors($w)->get('203.0.113.7')->get('id')?->asInt() ?? 0;
     json::Value $one = $w->api->get("/v1/admin/guard/actors/{$id}")->status(200)->document()->get('data') ?? json::object();
@@ -466,7 +460,7 @@ test mcp_says_why_an_actor_is_banned_and_bans_and_releases
     expect($why)->has('/.git/HEAD');
     expect($why)->has('search_logs service=billing');
     expect(guardTool($w->api, 'get_actor', '{"value":"198.51.100.1"}'))->has('has not seen');
-    expect(guardTool($w->api, 'list_actors', '{"sort":"recent"}'))->has('203.0.113.7');
+    expect(guardTool($w->api, 'list_actors', '{"filter":{"sort":"recent"}}'))->has('203.0.113.7');
     expect(guardTool($w->api, 'list_guard_rules', '{}'))->has('secret-probing');
     string $trial = guardTool($w->api, 'test_guard_rule', '{"when":"http.path ~ \'*.env\'","from":"1h"}');
     expect($trial)->has('scanned');
@@ -475,7 +469,7 @@ test mcp_says_why_an_actor_is_banned_and_bans_and_releases
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("198.51.100.0/24\n203.0.113.7\n");
     json::Value $list = $w->api->get('/v1/admin/guard/bans?q=198.51')->status(200)->document();
     int64 $id = ($list->get('data') ?? json::arr())[0]->get('id')?->asInt() ?? 0;
-    expect(guardTool($w->api, 'release_ban', "\{\"id\":{$id},\"note\":\"a partner after all\"}"))->has('released');
+    expect(guardTool($w->api, 'release_ban', "\{\"id\":{$id},\"release\":\{\"note\":\"a partner after all\"}}"))->has('released');
     expect(Watch::body($w->api->get('/v1/guard/blocklist')->status(200)))->is("203.0.113.7\n");
     $w->stop();
 }

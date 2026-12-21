@@ -1,7 +1,6 @@
 namespace Sediment::Lifecycle;
 
 use std::fs;
-use std::thread;
 use Sediment::Catalog::{Catalog, CatalogError};
 use Sediment::Codec::Clock;
 use Sediment::Config::{JournalConfig, LimitsConfig};
@@ -33,8 +32,7 @@ public class Keeper
     private int64 $highWater;
     private int64 $critical;
     private int64 $dedupSecs;
-    private atomic<bool> $on = atomic<bool>(true);
-    private thread::handle? $worker = null;
+    private Worker $clock = Worker(250);
 
     public constructor(Catalog $catalog, Readers $readers, Pressure $pressure, const fs::path& $data, const LimitsConfig& $limits, const JournalConfig& $journal, nexus::Logger $log)
     {
@@ -53,41 +51,27 @@ public class Keeper
     public function start() : void
     {
         Keeper $self = $this;
-        thread::handle $h = guard thread::spawn(function[$self]() : void {
-            int64 $n = 0;
-            while ($self->alive()) {
-                if ($n % 40 == 0) {
-                    $self->watch();
-                }
-                if ($n % 240 == 0) {
-                    $self->retain(Clock::now());
-                }
-                if ($n % 14400 == 0) {
-                    $self->prune(Clock::now());
-                }
-                if ($n % 4 == 0) {
-                    $self->sweep();
-                }
-                thread::sleep(250);
-                $n++;
-            }
-        }) else ($e) {
+        $this->clock->every(10000, first: 0, function[$self](int64 $now) : void {
+            $self->watch();
+        });
+        $this->clock->every(60000, first: 0, function[$self](int64 $now) : void {
+            $self->retain($now);
+        });
+        $this->clock->every(3600000, first: 0, function[$self](int64 $now) : void {
+            $self->prune($now);
+        });
+        $this->clock->every(1000, first: 0, function[$self](int64 $now) : void {
+            $self->sweep();
+        });
+        guard $this->clock->start() else ($e) {
             $this->log->emit<KeeperUnstarted>($e->message());
             return;
         };
-        $this->worker = $h;
-    }
-
-    public const function alive() : bool
-    {
-        return $this->on->load();
     }
 
     public function stop() : void
     {
-        $this->on->store(false);
-        $this->worker?->join();
-        $this->worker = null;
+        $this->clock->stop();
     }
 
     /**

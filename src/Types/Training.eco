@@ -7,11 +7,18 @@ namespace Sediment::Types;
  */
 public struct Training
 {
+    #[nexus::expose: { key: 'metric' }]
     public int64 $metricId;
+    #[nexus::expose]
     public int64 $trainedAt;
+    #[nexus::expose]
     public int64 $from;
+    #[nexus::expose]
     public int64 $to;
+    #[nexus::expose]
     public int64 $hours;
+    #[nexus::expose]
     public float64 $sigma;
+    #[nexus::expose]
     public float64 $mae;
 }

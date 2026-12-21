@@ -67,9 +67,19 @@ public enum Subject
      */
     public const function blocklist() : bool
     {
+        return $this->kind() == SubjectKind::blocklist;
+    }
+
+    /**
+     * Which kind of caller this names.
+     */
+    public const function kind() : SubjectKind
+    {
         return match ($this) {
-            .blocklist($by) => true,
-            else => false,
+            .user($id) => SubjectKind::user,
+            .service($id) => SubjectKind::service,
+            .blocklist($by) => SubjectKind::blocklist,
+            .unknown => SubjectKind::unknown,
         };
     }
 }

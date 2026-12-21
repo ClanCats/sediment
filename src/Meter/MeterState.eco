@@ -42,6 +42,18 @@ internal struct Pending
     public MetricMatch $match;
 }
 
+/**
+ * A metric's expression as last compiled, at which generation and from which text: compiled again
+ * only when one of them changed. `program` is null when it does not compile, `why` saying why.
+ */
+internal struct Compiling
+{
+    public int64 $generation;
+    public string $expr;
+    public Program? $program = null;
+    public string $why = '';
+}
+
 internal enum MeterJob
 {
     case blocks(array<Matched> $blocks);
@@ -86,9 +98,26 @@ internal class MeterState
     private carbon::Session? $session = null;
     private Catalog? $catalog = null;
     private int64 $version = 0;
-    private int64 $ensured = 0;
+
+    /**
+     * The `Directory::version` the services were last read at: a service made since starts the
+     * counts of the metrics that cover it.
+     */
+    private int64 $listed = 0;
     private map<int64, Metric> $defs = map<int64, Metric>();
-    private map<string, Progress> $progress = map<string, Progress>();
+    private map<int64, Compiling> $compiled = map<int64, Compiling>();
+
+    /**
+     * The set this meter last handed the classifier: which metrics have a watch, read here
+     * without the classifier's lock.
+     */
+    private ClassSet $set = ClassSet(0, []);
+
+    /**
+     * How far each metric counted each service, by service and then metric, so a block of one
+     * service touches only that service's counts.
+     */
+    private map<int64, map<int64, Progress>> $progress = map<int64, map<int64, Progress>>();
     private array<Pending> $pending = [];
 
     public constructor(carbon::DB $db, Classifier $classifier, Directory $directory, Changes $changes, Scores $scores, Forecasts $forecasts, Readers $readers, Metrics $metrics, const MeterConfig& $config, const fs::path& $catalogFile, nexus::Logger $log)
@@ -111,7 +140,7 @@ internal class MeterState
         match ($job) {
             .blocks($blocks) => {
                 $this->queued->add(0 - ($blocks->count() as int64));
-                foreach ($blocks as const &$m) {
+                foreach ($blocks as &$m) {
                     $this->live($m);
                 }
             },
@@ -149,9 +178,11 @@ internal class MeterState
      */
     public const function current() : bool
     {
-        foreach ($this->progress as const &$p) {
-            if (!$p->live && $this->watch($p->metric) != null) {
-                return false;
+        foreach ($this->progress as $service => const &$counts) {
+            foreach ($counts as $metric => const &$p) {
+                if (!$p->live && $this->set->has($metric)) {
+                    return false;
+                }
             }
         }
         return true;
@@ -198,22 +229,34 @@ internal class MeterState
             $p->seq = ($c->int(3) ?? 0) as uint64;
             $p->saved = $p->seq;
             $p->cutoff = $c->int(4) ?? 0;
-            $this->progress[MeterState::key($p->metric, $p->service)] = $p;
+            $this->place(mv $p);
         }
     }
 
+    // `$p` into `progress`, under its service
+    private function place(mv Progress $p) : void
+    {
+        int64 $service = $p->service;
+        int64 $metric = $p->metric;
+        if (!$this->progress->has($service)) {
+            $this->progress[$service] = map<int64, Progress>();
+        }
+        $this->progress->at($service)[$metric] = mv $p;
+    }
+
     /**
-     * Reads the metrics again when they changed (and every half minute, for services that appeared
-     * since): compiles them for the classifier, forgets what a metric counted at an older
+     * Reads the metrics again when they or the services changed: compiles the ones whose
+     * generation or text changed for the classifier, forgets what a metric counted at an older
      * generation or once it is gone, and starts a count for every service a metric newly covers.
      */
     private function refresh() : void
     {
-        int64 $now = Clock::now();
         int64 $version = $this->changes->metrics();
-        if ($version == $this->version && $now - $this->ensured < 30000000000) {
+        int64 $listed = $this->directory->version();
+        if ($version == $this->version && $listed == $this->listed) {
             return;
         }
+        int64 $now = Clock::now();
         carbon::Session $s = guard $this->session else {
             return;
         };
@@ -238,28 +281,35 @@ internal class MeterState
             $this->defs[$m->id] = $m;
         }
         // what a metric counted at another generation, or after it was removed, goes
-        array<int64> $stale = [];
-        foreach ($this->progress as const &$p) {
-            bool $known = $this->defs->has($p->metric) && $this->defs->get($p->metric)->generation == $p->generation;
-            if (!$known && !MeterState::holds($stale, $p->metric)) {
-                $stale[] = $p->metric;
+        map<int64, bool> $stale = map<int64, bool>();
+        foreach ($this->progress as $service => const &$counts) {
+            foreach ($counts as $metric => const &$p) {
+                bool $known = $this->defs->has($metric) && $this->defs->get($metric)->generation == $p->generation;
+                if (!$known) {
+                    $stale[$metric] = true;
+                }
             }
         }
-        foreach ($stale as $id) {
+        foreach ($stale as $id => $yes) {
             $this->forget($id);
         }
+        map<int64, Compiling> $compiled = map<int64, Compiling>();
         array<Watch> $watches = [];
         foreach ($all as const &$m) {
             if (!$m->enabled) {
                 continue;
             }
-            Program $p = guard When::compile($m->expr) else ($e) {
+            Compiling $c = $this->compile($m);
+            Program? $compiledProgram = $c->program;
+            string $why = $c->why;
+            $compiled[$m->id] = mv $c;
+            Program $p = guard mv $compiledProgram else {
                 if ($version != $this->version) {
-                    $this->log->emit<MetricLeftOut>($m->name, "{$e}");
+                    $this->log->emit<MetricLeftOut>($m->name, $why);
                 }
                 continue;
             };
-            $w = Watch($metricId: $m->id, $generation: $m->generation, $name: $m->name, $program: $p);
+            $w = Watch($metricId: $m->id, $generation: $m->generation, $name: $m->name, $program: mv $p);
             $w->keepHits = $m->keepHits;
             $w->every = $m->services->empty();
             foreach ($m->services as const &$name) {
@@ -272,33 +322,49 @@ internal class MeterState
                 if (!$w->covers($svc->id)) {
                     continue;
                 }
-                string $k = MeterState::key($m->id, $svc->id);
-                if (!$this->progress->has($k)) {
+                if (!$this->progress->has($svc->id) || !$this->progress->at($svc->id)->has($m->id)) {
                     $fresh = Progress($m->id, $svc->id, $m->generation);
                     $fresh->cutoff = $cutoff;
                     $fresh->dirty = true;
-                    $this->progress[$k] = $fresh;
+                    $this->place(mv $fresh);
                 }
             }
             $watches[] = mv $w;
         }
-        $this->classifier->swap(ClassSet($version, $watches));
+        $this->compiled = mv $compiled;
+        $this->set = ClassSet($version, mv $watches);
+        $this->classifier->swap($this->set);
         $this->version = $version;
-        $this->ensured = $now;
+        $this->listed = $listed;
         $this->report();
+    }
+
+    // `$m`'s expression compiled: as last time when neither its generation nor its text changed
+    private function compile(const Metric& $m) : Compiling
+    {
+        if ($this->compiled->has($m->id)) {
+            const Compiling& $had = $this->compiled->at($m->id);
+            if ($had->generation == $m->generation && $had->expr == $m->expr) {
+                return $had;
+            }
+        }
+        $c = Compiling($m->generation, $m->expr);
+        match (When::compile($m->expr)) {
+            .ok($p) => {
+                $c->program = $p;
+            },
+            .error($e) => {
+                $c->why = "{$e}";
+            },
+        };
+        return $c;
     }
 
     // everything metric `$id` counted, in memory and written
     private function forget(int64 $id) : void
     {
-        array<string> $keys = [];
-        foreach ($this->progress as $k => const &$p) {
-            if ($p->metric == $id) {
-                $keys[] = $k;
-            }
-        }
-        foreach ($keys as const &$k) {
-            $this->progress->remove($k);
+        foreach ($this->progress as $service => &$counts) {
+            $counts->remove($id);
         }
         array<Pending> $kept = [];
         foreach ($this->pending as const &$p) {
@@ -319,29 +385,33 @@ internal class MeterState
     /**
      * A published block: counted for every metric whose count stands right before it and that
      * looked at it at its generation; every other live count of its service turns to the store.
+     * What a metric matched is handed over from `$m`, not copied.
      */
-    private function live(const Matched& $m) : void
+    private function live(Matched& $m) : void
     {
         $this->metrics->meterBlocks->add(1);
+        if (!$this->progress->has($m->service)) {
+            return;
+        }
         bool $turned = false;
-        foreach ($this->progress as $k => &$p) {
-            if ($p->service != $m->service || !$p->live || $m->lastSeq <= $p->seq) {
+        foreach ($this->progress->at($m->service) as $metric => &$p) {
+            if (!$p->live || $m->lastSeq <= $p->seq) {
                 continue;
             }
-            bool $looked = $m->evaluated->has($p->metric) && $m->evaluated->get($p->metric) == $p->generation;
+            bool $looked = $m->evaluated->has($metric) && $m->evaluated->get($metric) == $p->generation;
             if (!$looked || $m->after != $p->seq) {
                 $p->live = false;
                 $turned = true;
                 continue;
             }
-            MetricMatch? $found = $m->of($p->metric);
-            if ($found != null) {
-                MetricMatch $x = guard $found;
-                $this->metrics->meterMatched->add($x->n);
-                $this->pending[] = Pending($p->metric, $p->service, $p->seq + 1, $m->lastSeq, $x);
-            }
+            uint64 $from = $p->seq + 1;
             $p->seq = $m->lastSeq;
             $p->dirty = true;
+            MetricMatch? $found = $m->take($metric);
+            MetricMatch $x = guard mv $found else {
+                continue;
+            };
+            $this->keep($metric, $p->service, $from, $m->lastSeq, mv $x);
         }
         if ($turned) {
             $this->report();
@@ -358,21 +428,26 @@ internal class MeterState
         if ($this->behind->load()) {
             $this->behind->store(false);
             $this->log->emit<MeterBehind>($this->metrics->meterDropped->load());
-            foreach ($this->progress as $k => &$p) {
-                $p->live = false;
+            foreach ($this->progress as $service => &$counts) {
+                foreach ($counts as $metric => &$p) {
+                    $p->live = false;
+                }
             }
         }
         Catalog $catalog = guard $this->catalog else {
             return;
         };
+        ClassSet $set = $this->set;
         // the services that are behind, and how far the least advanced count of each stands
         map<int64, uint64> $base = map<int64, uint64>();
-        foreach ($this->progress as const &$p) {
-            if ($p->live || $this->watch($p->metric) == null) {
-                continue;
-            }
-            if (!$base->has($p->service) || $p->seq < $base->get($p->service)) {
-                $base[$p->service] = $p->seq;
+        foreach ($this->progress as $service => const &$counts) {
+            foreach ($counts as $metric => const &$p) {
+                if ($p->live || !$set->has($metric)) {
+                    continue;
+                }
+                if (!$base->has($service) || $p->seq < $base->get($service)) {
+                    $base[$service] = $p->seq;
+                }
             }
         }
         int64 $budget = $this->config->meterStep;
@@ -399,22 +474,23 @@ internal class MeterState
                 if ($budget <= 0) {
                     break;
                 }
-                array<Event>? $events = null;
+                // the block's events, read once for every metric behind on it
+                array<Event> $events = [];
+                bool $read = false;
                 bool $failed = false;
-                foreach ($this->progress as $k => &$p) {
-                    if ($p->service != $service || $p->live || $b->lastSeq <= $p->seq) {
+                foreach ($this->progress->at($service) as $metric => &$p) {
+                    if ($p->live || $b->lastSeq <= $p->seq || !$set->has($metric)) {
                         continue;
                     }
-                    Watch $w = guard $this->watch($p->metric) else {
-                        continue;
-                    };
+                    const Watch& $w = $set->watch($metric);
                     if ($b->maxT >= $p->cutoff) {
-                        if ($events == null && !$failed) {
+                        if (!$read && !$failed) {
                             $budget--;
                             $this->metrics->meterCatchupBlocks->add(1);
                             match (Stored::events($b, $files, $zstd)) {
                                 .ok($evs) => {
                                     $events = $evs;
+                                    $read = true;
                                 },
                                 .error($e) => {
                                     $this->log->emit<MeterUnread>("a block of service {$name}", "{$e}");
@@ -425,16 +501,11 @@ internal class MeterState
                         if ($failed) {
                             continue;
                         }
-                        array<Event> $evs = guard $events;
-                        MetricMatch $x = Classifier::find($w, $evs, $name, $p->seq, $p->cutoff);
-                        if ($x->n > 0) {
-                            $this->metrics->meterMatched->add($x->n);
-                            uint64 $from2 = $p->seq + 1;
-                            if ($b->firstSeq > $from2) {
-                                $from2 = $b->firstSeq;
-                            }
-                            $this->pending[] = Pending($p->metric, $p->service, $from2, $b->lastSeq, $x);
+                        uint64 $from2 = $p->seq + 1;
+                        if ($b->firstSeq > $from2) {
+                            $from2 = $b->firstSeq;
                         }
+                        $this->keep($metric, $service, $from2, $b->lastSeq, Classifier::find($w, $events, $name, $p->seq, $p->cutoff));
                     }
                     $p->seq = $b->lastSeq;
                     $p->dirty = true;
@@ -448,16 +519,30 @@ internal class MeterState
         $this->report();
     }
 
+    // what metric `$metric` matched in service `$service` from `$from` to `$to`, to be written;
+    // nothing when it matched nothing
+    private function keep(int64 $metric, int64 $service, uint64 $from, uint64 $to, mv MetricMatch $x) : void
+    {
+        if ($x->n <= 0) {
+            return;
+        }
+        $this->metrics->meterMatched->add($x->n);
+        $this->pending[] = Pending($metric, $service, $from, $to, mv $x);
+    }
+
     // every count of service `$service` that is behind has read all there is: from now on, live
     private function caught(int64 $service) : void
     {
-        foreach ($this->progress as $k => &$p) {
-            if ($p->service != $service || $p->live || $this->watch($p->metric) == null) {
+        if (!$this->progress->has($service)) {
+            return;
+        }
+        foreach ($this->progress->at($service) as $metric => &$p) {
+            if ($p->live || !$this->set->has($metric)) {
                 continue;
             }
             $p->live = true;
             $p->dirty = true;
-            $this->log->emit<MetricCaughtUp>($this->nameOf($p->metric), $this->directory->nameOf($service));
+            $this->log->emit<MetricCaughtUp>($this->nameOf($metric), $this->directory->nameOf($service));
         }
     }
 
@@ -467,26 +552,24 @@ internal class MeterState
      */
     private function flush() : void
     {
-        bool $dirty = !$this->pending->empty();
-        foreach ($this->progress as const &$p) {
-            if ($p->dirty) {
-                $dirty = true;
+        array<Progress> $moved = [];
+        foreach ($this->progress as $service => const &$counts) {
+            foreach ($counts as $metric => const &$p) {
+                if ($p->dirty) {
+                    $moved[] = $p;
+                }
             }
         }
-        if (!$dirty) {
+        if ($this->pending->empty() && $moved->empty()) {
             return;
         }
         carbon::Session $s = guard $this->session else {
             return;
         };
-        array<Pending> $pending = $this->pending;
-        array<Progress> $moved = [];
-        foreach ($this->progress as const &$p) {
-            if ($p->dirty) {
-                $moved[] = $p;
-            }
-        }
-        status<carbon::Error> $r = $s->transaction(function[$s, $pending, $moved]() : status<carbon::Error> {
+        // handed to the transaction, not copied: nothing is kept once it ran
+        array<Pending> $pending = [];
+        $pending->take_from($this->pending);
+        status<carbon::Error> $r = $s->transaction(function[$s, mv $pending, mv $moved]() : status<carbon::Error> {
             carbon::Connection $db = $s->connection();
             foreach ($pending as const &$x) {
                 try CountWriter::counts($db, $x->metric, $x->service, $x->match->minutes);
@@ -503,20 +586,21 @@ internal class MeterState
             }
             return .ok;
         });
-        $this->pending = [];
         bool $ok = !$r->failed();
         $this->unwritten($r);
-        foreach ($this->progress as $k => &$p) {
-            if (!$p->dirty) {
-                continue;
-            }
-            if ($ok) {
-                $p->saved = $p->seq;
-                $p->dirty = false;
-            } else {
-                // back to what is written, read again from the store
-                $p->seq = $p->saved;
-                $p->live = false;
+        foreach ($this->progress as $service => &$counts) {
+            foreach ($counts as $metric => &$p) {
+                if (!$p->dirty) {
+                    continue;
+                }
+                if ($ok) {
+                    $p->saved = $p->seq;
+                    $p->dirty = false;
+                } else {
+                    // back to what is written, read again from the store
+                    $p->seq = $p->saved;
+                    $p->live = false;
+                }
             }
         }
         if (!$ok) {
@@ -539,18 +623,23 @@ internal class MeterState
         int64 $minutes = $now - $this->config->meterMinuteDays * 86400;
         int64 $hours = $now - $this->config->meterHourDays * 86400;
         map<int64, uint64> $lowest = map<int64, uint64>();
-        foreach ($this->progress as const &$p) {
-            if ($lowest->has($p->service)) {
+        foreach ($this->progress as $service => const &$counts) {
+            if ($counts->empty()) {
                 continue;
             }
-            uint64? $low = guard Stored::lowest($catalog, $p->service) else ($e) {
-                $this->log->emit<MeterUnread>("the blocks of service {$p->service}", "{$e}");
+            uint64? $low = guard Stored::lowest($catalog, $service) else ($e) {
+                $this->log->emit<MeterUnread>("the blocks of service {$service}", "{$e}");
                 continue;
             };
             // a service that holds no block keeps nothing to point at
-            $lowest[$p->service] = $low ?? ($p->seq + 1);
+            uint64 $seq = 0;
+            foreach ($counts as $metric => const &$p) {
+                $seq = $p->seq;
+                break;
+            }
+            $lowest[$service] = $low ?? ($seq + 1);
         }
-        status<carbon::Error> $r = $s->transaction(function[$s, $minutes, $hours, $lowest]() : status<carbon::Error> {
+        status<carbon::Error> $r = $s->transaction(function[$s, $minutes, $hours, mv $lowest]() : status<carbon::Error> {
             carbon::Connection $db = $s->connection();
             try CountWriter::prune($db, $minutes, $hours);
             foreach ($lowest as $service => $seq) {
@@ -564,13 +653,35 @@ internal class MeterState
     /**
      * Judges every enabled metric's rate at `$now` (unix seconds) over its window, which ends a
      * minute before the current one so the blocks of its last minute are published, and keeps
-     * its episodes.
+     * its episodes. What they counted, their learned rates and their open episodes are each read
+     * in one query for all of them, and every episode is written in one transaction.
      */
     private function score(int64 $now) : void
     {
         carbon::Session $s = guard $this->session else {
             return;
         };
+        int64 $end = Resolution::minute->floor($now) - 60;
+        // the metrics judged now, where each one's window starts, and where the widest starts
+        map<int64, int64> $from = map<int64, int64>();
+        int64 $earliest = $end;
+        foreach ($this->defs as $id => const &$m) {
+            if (!$m->enabled || !$this->set->has($id)) {
+                $this->scores->forget($id);
+                continue;
+            }
+            if ($this->scores->behind($id)) {
+                continue;
+            }
+            int64 $start = $end - $m->windowMins * 60;
+            $from[$id] = $start;
+            if ($start < $earliest) {
+                $earliest = $start;
+            }
+        }
+        if ($from->empty()) {
+            return;
+        }
         MetricModelRepository $models = guard $s->repo<MetricModelRepository>() else ($e) {
             $this->log->emit<MeterUnread>('the learned rates', "{$e}");
             return;
@@ -579,35 +690,38 @@ internal class MeterState
             $this->log->emit<MeterUnread>('the episodes', "{$e}");
             return;
         };
-        int64 $end = Resolution::minute->floor($now) - 60;
-        foreach ($this->defs as $id => const &$m) {
-            if (!$m->enabled || $this->watch($id) == null) {
-                $this->scores->forget($id);
-                continue;
+        map<int64, int64> $actual = guard Scorer::actual($s->connection(), $from, $earliest, $end) else ($e) {
+            $this->log->emit<MeterUnread>('the counts of the metrics', "{$e}");
+            return;
+        };
+        array<int64> $ids = $from->keys();
+        array<MetricModel> $found = guard $models->find()->where(MetricModelTable::$metricId in $ids)->get() else ($e) {
+            $this->log->emit<MeterUnread>('the learned rates', "{$e}");
+            return;
+        };
+        map<int64, MetricModel> $learned = map<int64, MetricModel>();
+        foreach ($found as const &$x) {
+            $learned[$x->metricId] = $x;
+        }
+        map<int64, MetricScore> $judged = map<int64, MetricScore>();
+        foreach ($from as $id => $start) {
+            const Metric& $m = $this->defs->at($id);
+            int64 $n = 0;
+            if ($actual->has($id)) {
+                $n = $actual->get($id);
             }
-            if ($this->scores->behind($id)) {
-                continue;
-            }
-            int64 $from = $end - $m->windowMins * 60;
-            int64 $actual = guard Scorer::actual($s->connection(), $id, $from, $end) else ($e) {
-                $this->log->emit<MeterUnread>("the counts of metric {$m->name}", "{$e}");
-                continue;
-            };
-            MetricModel? $found = guard $models->find()->where(MetricModelTable::$metricId == $id)->where(MetricModelTable::$generation == $m->generation)->first() else ($e) {
-                $this->log->emit<MeterUnread>("the learned rate of metric {$m->name}", "{$e}");
-                continue;
-            };
-            if ($found == null) {
+            // a rate learned at an older generation is no rate of what it counts now
+            if (!$learned->has($id) || $learned->get($id)->generation != $m->generation) {
                 MetricScore $learning = MetricScore();
-                $learning->actual = $actual;
+                $learning->actual = $n;
                 $learning->window = $m->windowMins;
                 $learning->at = $now;
                 $this->scores->put($id, $learning);
                 continue;
             }
-            MetricModel $model = guard $found;
+            MetricModel $model = $learned->get($id);
             array<int64> $minutes = arr::room<int64>($m->windowMins as usize);
-            int64 $t = $from;
+            int64 $t = $start;
             while ($t < $end) {
                 $minutes[] = $t + 30;
                 $t = $t + 60;
@@ -620,23 +734,28 @@ internal class MeterState
             foreach ($x->rates as $r) {
                 $expected = $expected + $r / 60.0;
             }
-            MetricScore $score = Scorer::judge($m, $actual, $expected, $x->sigma, $now, $model->trainedAt);
+            MetricScore $score = Scorer::judge($m, $n, $expected, $x->sigma, $now, $model->trainedAt);
             $this->scores->put($id, $score);
-            Metric $metric = $m;
-            status<carbon::Error> $r = $s->transaction(function[$episodes, $metric, $score]() : status<carbon::Error> {
-                return Scorer::episode($episodes, $metric, $score);
-            });
-            $this->unwritten($r);
+            $judged[$id] = mv $score;
         }
+        if ($judged->empty()) {
+            return;
+        }
+        status<carbon::Error> $r = $s->transaction(function[$episodes, mv $judged]() : status<carbon::Error> {
+            return Scorer::episodes($episodes, $judged);
+        });
+        $this->unwritten($r);
     }
 
     // which metrics still read the store, for the scores, and whether any does
     private function report() : void
     {
         map<int64, bool> $behind = map<int64, bool>();
-        foreach ($this->progress as const &$p) {
-            if (!$p->live && $this->watch($p->metric) != null) {
-                $behind[$p->metric] = true;
+        foreach ($this->progress as $service => const &$counts) {
+            foreach ($counts as $metric => const &$p) {
+                if (!$p->live && $this->set->has($metric)) {
+                    $behind[$metric] = true;
+                }
             }
         }
         $this->catching->store(!$behind->empty());
@@ -654,37 +773,11 @@ internal class MeterState
         };
     }
 
-    // the classifier's watch of metric `$id`, null when it is disabled, gone or does not compile
-    private const function watch(int64 $id) : Watch?
-    {
-        foreach ($this->classifier->current()->watches as const &$w) {
-            if ($w->metricId == $id) {
-                return $w;
-            }
-        }
-        return null;
-    }
-
     private const function nameOf(int64 $id) : string
     {
         if ($this->defs->has($id)) {
             return $this->defs->get($id)->name;
         }
         return "{$id}";
-    }
-
-    private static function key(int64 $metric, int64 $service) : string
-    {
-        return "{$metric}:{$service}";
-    }
-
-    private static function holds(const array<int64>& $ids, int64 $id) : bool
-    {
-        foreach ($ids as $x) {
-            if ($x == $id) {
-                return true;
-            }
-        }
-        return false;
     }
 }

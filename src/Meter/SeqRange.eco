@@ -1,0 +1,11 @@
+namespace Sediment::Meter;
+
+/**
+ * Sequence numbers `from` to `to` (both included) of service `service`.
+ */
+public struct SeqRange
+{
+    public int64 $service;
+    public uint64 $from;
+    public uint64 $to;
+}

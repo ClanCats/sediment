@@ -1,6 +1,6 @@
 namespace Sediment::Services;
 
-use std::thread;
+use Sediment::Cache::Versioned;
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Native::Gzip;
 use Sediment::Services::BanService;
@@ -17,7 +17,7 @@ public class BlocklistService
 {
     private carbon::DB $db;
     private Changes $changes;
-    private thread::mutex<map<string, Listed>> $built = thread::mutex<map<string, Listed>>(map<string, Listed>());
+    private Versioned<Listed> $built = Versioned<Listed>();
 
     public constructor(carbon::DB $db, Changes $changes)
     {
@@ -34,11 +34,10 @@ public class BlocklistService
             return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
         }
         int64 $version = $this->changes->bans();
-        {
-            $held = $this->built->lock();
-            if ($held->value->has($kind) && $held->value->get($kind)->version == $version) {
-                return .ok($held->value[$kind]);
-            }
+        Listed? $kept = $this->built->get($kind, $version);
+        if ($kept != null) {
+            Listed $fresh = guard $kept;
+            return .ok($fresh);
         }
         BanRepository $repo = try $this->db->scoped()->repo<BanRepository>();
         array<string> $values = try BanService($repo, $this->changes)->values($kind);
@@ -51,8 +50,7 @@ public class BlocklistService
         string $sum = crypto::hex(crypto::sha256($text));
         string $tag = $sum->sub(0, 16)->clone();
         Listed $l = Listed($version, $text, $packed, $tag, $values->count() as int64);
-        $held = $this->built->lock();
-        $held->value[$kind] = $l;
+        $this->built->put($kind, $version, $l);
         return .ok($l);
     }
 }

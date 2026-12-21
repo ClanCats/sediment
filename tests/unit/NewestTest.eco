@@ -1,0 +1,33 @@
+/**
+ * The newest times a page of matched events keeps while it reads: its least is always the k-th
+ * newest of every time added, ties and all, as sorting them all would say.
+ */
+
+use ecotest::expect;
+use Sediment::Services::Newest;
+
+#[group: "unit"]
+test the_least_of_the_newest_is_the_kth_newest_of_all_added
+{
+    $newest = Newest(5 as usize);
+    array<int64> $all = [];
+    expect($newest->full())->no();
+    // a scattered sequence with repeats, the same one every run
+    int64 $x = 7;
+    int64 $i = 0;
+    while ($i < 200) {
+        $x = ($x * 1103515245 + 12345) % 2147483648;
+        int64 $t = $x % 50;
+        $newest->add($t);
+        $all[] = $t;
+        $i++;
+        if ($all->count() < 5) {
+            expect($newest->full())->no();
+            continue;
+        }
+        expect($newest->full())->yes();
+        array<int64> $sorted = $all;
+        $sorted->sort();
+        expect($newest->least())->is($sorted[$sorted->count() - 5]);
+    }
+}

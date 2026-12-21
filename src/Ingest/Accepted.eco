@@ -2,6 +2,7 @@ namespace Sediment::Ingest;
 
 public struct Accepted
 {
+    #[nexus::expose: { key: 'accepted' }]
     public int64 $count;
     public uint64 $first;
     public uint64 $last;

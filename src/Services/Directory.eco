@@ -28,12 +28,22 @@ public class Directory
     private Catalog $catalog;
     private fs::path $data;
     private thread::mutex<map<int64, Service>> $cache = thread::mutex<map<int64, Service>>(map<int64, Service>());
+    private atomic<int64> $changes = atomic<int64>(1);
 
     public constructor(Catalog $catalog, const fs::path& $data, nexus::Logger $log)
     {
         $this->log = $log;
         $this->catalog = $catalog;
         $this->data = $data;
+    }
+
+    /**
+     * Grows after every write to the services (one made, one changed), so what keeps something
+     * built from them, like the meter's compiled metrics, knows to build it again.
+     */
+    public const function version() : int64
+    {
+        return $this->changes->load();
     }
 
     /**
@@ -154,6 +164,8 @@ public class Directory
         guard $this->catalog->write('INSERT INTO services (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING', $args) else ($e) {
             return .error(.catalog($e));
         };
+        // after the write, so whoever sees the new version reads the new service
+        $this->changes->add(1);
         $made = guard $this->named($name) else {
             return .error(.notFound($name));
         };
@@ -220,6 +232,7 @@ public class Directory
             $held = $this->cache->lock();
             $held->value->remove($s->id);
         }
+        $this->changes->add(1);
         $this->remember($s->id);
         return .ok;
     }

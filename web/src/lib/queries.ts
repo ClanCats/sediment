@@ -24,6 +24,7 @@ export const keys = {
   metrics: ['metrics'] as const,
   metric: (id: number) => ['metrics', id] as const,
   series: (id: number, q: string) => ['metrics', id, 'series', q] as const,
+  recentSeries: ['metrics', 'series'] as const,
   metricEvents: (id: number, q: string) => ['metrics', id, 'events', q] as const,
   episodes: (id: number) => ['metrics', id, 'episodes'] as const,
 }
@@ -237,6 +238,9 @@ export function useSeries(id: number, res: Resolution, from: string, to = '', en
   const q = p.toString()
   return useQuery({ queryKey: keys.series(id, q), queryFn: () => getData<MetricSeries>(`/v1/metrics/${id}/series?${q}`), placeholderData: keepPreviousData, refetchInterval: res === 'minute' ? 30_000 : 120_000, enabled })
 }
+
+/** Every metric's last 24 hours by the hour, in one request: the list's sparklines. */
+export const useRecentSeries = () => useQuery({ queryKey: keys.recentSeries, queryFn: () => getData<MetricSeries[]>('/v1/metrics/series'), placeholderData: keepPreviousData, refetchInterval: 120_000 })
 
 /** Pages of the events a metric matched from `from` to `to`, newest first. */
 export function useMetricEvents(id: number, from: string, to: string, enabled = true) {

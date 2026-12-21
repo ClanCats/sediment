@@ -5,9 +5,9 @@
  * and a reader sees only the metrics of services they read.
  */
 
-use std::thread;
 use ecotest::expect;
 use Sediment::Codec::Clock;
+use Sediment::Lifecycle::Worker;
 use Sediment::Meter::Meter;
 use Sediment::Metrics::Metrics;
 use Sediment::Services::{Keys, Users};
@@ -64,20 +64,13 @@ internal struct Metered
     }
 
     /**
-     * Waits until metric `$id` counted `$n` events in minutes; false after five seconds.
+     * Has the meter write what it was handed, and checks that metric `$id` counted `$n` events in
+     * minutes. Every block a settled send published was handed over.
      */
-    public static function counted(World $w, int64 $id, int64 $n) : bool
+    public static function counted(World $w, int64 $id, int64 $n) : void
     {
-        int32 $tries = 0;
-        while ($tries < 100) {
-            Metered::meter($w)->sync();
-            if (Metered::total($w, $id, 'minute') == $n) {
-                return true;
-            }
-            thread::sleep(50);
-            $tries++;
-        }
-        return false;
+        Metered::meter($w)->sync();
+        expect(Metered::total($w, $id, 'minute'))->is($n);
     }
 
     /**
@@ -121,7 +114,7 @@ test a_metric_counts_what_it_matches_as_it_arrives_at_every_resolution
     $events->append(',');
     $events->append(Metered::access('post', '/v2/v1/AUTH/sessions', $t + 61000000000));
     Metered::send($w, $w->ingest, 'billing', $events);
-    expect(Metered::counted($w, $id, 2))->yes();
+    Metered::counted($w, $id, 2);
     expect(Metered::total($w, $id, 'hour'))->is(2 as int64);
     expect(Metered::total($w, $id, 'day'))->is(2 as int64);
     // counted as it was published, not read back from the store
@@ -163,7 +156,7 @@ test a_new_metric_counts_what_is_already_stored_in_every_service
     expect($seen)->lacks('two,');
     // what arrives afterwards adds to it, once
     Metered::send($w, $shop, 'shop', '{"msg":"six","level":"error"}');
-    expect(Metered::counted($w, $id, 4))->yes();
+    Metered::counted($w, $id, 4);
     expect(Metered::meter($w)->catchUp())->yes();
     expect(Metered::total($w, $id, 'minute'))->is(4 as int64);
     $w->stop();
@@ -183,7 +176,7 @@ test a_crash_between_the_catalog_and_the_meter_counts_each_event_once
     $again = World(reboot: $w);
     Metered::send($again, $again->ingest, 'billing', Metered::access('POST', '/v1/auth/sessions', $t + 1000000000));
     expect(Metered::meter($again)->catchUp())->yes();
-    expect(Metered::counted($again, $id, 2))->yes();
+    Metered::counted($again, $id, 2);
     expect(Metered::matched($again, $id))->is('POST /v1/auth/sessions,POST /v1/auth/sessions,');
     $again->stop();
     // and a restart counts nothing again
@@ -202,7 +195,7 @@ test a_new_condition_starts_the_counts_again_and_a_bad_one_is_refused
     expect(Metered::total($w, $id, 'minute'))->is(1 as int64);
     $w->api->patch("/v1/admin/metrics/{$id}", json: '{"when":"severity >= warn"}')->status(200)->json('data.generation', 2);
     expect(Metered::meter($w)->catchUp())->yes();
-    expect(Metered::counted($w, $id, 2))->yes();
+    Metered::counted($w, $id, 2);
     // a title changes nothing of the counts
     $w->api->patch("/v1/admin/metrics/{$id}", json: '{"title":"Warnings and worse"}')->status(200)->json('data.generation', 2);
     expect(Metered::total($w, $id, 'minute'))->is(2 as int64);
@@ -280,9 +273,9 @@ test a_metric_learns_its_rate_and_a_burst_opens_an_episode
     float64 $expected = $first->get('expected')?->asFloat() ?? -1.0;
     expect($expected > 3.0 && $expected < 12.0)->yes();
     expect(($first->get('high')?->asFloat() ?? 0.0) > $expected)->yes();
-    // a quiet quarter hour is normal
-    int64 $now = Clock::now() / 1000000000;
-    Metered::meter($w)->score($now);
+    // a quiet quarter hour is normal: the meter's clock a minute on scores it
+    Worker $clock = Metered::meter($w)->clock();
+    $clock->advance(60000);
     $w->api->get("/v1/metrics/{$id}")->status(200)->json('data.state', 'normal');
     $w->api->get("/v1/metrics/{$id}/episodes")->status(200)->count('data', 0);
     // a burst of sixty logins in it is not
@@ -298,7 +291,7 @@ test a_metric_learns_its_rate_and_a_burst_opens_an_episode
     }
     Metered::send($w, $w->ingest, 'billing', $burst);
     Metered::meter($w)->sync();
-    Metered::meter($w)->score($now);
+    $clock->advance(60000);
     json::Value $m = $w->api->get("/v1/metrics/{$id}")->status(200)->json('data.state', 'abnormal')->document()->get('data') ?? json::object();
     expect(($m->get('now')?->get('ratio')?->asFloat() ?? 0.0) > 4.0)->yes();
     expect(($m->get('now')?->get('actual')?->asInt() ?? 0) >= 60)->yes();
@@ -317,7 +310,7 @@ test the_metric_tools_answer_in_compact_text_and_admins_define_them
     string $listed = text($w->api, 'list_metrics', '{}');
     expect($listed)->has('metrics[1|]');
     expect($listed)->has('errors');
-    string $series = text($w->api, 'metric_series', '{"metric":"errors","res":"minute","from":"10m"}');
+    string $series = text($w->api, 'metric_series', '{"metric":"errors","query":{"res":"minute","from":"10m"}}');
     expect($series)->has('metric: errors');
     expect($series)->has('buckets[');
     expect($series)->has('expected column yet');
@@ -325,7 +318,106 @@ test the_metric_tools_answer_in_compact_text_and_admins_define_them
     expect($events)->has('events[2|]');
     string $trial = text($w->api, 'test_metric', '{"when":"severity < err","from":"1h"}');
     expect($trial)->has('matched: 1 of 3');
-    string $changed = text($w->api, 'update_metric', '{"metric":"errors","title":"Errors"}');
+    string $changed = text($w->api, 'update_metric', '{"metric":"errors","changes":{"title":"Errors"}}');
     expect($changed)->has('title: Errors');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_metric_of_every_service_counts_a_service_made_after_it_right_away
+{
+    $w = World();
+    int64 $id = Metered::define($w, '{"name":"errors","when":"severity >= err"}');
+    string $token = guard $w->scope()->get<Keys>()->issue('audit', 'test') else {
+        die('no audit token');
+    };
+    ecotest::http::Api $audit = $w->app->api()->bearer($token);
+    Metered::send($w, $audit, 'audit', '{"msg":"late","level":"error"},{"msg":"fine"}');
+    // the new service is seen at the next flush, not at the next half minute
+    expect(Metered::meter($w)->catchUp())->yes();
+    Metered::counted($w, $id, 1);
+    expect(Metered::matched($w, $id))->is('late,');
+    $w->stop();
+}
+
+#[group: "integration"]
+test matched_events_follow_their_cursor_over_many_blocks_without_skipping_or_repeating
+{
+    $w = World();
+    int64 $id = Metered::define($w, '{"name":"everything","when":"true","services":["billing"]}');
+    // one block each, so more rows of matched blocks than one query reads
+    int64 $t = Metered::minute(30);
+    string $want = '';
+    int64 $i = 0;
+    while ($i < 55) {
+        string $at = Clock::format($t + $i * 1000000000);
+        Metered::send($w, $w->ingest, 'billing', "{\"t\":\"{$at}\",\"msg\":\"e{$i}\"}");
+        $want = "e{$i},{$want}";
+        $i++;
+    }
+    Metered::counted($w, $id, 55);
+    // one page holds them all, newest first
+    expect(Metered::matched($w, $id))->is($want);
+    // pages of 20, the last of them saying there is no next
+    string $seen = '';
+    string $cursor = '';
+    int32 $pages = 0;
+    while ($pages < 10) {
+        ordered_map<string, string> $q = ['from' => '48h', 'limit' => '20'];
+        if (!$cursor->empty()) {
+            $q['cursor'] = $cursor;
+        }
+        json::Value $doc = $w->api->get("/v1/metrics/{$id}/events", query: $q)->status(200)->document();
+        array<json::Value> $none = [];
+        foreach ($doc->get('data')?->asArray() ?? $none as const &$e) {
+            $seen->append($e->get('message')?->asStr() ?? '?');
+            $seen->append(',');
+        }
+        $pages++;
+        json::Value $next = $doc->get('next') ?? json::Value::nil();
+        if ($next->isNull()) {
+            break;
+        }
+        $cursor = $next->asStr() ?? '';
+    }
+    expect($pages)->is(3);
+    expect($seen)->is($want);
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_metric_list_sparklines_come_in_one_answer_each_as_its_own_series_says
+{
+    $w = World();
+    int64 $t = Metered::minute(10);
+    string $events = Metered::access('POST', '/v1/auth/sessions', $t);
+    $events->append(',');
+    $events->append(Metered::access('POST', '/v1/auth/sessions', $t + 1000000000));
+    $events->append(',{"msg":"boom","level":"error"}');
+    Metered::send($w, $w->ingest, 'billing', $events);
+    int64 $sessions = Metered::define($w, SESSIONS);
+    int64 $errors = Metered::define($w, '{"name":"errors","when":"severity >= err"}');
+    array<int64> $ids = [$errors, $sessions];
+    // the two answers agree unless an hour turns between them: then once more
+    int32 $tries = 0;
+    bool $same = false;
+    while (!$same && $tries < 2) {
+        json::Value $all = $w->api->get('/v1/metrics/series')->status(200)->count('data', 2)->json('data[0].metric', $errors)->json('data[1].metric', $sessions)->json('data[0].res', 'hour')->document();
+        array<json::Value> $none = [];
+        array<json::Value> $listed = $all->get('data')?->asArray() ?? $none;
+        $same = $listed->count() == 2;
+        usize $k = 0;
+        while ($same && $k < $ids->count()) {
+            ordered_map<string, string> $q = ['res' => 'hour', 'from' => '24h'];
+            json::Value $one = $w->api->get("/v1/metrics/{$ids[$k]}/series", query: $q)->status(200)->document();
+            if (json::dump($listed[$k]) != json::dump($one->get('data') ?? json::object())) {
+                $same = false;
+            }
+            $k++;
+        }
+        $tries++;
+    }
+    expect($same)->yes();
+    expect(Metered::total($w, $sessions, 'hour', '24h'))->is(2 as int64);
     $w->stop();
 }

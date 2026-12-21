@@ -535,7 +535,7 @@ public struct UpdateServiceDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Admin::UpdateServiceDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send; 0 for no quota."},"redact":{"description":"Redaction rules, `[{\\"pattern\\": \\"...\\", \\"replace\\": \\"...\\"}]`, POSIX extended regular expressions."},"filter":{"type":"string","description":"The filter level: `off`, `quick` or `heavy`."},"actor_attr":{"type":"string","description":"The attribute that says which actor sent an event, like `http.ip`, for Guard; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor it names, like `ip` (the default) or `user`."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"actor_attr":{"type":"string","description":"The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -1007,7 +1007,7 @@ public struct CreateBanDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Guard::CreateBanDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::CreateBan', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"minLength":1,"description":"The kind of actor, like `ip` (the default) or `user`."},"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, or for `ip` a range like `198.51.100.0/24`."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."},"release_after":{"type":"string","maxLength":16,"description":"Released after this long, like `14d` or `12h`; empty or none never releases it on its own."}},"required":["value"],"additionalProperties":false}'), Sediment::Actions::Guard::CreateBanDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::CreateBan', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"minLength":1,"description":"The kind of actor: `ip` (the default) or another a service names, like `user`."},"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, like `203.0.113.7`, or for ip a range like `198.51.100.0/24`."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."},"release_after":{"type":"string","maxLength":16,"description":"How long until it ends, like `14d` or `12h`; empty or none keeps it until released."}},"required":["value"],"additionalProperties":false}'), Sediment::Actions::Guard::CreateBanDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -1405,7 +1405,7 @@ public struct ListActorsDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Guard::ListActorsDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListActors', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32},"q":{"type":"string","maxLength":200},"sort":{"type":"string","enum":["last_seen","events","strikes","recent"]},"days":{"type":"integer","minimum":1,"maximum":90},"limit":{"type":"integer","minimum":1,"maximum":1000}},"additionalProperties":false}'), Sediment::Actions::Guard::ListActorsDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListActors', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text."},"sort":{"type":"string","enum":["last_seen","events","strikes","recent"],"description":"`last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first)."},"days":{"type":"integer","minimum":1,"maximum":90,"description":"The days `recent` counts, 1 to 90."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most actors to list, 1 to 1000."}},"additionalProperties":false}'), Sediment::Actions::Guard::ListActorsDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -1512,7 +1512,7 @@ public struct ListBansDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Guard::ListBansDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListBans', nexus::mcp::Schema::of('{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"]},"kind":{"type":"string","maxLength":32},"q":{"type":"string","maxLength":200},"before":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}},"additionalProperties":false}'), Sediment::Actions::Guard::ListBansDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListBans', nexus::mcp::Schema::of('{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false}'), Sediment::Actions::Guard::ListBansDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -1673,7 +1673,7 @@ public struct ReleaseBanDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Guard::ReleaseBanDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ReleaseBan', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string","maxLength":2000}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::ReleaseBanDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ReleaseBan', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::ReleaseBanDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -2210,7 +2210,7 @@ public struct GetSeriesDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Metrics::GetSeriesDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::GetSeries', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"res":{"type":"string","enum":["minute","hour","day","m","h","d"]},"from":{"type":"string","maxLength":40},"to":{"type":"string","maxLength":40},"service":{"type":"string","maxLength":200}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::GetSeriesDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::GetSeries', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"res":{"type":"string","enum":["minute","hour","day","m","h","d"],"description":"Bucket size: `minute`, `hour` (the default) or `day`."},"from":{"type":"string","maxLength":40,"description":"Oldest bucket: RFC 3339, a unix number, or an age before now (`6h`, `7d`). Default: the last 6 hours of minutes, 7 days of hours or 90 days of days."},"to":{"type":"string","maxLength":40,"description":"Newest bucket (excluded), written like `from`; now by default."},"service":{"type":"string","maxLength":200,"description":"Only this service\'s counts; every service the metric counts when empty."}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::GetSeriesDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2333,7 +2333,7 @@ public struct ListMetricEventsDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Metrics::ListMetricEventsDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::ListMetricEvents', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"from":{"type":"string","maxLength":40},"to":{"type":"string","maxLength":40},"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":{"type":"string","maxLength":64}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::ListMetricEventsDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::ListMetricEvents', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"from":{"type":"string","maxLength":40,"description":"Oldest event time: RFC 3339, a unix number, or an age before now (`15m`, `2h`); the last 24 hours by default."},"to":{"type":"string","maxLength":40,"description":"Newest event time (excluded), written like `from`."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"Events per page, 1 to 500."},"cursor":{"type":"string","maxLength":64,"description":"`next` from the previous answer, for the following page."}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::ListMetricEventsDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -2403,6 +2403,55 @@ public struct ListMetricsDispatch
     public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
     {
         $target = $payload->get<Sediment::Actions::Metrics::ListMetrics>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Metrics::ListSeries.
+ */
+public struct ListSeriesDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Metrics::ListSeries::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Metrics::ListSeries>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Metrics::ListSeries unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/metrics/series`: the last 24 hours by the hour of every metric the caller may see, by name, each as `GET /v1/metrics/{id}/series?res=hour&from=24h` answers it: the sparklines of the metric list in one request.';
+    }
+
+    /**
+     * What Sediment::Actions::Metrics::ListSeries offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Metrics::ListSeriesDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::ListSeries', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Metrics::ListSeriesDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Metrics::ListSeries::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Metrics::ListSeries>();
         $result = $target->handle($payload);
         return nexus::Reply::of($payload, $result);
     }
@@ -2510,7 +2559,7 @@ public struct UpdateMetricDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Metrics::UpdateMetricDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::UpdateMetric', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string","maxLength":64,"minLength":1},"title":{"type":"string","maxLength":200},"when":{"type":"string","maxLength":4000,"minLength":1},"services":{"type":"array","items":{"type":"string"}},"enabled":{"type":"boolean"},"keep_hits":{"type":"boolean"},"window_mins":{"type":"integer","minimum":1,"maximum":1440},"sensitivity":{"type":"number"},"min_delta":{"type":"integer","minimum":0,"maximum":1000000000},"backfill_days":{"type":"integer","minimum":0,"maximum":400},"note":{"type":"string","maxLength":2000}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::UpdateMetricDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Metrics::UpdateMetric', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string","maxLength":64,"minLength":1,"description":"A new name for it."},"title":{"type":"string","maxLength":200},"when":{"type":"string","maxLength":4000,"minLength":1,"description":"The condition an event must meet to count, one event at a time: `severity >= err`, `http.method == POST and http.path ~ \'/v1/auth/sessions*\'`."},"services":{"type":"array","items":{"type":"string"},"description":"The service names it counts; `[]` for every service."},"enabled":{"type":"boolean"},"keep_hits":{"type":"boolean"},"window_mins":{"type":"integer","minimum":1,"maximum":1440,"description":"Minutes its rate is judged over, 1 to 1440."},"sensitivity":{"type":"number","description":"How many deviations from what it expects count as abnormal, 1 to 50."},"min_delta":{"type":"integer","minimum":0,"maximum":1000000000,"description":"How many events off it must also be to count as abnormal."},"backfill_days":{"type":"integer","minimum":0,"maximum":400},"note":{"type":"string","maxLength":2000}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Metrics::UpdateMetricDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -3839,6 +3888,40 @@ public interface UserMapping
 }
 
 
+namespace Sediment::Ingest;
+
+/**
+ * How a Sediment::Ingest::Accepted is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Ingest::Accepted> to it as well.
+ */
+public interface AcceptedMapping
+{
+    function name() : string
+    {
+        return 'accepted';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Ingest::Accepted& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('accepted', $m->count);
+    }
+}
+
+
 namespace Sediment::Inputs;
 
 /**
@@ -4019,57 +4102,18 @@ public struct ActorsArgsDecoder
         $v = $f->check;
         $v->input = 'Sediment::Inputs::ActorsArgs';
         usize $before = $v->count();
-        // kind
-        $v->at('kind', 'string', '');
-        string $okKind = '';
-        $rKind = $f->string('kind', required: false);
-        if ($rKind != null) {
-            $xKind = guard $rKind;
-            $xKind = nexus::Check::trim($xKind);
-            $xKind = nexus::Check::lower($xKind);
-            $v->maxLength($xKind, 32);
-            $okKind = mv $xKind;
+        // filter
+        $v->at('filter', 'object', '');
+        Sediment::Inputs::ActorListing $okFilter = Sediment::Inputs::ActorListing();
+        $gFilter = $f->object('filter', required: false);
+        Sediment::Inputs::ActorListing? $rFilter = null;
+        if ($gFilter != null) {
+            $hFilter = guard $gFilter;
+            $rFilter = Sediment::Inputs::ActorListingDecoder::read($payload, $hFilter);
         }
-        // q
-        $v->at('q', 'string', '');
-        string $okQ = '';
-        $rQ = $f->string('q', required: false);
-        if ($rQ != null) {
-            $xQ = guard $rQ;
-            $xQ = nexus::Check::trim($xQ);
-            $v->maxLength($xQ, 200);
-            $okQ = mv $xQ;
-        }
-        // sort
-        $v->at('sort', 'string', '');
-        string $okSort = 'last_seen';
-        $rSort = $f->string('sort', required: false);
-        if ($rSort != null) {
-            $xSort = guard $rSort;
-            $xSort = nexus::Check::trim($xSort);
-            $xSort = nexus::Check::lower($xSort);
-            $v->oneOf($xSort, ['last_seen', 'events', 'strikes', 'recent']);
-            $okSort = mv $xSort;
-        }
-        // days
-        $v->at('days', 'integer', '');
-        int64 $okDays = 1;
-        int64? $rDays = $f->int64('days', required: false);
-        if ($rDays != null) {
-            int64 $xDays = guard $rDays;
-            $v->min($xDays as int64, 1 as int64);
-            $v->max($xDays as int64, 90 as int64);
-            $okDays = $xDays;
-        }
-        // limit
-        $v->at('limit', 'integer', '');
-        int64 $okLimit = 50;
-        int64? $rLimit = $f->int64('limit', required: false);
-        if ($rLimit != null) {
-            int64 $xLimit = guard $rLimit;
-            $v->min($xLimit as int64, 1 as int64);
-            $v->max($xLimit as int64, 500 as int64);
-            $okLimit = $xLimit;
+        if ($rFilter != null) {
+            $xFilter = guard $rFilter;
+            $okFilter = mv $xFilter;
         }
         // fields
         $v->at('fields', 'string', '');
@@ -4095,7 +4139,7 @@ public struct ActorsArgsDecoder
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Inputs::ActorsArgs($kind: mv $okKind, $q: mv $okQ, $sort: mv $okSort, $days: $okDays, $limit: $okLimit, $fields: mv $okFields, $format: mv $okFormat);
+        return Sediment::Inputs::ActorsArgs($filter: mv $okFilter, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -4137,81 +4181,6 @@ public struct BackupTargetDecoder
         }
         $okDir = guard $vDir;
         return Sediment::Inputs::BackupTarget($dir: mv $okDir);
-    }
-}
-
-/**
- * Reads and checks a Sediment::Inputs::BanArgs from request fields.
- */
-public struct BanArgsDecoder
-{
-    /**
-     * A Sediment::Inputs::BanArgs from `$f`, or the problem holding everything refused.
-     */
-    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::BanArgs, nexus::Problem>
-    {
-        $value = BanArgsDecoder::read($payload, $f);
-        try $f->done();
-        $out = guard $value;
-        return .ok(mv $out);
-    }
-
-    /**
-     * A Sediment::Inputs::BanArgs from `$f`, or null when anything was refused.
-     */
-    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::BanArgs?
-    {
-        $v = $f->check;
-        $v->input = 'Sediment::Inputs::BanArgs';
-        usize $before = $v->count();
-        // value
-        $v->at('value', 'string', '');
-        string? $vValue = null;
-        $rValue = $f->string('value', required: true);
-        if ($rValue != null) {
-            $xValue = guard $rValue;
-            $xValue = nexus::Check::trim($xValue);
-            $v->notBlank($xValue);
-            $v->maxLength($xValue, 200);
-            $vValue = mv $xValue;
-        }
-        // kind
-        $v->at('kind', 'string', '');
-        string $okKind = 'ip';
-        $rKind = $f->string('kind', required: false);
-        if ($rKind != null) {
-            $xKind = guard $rKind;
-            $xKind = nexus::Check::trim($xKind);
-            $xKind = nexus::Check::lower($xKind);
-            $v->notBlank($xKind);
-            $v->maxLength($xKind, 32);
-            $okKind = mv $xKind;
-        }
-        // note
-        $v->at('note', 'string', '');
-        string $okNote = '';
-        $rNote = $f->string('note', required: false);
-        if ($rNote != null) {
-            $xNote = guard $rNote;
-            $xNote = nexus::Check::trim($xNote);
-            $v->maxLength($xNote, 2000);
-            $okNote = mv $xNote;
-        }
-        // releaseAfter
-        $v->at('release_after', 'string', '');
-        string? $okReleaseAfter = null;
-        $rReleaseAfter = $f->string('release_after', required: false);
-        if ($rReleaseAfter != null) {
-            $xReleaseAfter = guard $rReleaseAfter;
-            $xReleaseAfter = nexus::Check::trim($xReleaseAfter);
-            $v->maxLength($xReleaseAfter, 16);
-            $okReleaseAfter = mv $xReleaseAfter;
-        }
-        if ($v->count() != $before) {
-            return null;
-        }
-        $okValue = guard $vValue;
-        return Sediment::Inputs::BanArgs($value: mv $okValue, $kind: mv $okKind, $note: mv $okNote, $releaseAfter: mv $okReleaseAfter);
     }
 }
 
@@ -4362,55 +4331,18 @@ public struct BansArgsDecoder
         $v = $f->check;
         $v->input = 'Sediment::Inputs::BansArgs';
         usize $before = $v->count();
-        // state
-        $v->at('state', 'string', '');
-        string $okState = 'active';
-        $rState = $f->string('state', required: false);
-        if ($rState != null) {
-            $xState = guard $rState;
-            $xState = nexus::Check::trim($xState);
-            $xState = nexus::Check::lower($xState);
-            $v->oneOf($xState, ['active', 'released', 'all']);
-            $okState = mv $xState;
+        // filter
+        $v->at('filter', 'object', '');
+        Sediment::Inputs::BanListing $okFilter = Sediment::Inputs::BanListing();
+        $gFilter = $f->object('filter', required: false);
+        Sediment::Inputs::BanListing? $rFilter = null;
+        if ($gFilter != null) {
+            $hFilter = guard $gFilter;
+            $rFilter = Sediment::Inputs::BanListingDecoder::read($payload, $hFilter);
         }
-        // kind
-        $v->at('kind', 'string', '');
-        string $okKind = '';
-        $rKind = $f->string('kind', required: false);
-        if ($rKind != null) {
-            $xKind = guard $rKind;
-            $xKind = nexus::Check::trim($xKind);
-            $xKind = nexus::Check::lower($xKind);
-            $v->maxLength($xKind, 32);
-            $okKind = mv $xKind;
-        }
-        // q
-        $v->at('q', 'string', '');
-        string $okQ = '';
-        $rQ = $f->string('q', required: false);
-        if ($rQ != null) {
-            $xQ = guard $rQ;
-            $xQ = nexus::Check::trim($xQ);
-            $v->maxLength($xQ, 200);
-            $okQ = mv $xQ;
-        }
-        // before
-        $v->at('before', 'integer', '');
-        int64 $okBefore = 0;
-        int64? $rBefore = $f->int64('before', required: false);
-        if ($rBefore != null) {
-            int64 $xBefore = guard $rBefore;
-            $okBefore = $xBefore;
-        }
-        // limit
-        $v->at('limit', 'integer', '');
-        int64 $okLimit = 50;
-        int64? $rLimit = $f->int64('limit', required: false);
-        if ($rLimit != null) {
-            int64 $xLimit = guard $rLimit;
-            $v->min($xLimit as int64, 1 as int64);
-            $v->max($xLimit as int64, 500 as int64);
-            $okLimit = $xLimit;
+        if ($rFilter != null) {
+            $xFilter = guard $rFilter;
+            $okFilter = mv $xFilter;
         }
         // fields
         $v->at('fields', 'string', '');
@@ -4436,7 +4368,7 @@ public struct BansArgsDecoder
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Inputs::BansArgs($state: mv $okState, $kind: mv $okKind, $q: mv $okQ, $before: $okBefore, $limit: $okLimit, $fields: mv $okFields, $format: mv $okFormat);
+        return Sediment::Inputs::BansArgs($filter: mv $okFilter, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -4611,126 +4543,24 @@ public struct MetricChangeArgsDecoder
             $v->maxLength($xMetric, 64);
             $vMetric = mv $xMetric;
         }
-        // name
-        $v->at('name', 'string', '');
-        usize $bName = $v->count();
-        string? $okName = null;
-        $rName = $f->string('name', required: false);
-        if ($rName != null) {
-            $xName = guard $rName;
-            $xName = nexus::Check::trim($xName);
-            $xName = nexus::Check::lower($xName);
-            $v->notBlank($xName);
-            $v->maxLength($xName, 64);
-            if ($v->count() == $bName) {
-                $ruleName0 = $payload->get<Sediment::Rules::MetricName>();
-                $ruleName0->check($xName, $v);
-            }
-            $okName = mv $xName;
+        // changes
+        $v->at('changes', 'object', '');
+        Sediment::Inputs::MetricChanges $okChanges = Sediment::Inputs::MetricChanges();
+        $gChanges = $f->object('changes', required: false);
+        Sediment::Inputs::MetricChanges? $rChanges = null;
+        if ($gChanges != null) {
+            $hChanges = guard $gChanges;
+            $rChanges = Sediment::Inputs::MetricChangesDecoder::read($payload, $hChanges);
         }
-        // title
-        $v->at('title', 'string', '');
-        string? $okTitle = null;
-        $rTitle = $f->string('title', required: false);
-        if ($rTitle != null) {
-            $xTitle = guard $rTitle;
-            $xTitle = nexus::Check::trim($xTitle);
-            $v->maxLength($xTitle, 200);
-            $okTitle = mv $xTitle;
-        }
-        // when
-        $v->at('when', 'string', '');
-        string? $okWhen = null;
-        $rWhen = $f->string('when', required: false);
-        if ($rWhen != null) {
-            $xWhen = guard $rWhen;
-            $xWhen = nexus::Check::trim($xWhen);
-            $v->notBlank($xWhen);
-            $v->maxLength($xWhen, 4000);
-            $okWhen = mv $xWhen;
-        }
-        // services
-        $v->at('services', 'list', '');
-        usize $bServices = $v->count();
-        array<string>? $okServices = null;
-        $rServices = $f->strings('services', required: false);
-        if ($rServices != null) {
-            $xServices = guard $rServices;
-            if ($v->count() == $bServices) {
-                $ruleServices0 = $payload->get<Sediment::Rules::KnownServices>();
-                $ruleServices0->check($xServices, $v);
-            }
-            $okServices = mv $xServices;
-        }
-        // enabled
-        $v->at('enabled', 'boolean', '');
-        bool? $okEnabled = null;
-        $rEnabled = $f->bool('enabled', required: false);
-        if ($rEnabled != null) {
-            $xEnabled = guard $rEnabled;
-            $okEnabled = $xEnabled;
-        }
-        // keepHits
-        $v->at('keep_hits', 'boolean', '');
-        bool? $okKeepHits = null;
-        $rKeepHits = $f->bool('keep_hits', required: false);
-        if ($rKeepHits != null) {
-            $xKeepHits = guard $rKeepHits;
-            $okKeepHits = $xKeepHits;
-        }
-        // windowMins
-        $v->at('window_mins', 'integer', '');
-        int64? $okWindowMins = null;
-        int64? $rWindowMins = $f->int64('window_mins', required: false);
-        if ($rWindowMins != null) {
-            int64 $xWindowMins = guard $rWindowMins;
-            $v->min($xWindowMins as int64, 1 as int64);
-            $v->max($xWindowMins as int64, 1440 as int64);
-            $okWindowMins = $xWindowMins;
-        }
-        // sensitivity
-        $v->at('sensitivity', 'number', '');
-        float64? $okSensitivity = null;
-        $rSensitivity = $f->float64('sensitivity', required: false);
-        if ($rSensitivity != null) {
-            $xSensitivity = guard $rSensitivity;
-            $okSensitivity = $xSensitivity;
-        }
-        // minDelta
-        $v->at('min_delta', 'integer', '');
-        int64? $okMinDelta = null;
-        int64? $rMinDelta = $f->int64('min_delta', required: false);
-        if ($rMinDelta != null) {
-            int64 $xMinDelta = guard $rMinDelta;
-            $v->min($xMinDelta as int64, 0 as int64);
-            $v->max($xMinDelta as int64, 1000000000 as int64);
-            $okMinDelta = $xMinDelta;
-        }
-        // backfillDays
-        $v->at('backfill_days', 'integer', '');
-        int64? $okBackfillDays = null;
-        int64? $rBackfillDays = $f->int64('backfill_days', required: false);
-        if ($rBackfillDays != null) {
-            int64 $xBackfillDays = guard $rBackfillDays;
-            $v->min($xBackfillDays as int64, 0 as int64);
-            $v->max($xBackfillDays as int64, 400 as int64);
-            $okBackfillDays = $xBackfillDays;
-        }
-        // note
-        $v->at('note', 'string', '');
-        string? $okNote = null;
-        $rNote = $f->string('note', required: false);
-        if ($rNote != null) {
-            $xNote = guard $rNote;
-            $xNote = nexus::Check::trim($xNote);
-            $v->maxLength($xNote, 2000);
-            $okNote = mv $xNote;
+        if ($rChanges != null) {
+            $xChanges = guard $rChanges;
+            $okChanges = mv $xChanges;
         }
         if ($v->count() != $before) {
             return null;
         }
         $okMetric = guard $vMetric;
-        return Sediment::Inputs::MetricChangeArgs($metric: mv $okMetric, $name: mv $okName, $title: mv $okTitle, $when: mv $okWhen, $services: mv $okServices, $enabled: mv $okEnabled, $keepHits: mv $okKeepHits, $windowMins: $okWindowMins, $sensitivity: mv $okSensitivity, $minDelta: $okMinDelta, $backfillDays: $okBackfillDays, $note: mv $okNote);
+        return Sediment::Inputs::MetricChangeArgs($metric: mv $okMetric, $changes: mv $okChanges);
     }
 }
 
@@ -4916,45 +4746,18 @@ public struct MetricEventsArgsDecoder
             $v->maxLength($xMetric, 64);
             $vMetric = mv $xMetric;
         }
-        // from
-        $v->at('from', 'string', '');
-        string $okFrom = '';
-        $rFrom = $f->string('from', required: false);
-        if ($rFrom != null) {
-            $xFrom = guard $rFrom;
-            $xFrom = nexus::Check::trim($xFrom);
-            $v->maxLength($xFrom, 40);
-            $okFrom = mv $xFrom;
+        // query
+        $v->at('query', 'object', '');
+        Sediment::Inputs::MetricEventsQuery $okQuery = Sediment::Inputs::MetricEventsQuery();
+        $gQuery = $f->object('query', required: false);
+        Sediment::Inputs::MetricEventsQuery? $rQuery = null;
+        if ($gQuery != null) {
+            $hQuery = guard $gQuery;
+            $rQuery = Sediment::Inputs::MetricEventsQueryDecoder::read($payload, $hQuery);
         }
-        // to
-        $v->at('to', 'string', '');
-        string $okTo = '';
-        $rTo = $f->string('to', required: false);
-        if ($rTo != null) {
-            $xTo = guard $rTo;
-            $xTo = nexus::Check::trim($xTo);
-            $v->maxLength($xTo, 40);
-            $okTo = mv $xTo;
-        }
-        // limit
-        $v->at('limit', 'integer', '');
-        int64 $okLimit = 50;
-        int64? $rLimit = $f->int64('limit', required: false);
-        if ($rLimit != null) {
-            int64 $xLimit = guard $rLimit;
-            $v->min($xLimit as int64, 1 as int64);
-            $v->max($xLimit as int64, 500 as int64);
-            $okLimit = $xLimit;
-        }
-        // cursor
-        $v->at('cursor', 'string', '');
-        string $okCursor = '';
-        $rCursor = $f->string('cursor', required: false);
-        if ($rCursor != null) {
-            $xCursor = guard $rCursor;
-            $xCursor = nexus::Check::trim($xCursor);
-            $v->maxLength($xCursor, 64);
-            $okCursor = mv $xCursor;
+        if ($rQuery != null) {
+            $xQuery = guard $rQuery;
+            $okQuery = mv $xQuery;
         }
         // full
         $v->at('full', 'boolean', '');
@@ -4989,7 +4792,7 @@ public struct MetricEventsArgsDecoder
             return null;
         }
         $okMetric = guard $vMetric;
-        return Sediment::Inputs::MetricEventsArgs($metric: mv $okMetric, $from: mv $okFrom, $to: mv $okTo, $limit: $okLimit, $cursor: mv $okCursor, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
+        return Sediment::Inputs::MetricEventsArgs($metric: mv $okMetric, $query: mv $okQuery, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -5100,46 +4903,18 @@ public struct MetricSeriesArgsDecoder
             $v->maxLength($xMetric, 64);
             $vMetric = mv $xMetric;
         }
-        // res
-        $v->at('res', 'string', '');
-        string $okRes = 'hour';
-        $rRes = $f->string('res', required: false);
-        if ($rRes != null) {
-            $xRes = guard $rRes;
-            $xRes = nexus::Check::trim($xRes);
-            $xRes = nexus::Check::lower($xRes);
-            $v->oneOf($xRes, ['minute', 'hour', 'day', 'm', 'h', 'd']);
-            $okRes = mv $xRes;
+        // query
+        $v->at('query', 'object', '');
+        Sediment::Inputs::SeriesQuery $okQuery = Sediment::Inputs::SeriesQuery();
+        $gQuery = $f->object('query', required: false);
+        Sediment::Inputs::SeriesQuery? $rQuery = null;
+        if ($gQuery != null) {
+            $hQuery = guard $gQuery;
+            $rQuery = Sediment::Inputs::SeriesQueryDecoder::read($payload, $hQuery);
         }
-        // from
-        $v->at('from', 'string', '');
-        string $okFrom = '';
-        $rFrom = $f->string('from', required: false);
-        if ($rFrom != null) {
-            $xFrom = guard $rFrom;
-            $xFrom = nexus::Check::trim($xFrom);
-            $v->maxLength($xFrom, 40);
-            $okFrom = mv $xFrom;
-        }
-        // to
-        $v->at('to', 'string', '');
-        string $okTo = '';
-        $rTo = $f->string('to', required: false);
-        if ($rTo != null) {
-            $xTo = guard $rTo;
-            $xTo = nexus::Check::trim($xTo);
-            $v->maxLength($xTo, 40);
-            $okTo = mv $xTo;
-        }
-        // service
-        $v->at('service', 'string', '');
-        string $okService = '';
-        $rService = $f->string('service', required: false);
-        if ($rService != null) {
-            $xService = guard $rService;
-            $xService = nexus::Check::trim($xService);
-            $v->maxLength($xService, 200);
-            $okService = mv $xService;
+        if ($rQuery != null) {
+            $xQuery = guard $rQuery;
+            $okQuery = mv $xQuery;
         }
         // fields
         $v->at('fields', 'string', '');
@@ -5166,7 +4941,7 @@ public struct MetricSeriesArgsDecoder
             return null;
         }
         $okMetric = guard $vMetric;
-        return Sediment::Inputs::MetricSeriesArgs($metric: mv $okMetric, $res: mv $okRes, $from: mv $okFrom, $to: mv $okTo, $service: mv $okService, $fields: mv $okFields, $format: mv $okFormat);
+        return Sediment::Inputs::MetricSeriesArgs($metric: mv $okMetric, $query: mv $okQuery, $fields: mv $okFields, $format: mv $okFormat);
     }
 }
 
@@ -6133,21 +5908,24 @@ public struct ReleaseArgsDecoder
             int64 $xId = guard $rId;
             $vId = $xId;
         }
-        // note
-        $v->at('note', 'string', '');
-        string $okNote = '';
-        $rNote = $f->string('note', required: false);
-        if ($rNote != null) {
-            $xNote = guard $rNote;
-            $xNote = nexus::Check::trim($xNote);
-            $v->maxLength($xNote, 2000);
-            $okNote = mv $xNote;
+        // release
+        $v->at('release', 'object', '');
+        Sediment::Inputs::BanRelease $okRelease = Sediment::Inputs::BanRelease();
+        $gRelease = $f->object('release', required: false);
+        Sediment::Inputs::BanRelease? $rRelease = null;
+        if ($gRelease != null) {
+            $hRelease = guard $gRelease;
+            $rRelease = Sediment::Inputs::BanReleaseDecoder::read($payload, $hRelease);
+        }
+        if ($rRelease != null) {
+            $xRelease = guard $rRelease;
+            $okRelease = mv $xRelease;
         }
         if ($v->count() != $before) {
             return null;
         }
         int64 $okId = guard $vId;
-        return Sediment::Inputs::ReleaseArgs($id: $okId, $note: mv $okNote);
+        return Sediment::Inputs::ReleaseArgs($id: $okId, $release: mv $okRelease);
     }
 }
 
@@ -6742,59 +6520,24 @@ public struct ServiceChangeArgsDecoder
             $v->maxLength($xName, 64);
             $vName = mv $xName;
         }
-        // retentionDays
-        $v->at('retention_days', 'integer', '');
-        int64? $okRetentionDays = null;
-        int64? $rRetentionDays = $f->int64('retention_days', required: false);
-        if ($rRetentionDays != null) {
-            int64 $xRetentionDays = guard $rRetentionDays;
-            $okRetentionDays = $xRetentionDays;
+        // changes
+        $v->at('changes', 'object', '');
+        Sediment::Inputs::ServiceChange $okChanges = Sediment::Inputs::ServiceChange();
+        $gChanges = $f->object('changes', required: false);
+        Sediment::Inputs::ServiceChange? $rChanges = null;
+        if ($gChanges != null) {
+            $hChanges = guard $gChanges;
+            $rChanges = Sediment::Inputs::ServiceChangeDecoder::read($payload, $hChanges);
         }
-        // quotaBytesDay
-        $v->at('quota_bytes_day', 'integer', '');
-        int64? $okQuotaBytesDay = null;
-        int64? $rQuotaBytesDay = $f->int64('quota_bytes_day', required: false);
-        if ($rQuotaBytesDay != null) {
-            int64 $xQuotaBytesDay = guard $rQuotaBytesDay;
-            $okQuotaBytesDay = $xQuotaBytesDay;
-        }
-        // filter
-        $v->at('filter', 'string', '');
-        string? $okFilter = null;
-        $rFilter = $f->string('filter', required: false);
-        if ($rFilter != null) {
-            $xFilter = guard $rFilter;
-            $okFilter = mv $xFilter;
-        }
-        // redact
-        $v->at('redact', 'json', '');
-        json::Value? $okRedact = null;
-        $rRedact = $f->json('redact', required: false);
-        if ($rRedact != null) {
-            $xRedact = guard $rRedact;
-            $okRedact = mv $xRedact;
-        }
-        // actorAttr
-        $v->at('actor_attr', 'string', '');
-        string? $okActorAttr = null;
-        $rActorAttr = $f->string('actor_attr', required: false);
-        if ($rActorAttr != null) {
-            $xActorAttr = guard $rActorAttr;
-            $okActorAttr = mv $xActorAttr;
-        }
-        // actorKind
-        $v->at('actor_kind', 'string', '');
-        string? $okActorKind = null;
-        $rActorKind = $f->string('actor_kind', required: false);
-        if ($rActorKind != null) {
-            $xActorKind = guard $rActorKind;
-            $okActorKind = mv $xActorKind;
+        if ($rChanges != null) {
+            $xChanges = guard $rChanges;
+            $okChanges = mv $xChanges;
         }
         if ($v->count() != $before) {
             return null;
         }
         $okName = guard $vName;
-        return Sediment::Inputs::ServiceChangeArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact, $actorAttr: mv $okActorAttr, $actorKind: mv $okActorKind);
+        return Sediment::Inputs::ServiceChangeArgs($name: mv $okName, $changes: mv $okChanges);
     }
 }
 
@@ -7349,7 +7092,7 @@ public struct BanActorToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::BanActorToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::BanActorTool', nexus::mcp::Schema::of('{"type":"object","properties":{"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, like `203.0.113.7`, or for ip a range like `198.51.100.0/24`."},"kind":{"type":"string","maxLength":32,"minLength":1,"description":"The kind of actor: `ip` (the default) or another a service names, like `user`."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."},"release_after":{"type":"string","maxLength":16,"description":"How long until it ends, like `14d` or `12h`; none keeps it until released."}},"required":["value"],"additionalProperties":false}'), Sediment::Tools::BanActorToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::BanActorTool', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"minLength":1,"description":"The kind of actor: `ip` (the default) or another a service names, like `user`."},"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, like `203.0.113.7`, or for ip a range like `198.51.100.0/24`."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."},"release_after":{"type":"string","maxLength":16,"description":"How long until it ends, like `14d` or `12h`; empty or none keeps it until released."}},"required":["value"],"additionalProperties":false}'), Sediment::Tools::BanActorToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -7360,7 +7103,7 @@ public struct BanActorToolMcp
      */
     public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
     {
-        $valueIn = guard Sediment::Inputs::BanArgsDecoder::decode($payload, $args) else ($p) {
+        $valueIn = guard Sediment::Inputs::NewBanDecoder::decode($payload, $args) else ($p) {
             return nexus::Reply::problem($payload, $p);
         };
         $target = $payload->get<Sediment::Tools::BanActorTool>();
@@ -7584,7 +7327,7 @@ public struct ListActorsToolMcp
      */
     public static function about() : string
     {
-        return 'The actors Guard counted (the clients of services that name an actor attribute, like the IP addresses of an access log), one table row each: events in all and in the last `days` days, strikes, whether banned. `sort` is `last_seen` (the default), `events`, `strikes` or `recent` (the busiest of the last `days` first). Admins only. get_actor shows one whole.';
+        return 'The actors Guard counted (the clients of services that name an actor attribute, like the IP addresses of an access log), one table row each: events in all and in the last `days` days, strikes, whether banned. `filter.sort` is `last_seen` (the default), `events`, `strikes` or `recent` (the busiest of the last `filter.days` first). Admins only. get_actor shows one whole.';
     }
 
     /**
@@ -7595,7 +7338,7 @@ public struct ListActorsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ListActorsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ListActorsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32},"q":{"type":"string","maxLength":200,"description":"Only values holding this text."},"sort":{"type":"string","enum":["last_seen","events","strikes","recent"],"description":"`last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first)."},"days":{"type":"integer","minimum":1,"maximum":90,"description":"The days `recent` counts, 1 to 90."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"The most actors to list, 1 to 500."},"fields":{"type":"string","maxLength":500},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListActorsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ListActorsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"filter":{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text."},"sort":{"type":"string","enum":["last_seen","events","strikes","recent"],"description":"`last_seen` (the default), `events`, `strikes` or `recent` (the most events in the last `days` first)."},"days":{"type":"integer","minimum":1,"maximum":90,"description":"The days `recent` counts, 1 to 90."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most actors to list, 1 to 1000."}},"additionalProperties":false,"description":"Which actors: `kind`, `q`, `sort`, `days` and `limit`; the most recently seen first when left out."},"fields":{"type":"string","maxLength":500},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListActorsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -7625,7 +7368,7 @@ public struct ListBansToolMcp
      */
     public static function about() : string
     {
-        return 'Guard\'s bans, newest first, one table row each: what is banned (an actor such as an IP address, or a range), by hand or by which rule, active or released, since and until when. `state` is `active` (the default), `released` or `all`; `q` finds part of a value. Admins only. get_actor says why an actor was banned.';
+        return 'Guard\'s bans, newest first, one table row each: what is banned (an actor such as an IP address, or a range), by hand or by which rule, active or released, since and until when. `filter.state` is `active` (the default), `released` or `all`; `filter.q` finds part of a value. Admins only. get_actor says why an actor was banned.';
     }
 
     /**
@@ -7636,7 +7379,7 @@ public struct ListBansToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ListBansToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ListBansTool', nexus::mcp::Schema::of('{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"before":{"type":"integer","description":"Only bans older than this id: the `next: before=` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"The most bans to list, 1 to 500."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are."},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListBansToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ListBansTool', nexus::mcp::Schema::of('{"type":"object","properties":{"filter":{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false,"description":"Which bans: `state`, `kind`, `q`, `before` (the `next: filter.before=` of the page before) and `limit`; the active ones, newest first, when left out."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are."},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListBansToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -7830,7 +7573,7 @@ public struct MetricEventsToolMcp
      */
     public static function about() : string
     {
-        return 'The events a metric matched, newest first, of the services you may read: the same table as search_logs, then `next: cursor=…` for the following page. Narrow `from`/`to` to the buckets metric_series shows unusual to see what happened then.';
+        return 'The events a metric matched, newest first, of the services you may read: the same table as search_logs, then `next: cursor=…` for the following page (pass it as `query.cursor`). Narrow `query.from`/`query.to` to the buckets metric_series shows unusual to see what happened then.';
     }
 
     /**
@@ -7841,7 +7584,7 @@ public struct MetricEventsToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::MetricEventsToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::MetricEventsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"from":{"type":"string","maxLength":40,"description":"Oldest event time: RFC 3339, a unix number, or an age before now (`15m`, `2h`); the last 24 hours by default."},"to":{"type":"string","maxLength":40,"description":"Newest event time (excluded), written like `from`."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"Events per page, 1 to 500."},"cursor":{"type":"string","maxLength":64,"description":"`next` from the previous answer, for the following page."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."},"fields":{"type":"string","maxLength":500,"description":"Fields to show per event: `message,attrs.user` (only these), `+seq,-attrs`, `all`, or `?`."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default) or `json`."}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::MetricEventsToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::MetricEventsTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"query":{"type":"object","properties":{"from":{"type":"string","maxLength":40,"description":"Oldest event time: RFC 3339, a unix number, or an age before now (`15m`, `2h`); the last 24 hours by default."},"to":{"type":"string","maxLength":40,"description":"Newest event time (excluded), written like `from`."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"Events per page, 1 to 500."},"cursor":{"type":"string","maxLength":64,"description":"`next` from the previous answer, for the following page."}},"additionalProperties":false,"description":"Which events: `from`, `to`, `limit` and `cursor` (the `next: cursor=` of the page before); the newest 100 of the last 24 hours when left out."},"full":{"type":"boolean","description":"Whole messages and attribute values; by default each is cut at 2000 bytes, with its length."},"fields":{"type":"string","maxLength":500,"description":"Fields to show per event: `message,attrs.user` (only these), `+seq,-attrs`, `all`, or `?`."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default) or `json`."}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::MetricEventsToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -7871,7 +7614,7 @@ public struct MetricSeriesToolMcp
      */
     public static function about() : string
     {
-        return 'A metric\'s counts over time, one table row a bucket (`minute`, `hour` or `day`): `t` (UTC), `n` events counted and, once it learned its rate, `expected` with the band `low` to `high` a usual count stays in. Above the table: how its rate stands now (`state`, `ratio`, `change` like `+300%`, `z`). Minutes reach back two weeks, hours about a year, days for good.';
+        return 'A metric\'s counts over time, one table row a bucket (`query.res`: `minute`, `hour` or `day`): `t` (UTC), `n` events counted and, once it learned its rate, `expected` with the band `low` to `high` a usual count stays in. Above the table: how its rate stands now (`state`, `ratio`, `change` like `+300%`, `z`). Minutes reach back two weeks, hours about a year, days for good.';
     }
 
     /**
@@ -7882,7 +7625,7 @@ public struct MetricSeriesToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::MetricSeriesToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::MetricSeriesTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"res":{"type":"string","enum":["minute","hour","day","m","h","d"],"description":"Bucket size: `minute`, `hour` (the default) or `day`."},"from":{"type":"string","maxLength":40,"description":"Oldest bucket: RFC 3339, a unix number, or an age before now (`6h`, `7d`). Default: the last 6 hours of minutes, 7 days of hours or 90 days of days."},"to":{"type":"string","maxLength":40,"description":"Newest bucket (excluded), written like `from`; now by default."},"service":{"type":"string","maxLength":200,"description":"Only this service\'s counts; every service the metric counts when empty."},"fields":{"type":"string","maxLength":500,"description":"Fields to show per bucket: `t,n` (only these), `-low,-high`, `all`, or `?`."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default) or `json`."}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::MetricSeriesToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::MetricSeriesTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"query":{"type":"object","properties":{"res":{"type":"string","enum":["minute","hour","day","m","h","d"],"description":"Bucket size: `minute`, `hour` (the default) or `day`."},"from":{"type":"string","maxLength":40,"description":"Oldest bucket: RFC 3339, a unix number, or an age before now (`6h`, `7d`). Default: the last 6 hours of minutes, 7 days of hours or 90 days of days."},"to":{"type":"string","maxLength":40,"description":"Newest bucket (excluded), written like `from`; now by default."},"service":{"type":"string","maxLength":200,"description":"Only this service\'s counts; every service the metric counts when empty."}},"additionalProperties":false,"description":"Which buckets: `res`, `from`, `to` and `service`; the last 7 days of hours of every service when left out."},"fields":{"type":"string","maxLength":500,"description":"Fields to show per bucket: `t,n` (only these), `-low,-high`, `all`, or `?`."},"format":{"type":"string","enum":["text","json"],"description":"`text` (the default) or `json`."}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::MetricSeriesToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
         return $offer;
     }
@@ -7912,7 +7655,7 @@ public struct ReleaseBanToolMcp
      */
     public static function about() : string
     {
-        return 'Releases a ban by hand (its id, from list_bans): the actor leaves the blocklist, and the ban stays in its history with who released it and why. Admins only, and only when the person asks.';
+        return 'Releases a ban by hand (its id, from list_bans): the actor leaves the blocklist, and the ban stays in its history with who released it and why (`release.note`). Admins only, and only when the person asks.';
     }
 
     /**
@@ -7923,7 +7666,7 @@ public struct ReleaseBanToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ReleaseBanToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ReleaseBanTool', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer","description":"The ban\'s id (list_bans)."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."}},"required":["id"],"additionalProperties":false}'), Sediment::Tools::ReleaseBanToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ReleaseBanTool', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer","description":"The ban\'s id (list_bans)."},"release":{"type":"object","properties":{"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."}},"additionalProperties":false,"description":"Why it is released: `note`, for whoever reads the ban later."}},"required":["id"],"additionalProperties":false}'), Sediment::Tools::ReleaseBanToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -8199,7 +7942,7 @@ public struct UpdateMetricToolMcp
      */
     public static function about() : string
     {
-        return 'Changes a metric named by `metric`; only what is given changes. A new `when` or `services` starts its counts again from `backfill_days` back and it learns its rate anew; a title, sensitivity, window or note keeps them. Admins only, and only when the person asks.';
+        return 'Changes a metric named by `metric`; only what `changes` gives changes. A new `when` or `services` starts its counts again from `backfill_days` back and it learns its rate anew; a title, sensitivity, window or note keeps them. Admins only, and only when the person asks.';
     }
 
     /**
@@ -8210,7 +7953,7 @@ public struct UpdateMetricToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::UpdateMetricToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateMetricTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"name":{"type":"string","maxLength":64,"minLength":1,"description":"A new name for it."},"title":{"type":"string","maxLength":200},"when":{"type":"string","maxLength":4000,"minLength":1,"description":"The condition an event must meet to count, one event at a time: `severity >= err`, `http.method == POST and http.path ~ \'/v1/auth/sessions*\'`."},"services":{"type":"array","items":{"type":"string"},"description":"The service names it counts; `[]` for every service."},"enabled":{"type":"boolean"},"keep_hits":{"type":"boolean"},"window_mins":{"type":"integer","minimum":1,"maximum":1440,"description":"Minutes its rate is judged over, 1 to 1440."},"sensitivity":{"type":"number","description":"How many deviations from what it expects count as abnormal, 1 to 50."},"min_delta":{"type":"integer","minimum":0,"maximum":1000000000,"description":"How many events off it must also be to count as abnormal."},"backfill_days":{"type":"integer","minimum":0,"maximum":400},"note":{"type":"string","maxLength":2000}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::UpdateMetricToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateMetricTool', nexus::mcp::Schema::of('{"type":"object","properties":{"metric":{"type":"string","maxLength":64,"minLength":1,"description":"The metric\'s name (list_metrics)."},"changes":{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"A new name for it."},"title":{"type":"string","maxLength":200},"when":{"type":"string","maxLength":4000,"minLength":1,"description":"The condition an event must meet to count, one event at a time: `severity >= err`, `http.method == POST and http.path ~ \'/v1/auth/sessions*\'`."},"services":{"type":"array","items":{"type":"string"},"description":"The service names it counts; `[]` for every service."},"enabled":{"type":"boolean"},"keep_hits":{"type":"boolean"},"window_mins":{"type":"integer","minimum":1,"maximum":1440,"description":"Minutes its rate is judged over, 1 to 1440."},"sensitivity":{"type":"number","description":"How many deviations from what it expects count as abnormal, 1 to 50."},"min_delta":{"type":"integer","minimum":0,"maximum":1000000000,"description":"How many events off it must also be to count as abnormal."},"backfill_days":{"type":"integer","minimum":0,"maximum":400},"note":{"type":"string","maxLength":2000}},"additionalProperties":false,"description":"What to change: `name`, `title`, `when`, `services`, `enabled`, `keep_hits`, `window_mins`, `sensitivity`, `min_delta`, `backfill_days` or `note`."}},"required":["metric"],"additionalProperties":false}'), Sediment::Tools::UpdateMetricToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -8240,7 +7983,7 @@ public struct UpdateServiceToolMcp
      */
     public static function about() : string
     {
-        return 'Changes a service\'s retention, daily quota, filter level or redaction rules; only what is given changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.';
+        return 'Changes a service\'s retention, daily quota, filter level, redaction rules or actor attribute; only what `changes` gives changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.';
     }
 
     /**
@@ -8251,7 +7994,7 @@ public struct UpdateServiceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::UpdateServiceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."},"actor_attr":{"type":"string","description":"The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::UpdateServiceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"changes":{"type":"object","properties":{"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"actor_attr":{"type":"string","description":"The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors."}},"additionalProperties":false,"description":"What to change: `retention_days`, `quota_bytes_day`, `filter`, `redact`, `actor_attr` or `actor_kind`."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::UpdateServiceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -8268,6 +8011,141 @@ public struct UpdateServiceToolMcp
         $target = $payload->get<Sediment::Tools::UpdateServiceTool>();
         $result = $target->handle($payload, mv $valueIn);
         return nexus::Reply::of($payload, $result);
+    }
+}
+
+
+namespace Sediment::Types;
+
+/**
+ * How a Sediment::Types::Alive is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Types::Alive> to it as well.
+ */
+public interface AliveMapping
+{
+    function name() : string
+    {
+        return 'alive';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Types::Alive& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->bool('ok', $m->ok);
+    }
+}
+
+/**
+ * How a Sediment::Types::InstanceSeen is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Types::InstanceSeen> to it as well.
+ */
+public interface InstanceSeenMapping
+{
+    function name() : string
+    {
+        return 'instance_seen';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Types::InstanceSeen& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('name', $m->name);
+    }
+}
+
+/**
+ * How a Sediment::Types::IssuedToken is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Types::IssuedToken> to it as well.
+ */
+public interface IssuedTokenMapping
+{
+    function name() : string
+    {
+        return 'issued_token';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Types::IssuedToken& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('token', $m->token);
+        $item->text('name', $m->name);
+        $item->text('service', $m->service);
+    }
+}
+
+/**
+ * How a Sediment::Types::Training is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Types::Training> to it as well.
+ */
+public interface TrainingMapping
+{
+    function name() : string
+    {
+        return 'training';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Types::Training& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->int('metric', $m->metricId);
+        $item->int('trained_at', $m->trainedAt);
+        $item->int('from', $m->from);
+        $item->int('to', $m->to);
+        $item->int('hours', $m->hours);
+        $item->float('sigma', $m->sigma);
+        $item->float('mae', $m->mae);
     }
 }
 
@@ -9065,6 +8943,10 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Metrics::ListMetricsDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Metrics::ListMetrics>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
+    $g->action<Sediment::Actions::Metrics::ListSeries>('Sediment::Actions::Metrics::ListSeries', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Metrics::ListSeriesDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Metrics::ListSeries>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
     $g->action<Sediment::Actions::Metrics::TestMetric>('Sediment::Actions::Metrics::TestMetric', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Metrics::TestMetricDispatch::dispatch($payload);
     });
@@ -9176,6 +9058,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Config::QueryConfig>('Sediment::Config::QueryConfig');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
     $g->name<Sediment::Config::SelfLogConfig>('Sediment::Config::SelfLogConfig');
+    $g->name<Sediment::Config::Setting>('Sediment::Config::Setting');
     $g->name<Sediment::Config::StorageConfig>('Sediment::Config::StorageConfig');
     $g->name<Sediment::Config::TailConfig>('Sediment::Config::TailConfig');
     $g->name<Sediment::DB::DatabaseUrl>('Sediment::DB::DatabaseUrl');
@@ -9212,6 +9095,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::DB::Query::BanQuery>('Sediment::DB::Query::BanQuery');
     $g->name<Sediment::DB::Repository::BanRepository>('Sediment::DB::Repository::BanRepository');
     $g->name<Sediment::DB::Upgrade>('Sediment::DB::Upgrade');
+    $g->name<Sediment::Expr::Docs>('Sediment::Expr::Docs');
     $g->name<Sediment::Expr::Expr>('Sediment::Expr::Expr');
     $g->name<Sediment::Expr::Lexer>('Sediment::Expr::Lexer');
     $g->name<Sediment::Expr::Parser>('Sediment::Expr::Parser');
@@ -9222,9 +9106,9 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Expr::Pattern>('Sediment::Expr::Pattern');
     $g->name<Sediment::Expr::Program>('Sediment::Expr::Program');
     $g->name<Sediment::Guard::Actors>('Sediment::Guard::Actors');
-    $g->name<Sediment::Guard::Kept>('Sediment::Guard::Kept');
     $g->name<Sediment::Guard::AllowList>('Sediment::Guard::AllowList');
     $g->name<Sediment::Guard::AllowedEntry>('Sediment::Guard::AllowedEntry');
+    $g->name<Sediment::Guard::AllowedKind>('Sediment::Guard::AllowedKind');
     $g->name<Sediment::Guard::BanWriter>('Sediment::Guard::BanWriter');
     $g->name<Sediment::Guard::Changes>('Sediment::Guard::Changes');
     $g->name<Sediment::Guard::Compiled>('Sediment::Guard::Compiled');
@@ -9236,7 +9120,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Guard::Judge>('Sediment::Guard::Judge');
     $g->name<Sediment::Guard::Listed>('Sediment::Guard::Listed');
     $g->name<Sediment::Guard::RuleBook>('Sediment::Guard::RuleBook');
-    $g->name<Sediment::Guard::Loaded>('Sediment::Guard::Loaded');
+    $g->name<Sediment::Guard::RuleSet>('Sediment::Guard::RuleSet');
     $g->name<Sediment::Guard::Spans>('Sediment::Guard::Spans');
     $g->name<Sediment::Guard::Watched>('Sediment::Guard::Watched');
     $g->name<Sediment::Guard::Found>('Sediment::Guard::Found');
@@ -9260,7 +9144,6 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::ActorListing>('Sediment::Inputs::ActorListing');
     $g->name<Sediment::Inputs::ActorsArgs>('Sediment::Inputs::ActorsArgs');
     $g->name<Sediment::Inputs::BackupTarget>('Sediment::Inputs::BackupTarget');
-    $g->name<Sediment::Inputs::BanArgs>('Sediment::Inputs::BanArgs');
     $g->name<Sediment::Inputs::BanListing>('Sediment::Inputs::BanListing');
     $g->name<Sediment::Inputs::BanRelease>('Sediment::Inputs::BanRelease');
     $g->name<Sediment::Inputs::BansArgs>('Sediment::Inputs::BansArgs');
@@ -9331,6 +9214,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Lifecycle::Retired>('Sediment::Lifecycle::Retired');
     $g->name<Sediment::Lifecycle::Taken>('Sediment::Lifecycle::Taken');
     $g->name<Sediment::Lifecycle::Usage>('Sediment::Lifecycle::Usage');
+    $g->name<Sediment::Lifecycle::Beat>('Sediment::Lifecycle::Beat');
+    $g->name<Sediment::Lifecycle::Worker>('Sediment::Lifecycle::Worker');
     $g->name<Sediment::Logs::AllowListUnread>('Sediment::Logs::AllowListUnread');
     $g->name<Sediment::Logs::BatchNotStored>('Sediment::Logs::BatchNotStored');
     $g->name<Sediment::Logs::BatchesUnforgotten>('Sediment::Logs::BatchesUnforgotten');
@@ -9401,11 +9286,13 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Meter::Meter>('Sediment::Meter::Meter');
     $g->name<Sediment::Meter::Progress>('Sediment::Meter::Progress');
     $g->name<Sediment::Meter::Pending>('Sediment::Meter::Pending');
+    $g->name<Sediment::Meter::Compiling>('Sediment::Meter::Compiling');
     $g->name<Sediment::Meter::MeterState>('Sediment::Meter::MeterState');
     $g->name<Sediment::Meter::MetricMatch>('Sediment::Meter::MetricMatch');
     $g->name<Sediment::Meter::Scorer>('Sediment::Meter::Scorer');
     $g->name<Sediment::Meter::Scores>('Sediment::Meter::Scores');
     $g->name<Sediment::Meter::SeqList>('Sediment::Meter::SeqList');
+    $g->name<Sediment::Meter::SeqRange>('Sediment::Meter::SeqRange');
     $g->name<Sediment::Meter::Stored>('Sediment::Meter::Stored');
     $g->name<Sediment::Meter::StoredBlock>('Sediment::Meter::StoredBlock');
     $g->name<Sediment::Meter::Trained>('Sediment::Meter::Trained');
@@ -9485,6 +9372,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Services::MetricService>('Sediment::Services::MetricService');
     $g->name<Sediment::Services::RuleService>('Sediment::Services::RuleService');
     $g->name<Sediment::Services::SeriesService>('Sediment::Services::SeriesService');
+    $g->name<Sediment::Services::HitRow>('Sediment::Services::HitRow');
+    $g->name<Sediment::Services::Newest>('Sediment::Services::Newest');
     $g->name<Sediment::Services::Service>('Sediment::Services::Service');
     $g->name<Sediment::Services::StatsService>('Sediment::Services::StatsService');
     $g->name<Sediment::Services::StatusService>('Sediment::Services::StatusService');
@@ -9543,12 +9432,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Types::ActorDetail>('Sediment::Types::ActorDetail');
     $g->name<Sediment::Types::ActorFact>('Sediment::Types::ActorFact');
     $g->name<Sediment::Types::ActorFacts>('Sediment::Types::ActorFacts');
-    $g->name<Sediment::Types::ActorFilter>('Sediment::Types::ActorFilter');
     $g->name<Sediment::Types::ActorIds>('Sediment::Types::ActorIds');
     $g->name<Sediment::Types::ActorList>('Sediment::Types::ActorList');
     $g->name<Sediment::Types::ActorRecord>('Sediment::Types::ActorRecord');
     $g->name<Sediment::Types::Alive>('Sediment::Types::Alive');
-    $g->name<Sediment::Types::BanFilter>('Sediment::Types::BanFilter');
+    $g->name<Sediment::Types::BanList>('Sediment::Types::BanList');
     $g->name<Sediment::Types::BanStrikes>('Sediment::Types::BanStrikes');
     $g->name<Sediment::Types::Bucket>('Sediment::Types::Bucket');
     $g->name<Sediment::Types::Caller>('Sediment::Types::Caller');
@@ -9556,10 +9444,10 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Types::InstanceSeen>('Sediment::Types::InstanceSeen');
     $g->name<Sediment::Types::IssuedToken>('Sediment::Types::IssuedToken');
     $g->name<Sediment::Types::MetricScore>('Sediment::Types::MetricScore');
-    $g->name<Sediment::Types::MetricScores>('Sediment::Types::MetricScores');
     $g->name<Sediment::Types::MetricTrialResult>('Sediment::Types::MetricTrialResult');
     $g->name<Sediment::Types::Series>('Sediment::Types::Series');
     $g->name<Sediment::Types::ServerStatus>('Sediment::Types::ServerStatus');
+    $g->name<Sediment::Types::ServiceList>('Sediment::Types::ServiceList');
     $g->name<Sediment::Types::ServiceSettings>('Sediment::Types::ServiceSettings');
     $g->name<Sediment::Types::Tally>('Sediment::Types::Tally');
     $g->name<Sediment::Types::Training>('Sediment::Types::Training');
@@ -9999,6 +9887,7 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Metrics::ListEpisodes>(Sediment::Actions::Metrics::ListEpisodesDispatch::offer());
     $o->add<Sediment::Actions::Metrics::ListMetricEvents>(Sediment::Actions::Metrics::ListMetricEventsDispatch::offer());
     $o->add<Sediment::Actions::Metrics::ListMetrics>(Sediment::Actions::Metrics::ListMetricsDispatch::offer());
+    $o->add<Sediment::Actions::Metrics::ListSeries>(Sediment::Actions::Metrics::ListSeriesDispatch::offer());
     $o->add<Sediment::Actions::Metrics::TestMetric>(Sediment::Actions::Metrics::TestMetricDispatch::offer());
     $o->add<Sediment::Actions::Metrics::UpdateMetric>(Sediment::Actions::Metrics::UpdateMetricDispatch::offer());
     $o->add<Sediment::Actions::Query::Events>(Sediment::Actions::Query::EventsDispatch::offer());

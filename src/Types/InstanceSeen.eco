@@ -5,6 +5,7 @@ namespace Sediment::Types;
  */
 public struct InstanceSeen
 {
+    #[nexus::expose]
     public string $name;
     public int64 $last;
 }

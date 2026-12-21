@@ -48,7 +48,7 @@ public class GuardProvider : nexus::Provider
         $app->bind<BlocklistTokens>(scoped: (Container $c) => BlocklistTokens($c->get<TokenService>()));
 
         // admins only, like the API
-        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<BanService>(), $c->get<ActorService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
+        $app->bindTool<ListBansTool>((Container $c) => ListBansTool($c->get<ActorService>(), $c->get<BanTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_bans', title: 'List Guard bans', readOnly: true);
         $app->bindTool<ListActorsTool>((Container $c) => ListActorsTool($c->get<ActorService>(), $c->get<ActorTransformer>(), $c->get<nexus::rest::TransformerNetwork>()))
             ->offer('list_actors', title: 'List Guard actors', readOnly: true);
@@ -85,7 +85,7 @@ public class GuardProvider : nexus::Provider
         $app->bind<RequireListReader>(scoped: (Container $c) => RequireListReader($c->get<nexus::auth::Guards>(), $c->get<Users>()));
         $app->bindAction<GetBlocklist>((Container $c) => GetBlocklist($c->get<BlocklistService>(), $c->get<Metrics>()))
             ->route([.get], '/v1/guard/blocklist');
-        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<BanService>(), $c->get<ActorService>(), $c->get<BanTransformer>()))
+        $app->bindAction<ListBans>((Container $c) => ListBans($c->get<ActorService>(), $c->get<BanTransformer>()))
             ->route([.get], '/v1/admin/guard/bans');
         $app->bindAction<CreateBan>((Container $c) => CreateBan($c->get<BanService>(), $c->get<BanTransformer>()))
             ->route([.post], '/v1/admin/guard/bans');

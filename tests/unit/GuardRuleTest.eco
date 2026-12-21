@@ -3,9 +3,10 @@
  * numbers), what it refuses and why, and the windows that count an actor's events.
  */
 
+use std::time;
 use ecotest::expect;
 use Sediment::Codec::{Attr, Event, Severity, Value};
-use Sediment::Expr::{Expr, ExprError, Glob, Program};
+use Sediment::Expr::{Docs, Expr, ExprError, Fields, Glob, Program};
 use Sediment::Guard::{Compiled, Judge, RuleBook, Verdict};
 
 use Sediment::DB::Model::Rule;
@@ -95,6 +96,48 @@ test a_rule_reads_attributes_own_fields_and_paths_into_json
     expect(hit('http.ua > 3', $e))->no();
     expect(hit('not (http.path ~ \'*.git*\') or false', $e))->no();
     expect(hit('(http.path == \'/x\' || http.path ~ \'*config\') && !exists(http.ua)', $e))->yes();
+}
+
+#[group: "unit"]
+test a_path_into_json_reads_the_same_with_the_event_parsed_once
+{
+    Event $e = request('/.git/config', '203.0.113.1', 1000000000);
+    $e->attrs[] = Attr('client.geo.country', .text('DE'));
+    $e->attrs[] = Attr('req', .json('{"geo.city":"Bern","geo":{"city":"Zurich"},"gone":null,"n":3,"tags":["a"]}'));
+    $e->attrs[] = Attr('plain', .text('x'));
+    $e->attrs[] = Attr('bad', .json('{nope'));
+    $e->attrs[] = Attr('empty', .json(''));
+    $e->attrs[] = Attr('unset', .none);
+    array<string> $paths = ['client.ua', 'client.geo.country', 'client.geo', 'req.geo.city', 'req.geo', 'req.gone', 'req.n', 'req.tags', 'req.nope', 'plain', 'plain.a', 'bad.a', 'empty.a', 'unset', 'unset.a', 'http.path', 'message', 'service'];
+    // one parse for the whole event, whichever path reads into it first
+    Docs $docs = Docs();
+    foreach ($paths as const &$path) {
+        string? $alone = Fields::get($e, 'nginx', $path);
+        string? $shared = Fields::get($e, $docs, 'nginx', $path);
+        expect(($alone == null) == ($shared == null))->yes();
+        expect($alone ?? '<none>')->is($shared ?? '<none>');
+    }
+    // an attribute by its whole key comes before a path into JSON, and a member named by the whole rest before one segment at a time
+    expect(Fields::get($e, $docs, 'nginx', 'client.geo.country') ?? '')->is('DE');
+    expect(Fields::get($e, $docs, 'nginx', 'req.geo.city') ?? '')->is('Bern');
+    expect(Fields::get($e, $docs, 'nginx', 'client.ua') ?? '')->is('Mozilla/5.0 (compatible; Googlebot/2.1)');
+    expect(Fields::get($e, $docs, 'nginx', 'client.geo') ?? '')->is('{"country":"CH"}');
+    expect(Fields::get($e, $docs, 'nginx', 'req.n') ?? '')->is('3');
+    expect(Fields::get($e, $docs, 'nginx', 'req.gone') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'plain.a') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'bad.a') == null)->yes();
+    expect(Fields::get($e, $docs, 'nginx', 'unset') == null)->yes();
+    // one parse shared by every node of a rule, and by the rules of the event
+    Program $p = guard Expr::compile('client.ua ~ \'*googlebot*\' and client.geo.country == \'de\' and req.geo.city in [\'zurich\', \'BERN\'] and exists(req.tags) and not exists(req.gone)') else ($err) {
+        die("does not compile: {$err}");
+    };
+    expect($p->matches($e, 'nginx'))->yes();
+    expect($p->matches($e, 'nginx', $docs))->yes();
+    expect(hit('req.geo.city in [3, \'*ern\', \'bern\']', $e))->yes();
+    expect(hit('req.geo.city ~ [\'*ern\']', $e))->yes();
+    expect(hit('req.geo.city in [\'*ern\']', $e))->no();
+    expect(hit('req.geo.city != [\'zurich\', \'BERN\']', $e))->no();
+    expect(hit('req.n in [\'x\', 3]', $e))->yes();
 }
 
 #[group: "unit"]
@@ -238,3 +281,37 @@ test a_rule_needs_a_window_for_counts_and_a_known_mode
     expect(RuleBook::compile(Rule($name: 'r', $expr: 'http.path == \'x\'', $mode: 'shout'))->failed())->yes();
     expect(RuleBook::compile(Rule($name: 'r', $expr: 'http.path == \'x\'', $unlessExpr: 'seen(http.path == \'y\')'))->failed())->yes();
 }
+
+#[if: bench]
+#[group: "unit"]
+test bench_rules_on_json_paths
+{
+    Event $e = Event(1000000000, 1000000000, 1 as uint64, Severity::info, '', 'web-1', '', '', 'GET /index.html', []);
+    $e->attrs[] = Attr('host', .text('shop.example.com'));
+    $e->attrs[] = Attr('req', .json('{"ip":"203.0.113.7","path":"/index.html","ua":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15","status":404,"method":"GET","geo":{"country":"CH","city":"Zurich"},"ref":"https://example.com/"}'));
+    array<Compiled> $rules = [];
+    $rules[] = rule('req.path ~ \'*.env*\' or req.path ~ \'*.git*\' or req.ua ~ \'*sqlmap*\'', 0);
+    $rules[] = rule('req.status >= 400 and req.geo.country in [\'ru\', \'cn\'] and exists(req.ref)', 0);
+    $rules[] = rule('req.method == \'post\' and req.path == \'/login\'', 0);
+    Judge $j = Judge(1000);
+    int64 $struck = 0;
+    time::instant $start = time::instant::now();
+    int32 $i = 0;
+    while ($i < 50000) {
+        // as Guard reads an event: its actor, then each rule, on one parse of the event's JSON
+        Docs $docs = Docs();
+        string $raw = guard Fields::get($e, $docs, 'nginx', 'req.ip') else {
+            die('no actor');
+        };
+        foreach ($rules as const &$r) {
+            if ($j->see($r, 'nginx', 'req.ip', 'ip', $raw, $e, $docs) != null) {
+                $struck++;
+            }
+        }
+        $i++;
+    }
+    time::duration $took = $start->elapsed();
+    echo "50000 events, 3 rules on json paths: {$took} ({$struck} strikes)";
+    expect($struck)->is(0);
+}
+#[end]

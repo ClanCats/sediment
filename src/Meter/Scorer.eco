@@ -13,23 +13,42 @@ public struct Scorer
     public const int64 QUIET = 5;
 
     /**
-     * How many events metric `$metric` counted in the minutes from `$from` to `$to` (unix seconds,
-     * `$to` excluded), every service summed.
+     * How many events each metric of `$from` counted in the minutes from its `$from` to `$to` (unix
+     * seconds, `$to` excluded), every service summed, in one query from `$earliest` (the least of
+     * `$from`) on. A metric that counted nothing is left out.
      */
-    public static function actual(carbon::Connection $db, int64 $metric, int64 $from, int64 $to) : result<int64, carbon::Error>
+    public static function actual(carbon::Connection $db, const map<int64, int64>& $from, int64 $earliest, int64 $to) : result<map<int64, int64>, carbon::Error>
     {
-        hydrahon::Select $sel = hydrahon::Select(from: MetricCountTable());
-        $sel->fields([hydrahon::fn::sum(MetricCountTable::$n)->named('total')]);
-        $sel->where(MetricCountTable::$metricId == $metric);
-        $sel->where(MetricCountTable::$res == (Resolution::minute->value() as int64));
-        $sel->where(MetricCountTable::$bucket >= $from);
-        $sel->where(MetricCountTable::$bucket < $to);
-        carbon::Cursor $c = try $db->query($sel);
-        bool $row = try $c->step();
-        if (!$row) {
-            return .ok(0);
+        map<int64, int64> $out = map<int64, int64>();
+        if ($from->empty()) {
+            return .ok($out);
         }
-        return .ok($c->int(0) ?? 0);
+        array<int64> $ids = $from->keys();
+        hydrahon::Select $sel = hydrahon::Select(from: MetricCountTable());
+        $sel->fields([MetricCountTable::$metricId, MetricCountTable::$bucket, hydrahon::fn::sum(MetricCountTable::$n)->named('total')]);
+        $sel->where(MetricCountTable::$metricId in $ids);
+        $sel->where(MetricCountTable::$res == (Resolution::minute->value() as int64));
+        $sel->where(MetricCountTable::$bucket >= $earliest);
+        $sel->where(MetricCountTable::$bucket < $to);
+        $sel->group([MetricCountTable::$metricId, MetricCountTable::$bucket]);
+        carbon::Cursor $c = try $db->query($sel);
+        while (true) {
+            bool $row = try $c->step();
+            if (!$row) {
+                break;
+            }
+            int64 $metric = $c->int(0) ?? 0;
+            // a metric with a shorter window than the widest starts later
+            if (!$from->has($metric) || ($c->int(1) ?? 0) < $from->get($metric)) {
+                continue;
+            }
+            int64 $n = $c->int(2) ?? 0;
+            if ($out->has($metric)) {
+                $n = $n + $out->get($metric);
+            }
+            $out[$metric] = $n;
+        }
+        return .ok($out);
     }
 
     /**
@@ -57,11 +76,39 @@ public struct Scorer
     }
 
     /**
-     * Opens, follows or closes `$m`'s episode by score `$s`.
+     * Opens, follows or closes the episode of every metric of `$judged` by its score, inside the
+     * caller's transaction: the open episodes of them all are read in one query.
      */
-    public static function episode(MetricEpisodeRepository $episodes, const Metric& $m, const MetricScore& $s) : status<carbon::Error>
+    public static function episodes(MetricEpisodeRepository $episodes, const map<int64, MetricScore>& $judged) : status<carbon::Error>
     {
-        MetricEpisode? $open = try $episodes->find()->where(MetricEpisodeTable::$metricId == $m->id)->where(MetricEpisodeTable::$endedAt->isNull())->order(desc: MetricEpisodeTable::$startedAt)->first();
+        if ($judged->empty()) {
+            return .ok;
+        }
+        array<int64> $ids = $judged->keys();
+        array<MetricEpisode> $found = try $episodes->find()->where(MetricEpisodeTable::$metricId in $ids)->where(MetricEpisodeTable::$endedAt->isNull())->order(desc: MetricEpisodeTable::$startedAt)->get();
+        // the latest open one of each metric
+        map<int64, MetricEpisode> $open = map<int64, MetricEpisode>();
+        foreach ($found as const &$e) {
+            if (!$open->has($e->metricId)) {
+                $open[$e->metricId] = $e;
+            }
+        }
+        foreach ($judged as $id => const &$s) {
+            MetricEpisode? $e = null;
+            if ($open->has($id)) {
+                $e = $open->get($id);
+            }
+            try Scorer::episode($episodes, $id, $s, $e);
+        }
+        return .ok;
+    }
+
+    /**
+     * Opens, follows or closes metric `$metric`'s episode by score `$s`, `$open` being the one it
+     * has open, if any.
+     */
+    public static function episode(MetricEpisodeRepository $episodes, int64 $metric, const MetricScore& $s, MetricEpisode? $open) : status<carbon::Error>
+    {
         bool $abnormal = $s->state == 'abnormal';
         if ($open == null) {
             if (!$abnormal) {
@@ -71,7 +118,7 @@ public struct Scorer
             if ($s->z < 0.0) {
                 $direction = 'down';
             }
-            try $episodes->create(MetricEpisode($metricId: $m->id, $startedAt: $s->at - $s->window * 60, $direction: $direction, $peakRatio: $s->ratio, $peakZ: $s->z, $actual: $s->actual, $expected: $s->expected));
+            try $episodes->create(MetricEpisode($metricId: $metric, $startedAt: $s->at - $s->window * 60, $direction: $direction, $peakRatio: $s->ratio, $peakZ: $s->z, $actual: $s->actual, $expected: $s->expected));
             return .ok;
         }
         MetricEpisode $e = guard $open;

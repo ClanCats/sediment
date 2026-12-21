@@ -32,11 +32,8 @@ public class Keys
                 else => .error(.invalid([nexus::FieldError('service', 'name', "{$e}")])),
             };
         };
-        $t = nexus::auth::Token(fresh: Users::PREFIX);
         array<string> $scopes = [Keys::SCOPE];
-        $stored = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofService($s->id), $name: Keys::named($service, $name), $scopes: $scopes, $createdAt: time::timestamp::now());
-        try $this->tokens->create($stored);
-        return .ok($t->text());
+        return $this->tokens->issue(Subject::ofService($s->id), Keys::named($service, $name), $scopes);
     }
 
     /**
@@ -56,16 +53,15 @@ public class Keys
      */
     public function list(int64 $service) : result<array<nexus::auth::StoredToken>, nexus::Problem>
     {
-        array<nexus::auth::StoredToken> $all = try $this->tokens->list();
+        array<nexus::auth::StoredToken> $all = try $this->tokens->of(kind: .service);
+        if ($service == 0) {
+            return .ok($all);
+        }
         array<nexus::auth::StoredToken> $out = [];
         foreach ($all as const &$t) {
-            int64 $sid = guard Subject::parse($t->subject)->service() else {
-                continue;
-            };
-            if ($service != 0 && $sid != $service) {
-                continue;
+            if ((Subject::parse($t->subject)->service() ?? 0) == $service) {
+                $out[] = $t;
             }
-            $out[] = $t;
         }
         return .ok($out);
     }
@@ -76,15 +72,7 @@ public class Keys
      */
     public function revoke(const string& $id) : result<nexus::auth::StoredToken, nexus::Problem>
     {
-        nexus::auth::StoredToken? $found = try $this->tokens->find($id);
-        nexus::auth::StoredToken $t = guard $found else {
-            return .error(.notFound("token {$id}"));
-        };
-        if (Subject::parse($t->subject)->service() == null) {
-            return .error(.notFound("ingest token {$id}"));
-        }
-        try $this->tokens->remove($id);
-        return .ok($t);
+        return $this->tokens->revoke($id, kind: .service, what: 'ingest token');
     }
 
     /**

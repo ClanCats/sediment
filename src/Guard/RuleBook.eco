@@ -1,6 +1,6 @@
 namespace Sediment::Guard;
 
-use std::thread;
+use Sediment::Cache::Versioned;
 use Sediment::DB::Model::{Rule, RuleRepository, RuleTable};
 use Sediment::Logs::{RuleLeftOut, RulesUnread};
 use Sediment::Expr::{Expr, Program};
@@ -17,7 +17,7 @@ public class RuleBook
     private nexus::Logger $log;
     private carbon::DB $db;
     private Changes $changes;
-    private thread::mutex<Loaded> $loaded = thread::mutex<Loaded>(Loaded());
+    private Versioned<RuleSet> $kept = Versioned<RuleSet>();
 
     public constructor(carbon::DB $db, Changes $changes, nexus::Logger $log)
     {
@@ -58,37 +58,36 @@ public class RuleBook
     }
 
     /**
-     * The enabled rules, compiled: from memory unless they changed. For one thread at a time, the
-     * one that judges.
+     * The enabled rules, compiled and shared: from memory unless they changed. Rules that cannot
+     * be read are none, until the next ask reads them again.
      */
-    public function compiled() : array<Compiled>
+    public function compiled() : RuleSet
     {
         int64 $v = $this->changes->rules();
-        {
-            $held = $this->loaded->lock();
-            if ($held->value->version == $v) {
-                return $held->value->rules;
-            }
+        RuleSet? $kept = $this->kept->get('', $v);
+        if ($kept != null) {
+            RuleSet $fresh = guard $kept;
+            return $fresh;
         }
         array<Compiled> $out = [];
         RuleRepository $repo = guard $this->db->scoped()->repo<RuleRepository>() else ($e) {
             $this->log->emit<RulesUnread>("{$e}");
-            return $out;
+            return RuleSet(0, mv $out);
         };
         array<Rule> $all = guard $repo->find()->where(RuleTable::$enabled == true)->order(asc: RuleTable::$name)->get() else ($e) {
             $this->log->emit<RulesUnread>("{$e}");
-            return $out;
+            return RuleSet(0, mv $out);
         };
         foreach ($all as $r) {
             Compiled $c = guard RuleBook::compile($r) else ($e) {
                 $this->log->emit<RuleLeftOut>($r->name, "{$e}");
                 continue;
             };
-            $out[] = $c;
+            $out[] = mv $c;
         }
-        $held = $this->loaded->lock();
-        $held->value = Loaded($v, $out);
-        return $out;
+        $set = RuleSet($v, mv $out);
+        $this->kept->put('', $v, $set);
+        return $set;
     }
 
     public static function problem(const RuleError& $e) : nexus::Problem

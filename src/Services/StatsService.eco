@@ -2,7 +2,7 @@ namespace Sediment::Services;
 
 use Sediment::Catalog::Catalog;
 use Sediment::Codec::Clock;
-use Sediment::Types::{DayStat, InstanceSeen, Tally, Volume};
+use Sediment::Types::{DayStat, InstanceSeen, ServiceList, Tally, Volume};
 
 /**
  * What the catalog says about what is stored: each service's volume, the totals of every codec,
@@ -22,6 +22,15 @@ public class StatsService
     public constructor(Catalog $catalog)
     {
         $this->catalog = $catalog;
+    }
+
+    /**
+     * `$services` with what each holds, for a list of them.
+     */
+    public function listed(mv array<Service> $services) : result<ServiceList, nexus::Problem>
+    {
+        map<int64, Volume> $volumes = try $this->volumes();
+        return .ok(ServiceList(mv $services, mv $volumes));
     }
 
     /**

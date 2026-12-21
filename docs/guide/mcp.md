@@ -89,7 +89,7 @@ Makes a service, optionally with its retention, daily quota, filter level and re
 
 #### update_service
 
-Changes a service's `retention_days`, `quota_bytes_day`, `filter` or `redact` rules. Only what is given changes, with the same checks as the [admin API](./access.md#services).
+Changes a service's `retention_days`, `quota_bytes_day`, `filter`, `redact` rules, `actor_attr` or `actor_kind`, given in `changes` next to its `name`. Only what is given changes, with the same checks as the [admin API](./access.md#services), which takes the same fields.
 
 #### create_ingest_token
 
@@ -113,11 +113,11 @@ Admins' assistants may also read and work [Guard](./guard.md):
 
 #### list_bans
 
-The bans, newest first: what is banned, by hand or by which rule, and since and until when. `state` is `active` (the default), `released` or `all`, and `q` finds part of a value.
+The bans, newest first: what is banned, by hand or by which rule, and since and until when. Its `filter` takes what `GET /v1/admin/guard/bans` does: `state` is `active` (the default), `released` or `all`, and `q` finds part of a value.
 
 #### list_actors
 
-The actors Guard counted, with their events, strikes and whether they are banned. `sort` is `last_seen`, `events`, `strikes` or `recent` (the busiest of the last `days`).
+The actors Guard counted, with their events, strikes and whether they are banned. Its `filter` takes what `GET /v1/admin/guard/actors` does: `sort` is `last_seen`, `events`, `strikes` or `recent` (the busiest of the last `days`).
 
 #### get_actor
 
@@ -145,7 +145,7 @@ Every metric you may see, with its state (`normal`, `abnormal`, `learning` or `c
 
 #### metric_series
 
-One metric over time, per `minute`, `hour` or `day`, each bucket with what it counted and, once learned, what it expected and the usual range.
+One metric over time, per `minute`, `hour` or `day` (its `query` takes what `GET /v1/metrics/{id}/series` does), each bucket with what it counted and, once learned, what it expected and the usual range.
 
 #### metric_events
 

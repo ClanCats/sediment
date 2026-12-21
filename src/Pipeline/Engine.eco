@@ -7,7 +7,7 @@ use Sediment::Catalog::Catalog;
 use Sediment::Codec::Event;
 use Sediment::Config::{CompactionConfig, FaultConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig};
 use Sediment::Journal::{Fault, Files, Journal, JournalRead, Record};
-use Sediment::Lifecycle::{Compactor, Keeper, Pressure};
+use Sediment::Lifecycle::{Compactor, Keeper, Pressure, Worker};
 use Sediment::Meter::{Classifier, Matched};
 use Sediment::Native::{File, Lock};
 use Sediment::Services::Directory;
@@ -60,7 +60,7 @@ public class Engine
     private Pressure $pressure = Pressure();
     private atomic<bool> $running = atomic<bool>(false);
     private array<function<void(const array<Record>&)>> $listeners = [];
-    private array<function<void(const array<Matched>&)>> $published = [];
+    private array<function<void(array<Matched>)>> $published = [];
     private Classifier? $classifier = null;
     private array<function<void()>> $starts = [];
     private array<function<void()>> $stops = [];
@@ -84,8 +84,9 @@ public class Engine
     }
 
     /**
-     * `$listener` hears every accepted group of records, on the journal thread, before the
-     * pipeline sees them: the live tail. Add listeners before `start`.
+     * `$listener` hears every accepted group of records, on the journal thread, before its
+     * requests are answered and before the pipeline sees them: the live tail, Guard. It must only
+     * queue, never wait. Add listeners before `start`.
      */
     public function listen(function<void(const array<Record>&)> $listener) : void
     {
@@ -103,9 +104,10 @@ public class Engine
 
     /**
      * `$hook` hears what the metrics matched in each round of published blocks, on the coordinator
-     * thread, once the catalog holds them: the meter. Add before `start`.
+     * thread, once the catalog holds them and before `progress` shows them: the meter. It must only
+     * queue, never wait. Add before `start`.
      */
-    public function published(function<void(const array<Matched>&)> $hook) : void
+    public function published(function<void(array<Matched>)> $hook) : void
     {
         $this->published[] = $hook;
     }
@@ -269,10 +271,11 @@ public class Engine
         $batcher->push(mv $r->replay);
 
         array<function<void(const array<Record>&)>> $listeners = $this->listeners;
-        try $journal->start($r->nextSeq, $r->nextJournal, function[$batcher, $listeners](array<Record> $rs) : void {
+        try $journal->start($r->nextSeq, $r->nextJournal, hear: function[$listeners](const array<Record>& $rs) : void {
             foreach ($listeners as const &$l) {
                 $l($rs);
             }
+        }, forward: function[$batcher](array<Record> $rs) : void {
             $batcher->push(mv $rs);
         });
 
@@ -668,8 +671,7 @@ internal class Snapshots
     private fs::path $catalog;
     private fs::path $to;
     private int64 $everyMs;
-    private atomic<bool> $on = atomic<bool>(true);
-    private thread::handle? $worker = null;
+    private Worker $clock = Worker(250);
 
     public constructor(const fs::path& $catalog, const fs::path& $to, time::duration $every, nexus::Logger $log)
     {
@@ -682,27 +684,13 @@ internal class Snapshots
     public function start() : void
     {
         Snapshots $self = $this;
-        thread::handle $h = guard thread::spawn(function[$self]() : void {
-            // the first one whatever happens next, so a stop right after start still has it
+        // the first one at once, whatever happens next, so a stop right after start still has it
+        $this->clock->every($this->everyMs, first: 0, function[$self](int64 $now) : void {
             $self->take();
-            int64 $waited = 0;
-            while ($self->alive()) {
-                thread::sleep(250);
-                $waited = $waited + 250;
-                if ($self->alive() && $waited >= $self->everyMs) {
-                    $self->take();
-                    $waited = 0;
-                }
-            }
-        }) else {
+        });
+        guard $this->clock->start() else {
             return;
         };
-        $this->worker = $h;
-    }
-
-    public const function alive() : bool
-    {
-        return $this->on->load();
     }
 
     public function take() : void
@@ -721,9 +709,7 @@ internal class Snapshots
 
     public function stop() : void
     {
-        $this->on->store(false);
-        $this->worker?->join();
-        $this->worker = null;
+        $this->clock->stop();
     }
 }
 
@@ -740,8 +726,7 @@ internal class Ticker
      * The coordinator's queue, until `stop` lets it go so the queue can close.
      */
     private thread::sender<Publish>? $coordinator;
-    private atomic<bool> $on = atomic<bool>(true);
-    private thread::handle? $worker = null;
+    private Worker $clock = Worker(250);
 
     public constructor(Batcher $batcher, thread::sender<Publish> $coordinator)
     {
@@ -752,22 +737,15 @@ internal class Ticker
     public function start() : void
     {
         Ticker $self = $this;
-        thread::handle $h = guard thread::spawn(function[$self]() : void {
-            int64 $n = 0;
-            while ($self->alive()) {
-                thread::sleep(250);
-                if ($self->alive()) {
-                    $self->batcher->tick();
-                    $n++;
-                    if ($n % 4 == 0) {
-                        $self->remind();
-                    }
-                }
-            }
-        }) else {
+        $this->clock->every(250, function[$self](int64 $now) : void {
+            $self->batcher->tick();
+        });
+        $this->clock->every(1000, function[$self](int64 $now) : void {
+            $self->remind();
+        });
+        guard $this->clock->start() else {
             return;
         };
-        $this->worker = $h;
     }
 
     /**
@@ -778,16 +756,9 @@ internal class Ticker
         $this->coordinator?->send(Publish::tick);
     }
 
-    public const function alive() : bool
-    {
-        return $this->on->load();
-    }
-
     public function stop() : void
     {
-        $this->on->store(false);
-        $this->worker?->join();
-        $this->worker = null;
+        $this->clock->stop();
         // dropped, not closed: closing would close the queue the encoders still send to
         $this->coordinator = null;
     }

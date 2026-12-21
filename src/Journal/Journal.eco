@@ -12,8 +12,9 @@ use Sediment::Logs::{BatchesUnread, BatchesUnremembered, JournalFileUnstarted, J
  * The write-ahead journal: where a batch becomes durable before it is acknowledged. One thread
  * takes batches from a bounded queue, gathers whatever is waiting into one group, drops batches
  * the producer already sent (by producer and batch number), gives the rest their seqs, appends
- * them as records, syncs once for the whole group, remembers the batch numbers, and only then
- * wakes the requests. The accepted records go on to the pipeline through `forward`.
+ * them as records, syncs once for the whole group, remembers the batch numbers, hands the accepted
+ * records to the listeners (`hear`), and only then wakes the requests: whatever a listener queued
+ * is there once a request has its answer. The records then go on to the pipeline (`forward`).
  */
 #[atomic]
 public class Journal
@@ -40,6 +41,7 @@ public class Journal
     private uint64 $next = 1;
     private File? $file = null;
     private int64 $size = 0;
+    private function<void(const array<Record>&)> $hear;
     private function<void(array<Record>)> $forward;
     // where a record's body is built before it joins the group's bytes; kept between groups
     private Out $scratch = Out();
@@ -55,17 +57,20 @@ public class Journal
         $this->window = $window;
         $this->groupBytes = $groupBytes;
         $this->fileBytes = $fileBytes;
+        $this->hear = function(const array<Record>& $rs) : void {};
         $this->forward = function(array<Record> $rs) : void {};
     }
 
     /**
-     * Starts writing to a fresh file `$index`, with the next seq `$next`; accepted records go to
-     * `$forward`, on the journal thread, in seq order.
+     * Starts writing to a fresh file `$index`, with the next seq `$next`. Each accepted group goes
+     * to `$hear` before its requests are answered, then to `$forward`, on the journal thread, in seq
+     * order. `$hear` must not wait: the requests wait for it.
      */
-    public function start(uint64 $next, int64 $index, function<void(array<Record>)> $forward) : status<JournalError>
+    public function start(uint64 $next, int64 $index, hear: function<void(const array<Record>&)> $hear, forward: function<void(array<Record>)> $forward) : status<JournalError>
     {
         $this->next = $next;
         $this->index->store($index);
+        $this->hear = $hear;
         $this->forward = $forward;
         try $this->roll($index);
         int64 $cap = $this->cap;
@@ -254,15 +259,24 @@ public class Journal
         }
         $this->remember($group, $fresh, $now);
         array<Record> $accepted = arr::room<Record>($fresh->count());
+        array<Ack> $acks = arr::room<Ack>($fresh->count());
         foreach ($fresh as $k) {
             Record& $r = &$group[$k]->record;
             $this->files->note($this->index->load(), $r->service, $r->lastSeq());
-            $this->settle();
-            $group[$k]->pending->resolve(.ok(Ack($first: $r->firstSeq(), $last: $r->lastSeq())));
+            $acks[] = Ack($first: $r->firstSeq(), $last: $r->lastSeq());
             // the events move on to the pipeline instead of being copied; the group is done with them
             $moved = Record($r->service, $r->producer, $r->batch, $r->ingest);
             $moved->events->take_from($r->events);
             $accepted[] = mv $moved;
+        }
+        // the listeners (the tail, Guard) only queue: what they queued is there once a request is
+        // answered, and nothing they do waits on the pipeline
+        $this->hear($accepted);
+        usize $j = 0;
+        foreach ($fresh as $k) {
+            $this->settle();
+            $group[$k]->pending->resolve(.ok($acks[$j]));
+            $j++;
         }
         $this->forward(mv $accepted);
         if ($this->size >= $this->fileBytes) {

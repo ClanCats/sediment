@@ -16,15 +16,6 @@ public enum RuleError
     case kind;
 }
 
-/**
- * The rules compiled at one version of `Changes`.
- */
-internal struct Loaded
-{
-    public int64 $version = 0;
-    public array<Compiled> $rules = [];
-}
-
 namespace str;
 
 public function from(const Sediment::Guard::RuleError& $e) : string

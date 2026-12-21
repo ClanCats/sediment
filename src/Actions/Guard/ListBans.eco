@@ -1,10 +1,9 @@
 namespace Sediment::Actions::Guard;
 
-use Sediment::DB::Model::Ban;
 use Sediment::Inputs::BanListing;
-use Sediment::Services::{ActorService, BanService};
+use Sediment::Services::ActorService;
 use Sediment::Transformers::BanTransformer;
-use Sediment::Types::{ActorIds, BanFilter};
+use Sediment::Types::BanList;
 
 /**
  * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
@@ -13,26 +12,20 @@ use Sediment::Types::{ActorIds, BanFilter};
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListBans : nexus::Action
 {
-    private BanService $bans;
     private ActorService $actors;
     private BanTransformer $transformer;
 
-    public constructor(BanService $bans, ActorService $actors, BanTransformer $transformer)
+    public constructor(ActorService $actors, BanTransformer $transformer)
     {
-        $this->bans = $bans;
         $this->actors = $actors;
         $this->transformer = $transformer;
     }
 
     public function handle(nexus::Payload& $payload, nexus::QueryOf<BanListing> $q) : result<nexus::Response, nexus::Problem>
     {
-        BanFilter $f = BanFilter($q->value->state, $q->value->kind, $q->value->q, $q->value->before, $q->value->limit);
-        array<Ban> $found = try $this->bans->list($f);
-        map<string, int64> $ids = try $this->actors->ids($found);
-        $ctx = nexus::rest::TransformerContext();
-        $ctx->set<ActorIds>($of: $ids);
+        BanList $found = try $this->actors->bans($q->value);
         $meta = nexus::rest::Meta();
-        $meta->with('next', BanService::next($found, $f));
-        return $this->transformer->createCollectionResponse($payload, $found, $meta, $ctx);
+        $meta->with('next', $found->nextValue());
+        return $this->transformer->createCollectionResponse($payload, $found->bans, $meta, BanTransformer::listed($found));
     }
 }

@@ -118,14 +118,8 @@ public class Users
      */
     public function revokeToken(const User& $u, const string& $id) : status<nexus::Problem>
     {
-        nexus::auth::StoredToken? $found = try $this->tokens->find($id);
-        nexus::auth::StoredToken $t = guard $found else {
-            return .error(.notFound("token {$id}"));
-        };
-        if ($t->subject != Subject::ofUser($u->id)) {
-            return .error(.notFound("token {$id}"));
-        }
-        return $this->tokens->remove($id);
+        try $this->tokens->revoke($id, subject: Subject::ofUser($u->id), what: 'token');
+        return .ok;
     }
 
     public function create(const string& $email, const string& $password, Role $role, const array<int64>& $services) : result<User, nexus::Problem>
@@ -267,10 +261,8 @@ public class Users
      */
     public function token(int64 $id, const string& $name) : result<string, nexus::Problem>
     {
-        $t = nexus::auth::Token(fresh: Users::PREFIX);
-        $s = nexus::auth::StoredToken($id: $t->id, $hash: $t->hash(), $subject: Subject::ofUser($id), $name: $name, $createdAt: time::timestamp::now());
-        try $this->tokens->create($s);
-        return .ok($t->text());
+        array<string> $none = [];
+        return $this->tokens->issue(Subject::ofUser($id), $name, $none);
     }
 
     /**

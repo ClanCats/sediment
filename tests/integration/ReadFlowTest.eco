@@ -392,9 +392,9 @@ test mcp_admins_set_up_services_and_ingest_tokens
     expect(failure($w->api, 'create_service', '{"name":"later","retention_days":-1}')->contains('36500 days'))->yes();
     expect(text($w->api, 'list_services', '{}')->contains('later'))->no();
     // changes: only what is given, something must be, and a typo names the close service
-    expect(line(text($w->api, 'update_service', '{"name":"shop-api","quota_bytes_day":1000}'), 'quota_bytes_day'))->is('1000');
+    expect(line(text($w->api, 'update_service', '{"name":"shop-api","changes":{"quota_bytes_day":1000}}'), 'quota_bytes_day'))->is('1000');
     expect(failure($w->api, 'update_service', '{"name":"shop-api"}')->contains('give what to change'))->yes();
-    expect(failure($w->api, 'update_service', '{"name":"shop-apu","retention_days":5}')->contains('close: shop-api'))->yes();
+    expect(failure($w->api, 'update_service', '{"name":"shop-apu","changes":{"retention_days":5}}')->contains('close: shop-api'))->yes();
     // a token, shown once with commands that send with it, which work
     string $issued = text($w->api, 'create_ingest_token', '{"service":"shop-api","name":"prod"}');
     string $token = line($issued, 'token');

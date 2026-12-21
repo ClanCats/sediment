@@ -13,28 +13,9 @@ public struct MetricEventsArgs
     public string $metric;
 
     /**
-     * Oldest event time: RFC 3339, a unix number, or an age before now (`15m`, `2h`); the last 24 hours by default.
+     * Which events: `from`, `to`, `limit` and `cursor` (the `next: cursor=` of the page before); the newest 100 of the last 24 hours when left out.
      */
-    #[nexus::rule: { trim: true, max: 40 }]
-    public string $from = '';
-
-    /**
-     * Newest event time (excluded), written like `from`.
-     */
-    #[nexus::rule: { trim: true, max: 40 }]
-    public string $to = '';
-
-    /**
-     * Events per page, 1 to 500.
-     */
-    #[nexus::rule: { min: 1, max: 500 }]
-    public int64 $limit = 50;
-
-    /**
-     * `next` from the previous answer, for the following page.
-     */
-    #[nexus::rule: { trim: true, max: 64 }]
-    public string $cursor = '';
+    public MetricEventsQuery $query = MetricEventsQuery();
 
     /**
      * Whole messages and attribute values; by default each is cut at 2000 bytes, with its length.

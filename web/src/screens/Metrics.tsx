@@ -8,8 +8,8 @@ import { count, eventTime, stamp } from '@/lib/format'
 import { useMe } from '@/lib/me'
 import { arrive, useNewIds } from '@/lib/motion'
 import { usePresence } from '@/lib/presence'
-import { useDeleteMetric, useEpisodes, useMetric, useMetricEvents, useMetrics, useMetricTrial, useSaveMetric, useSeries, useServices, useTrain, type MetricBody } from '@/lib/queries'
-import type { LogEvent, Metric, MetricState, MetricTrial, Resolution } from '@/lib/types'
+import { useDeleteMetric, useEpisodes, useMetric, useMetricEvents, useMetrics, useMetricTrial, useRecentSeries, useSaveMetric, useSeries, useServices, useTrain, type MetricBody } from '@/lib/queries'
+import type { LogEvent, Metric, MetricState, MetricTrial, Resolution, SeriesBucket } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -54,6 +54,8 @@ function nowText(m: Metric): string {
 
 function MetricList() {
   const metrics = useMetrics()
+  const recent = useRecentSeries()
+  const sparks = useMemo(() => new Map<number, SeriesBucket[]>((recent.data ?? []).map((s) => [s.metric, s.buckets])), [recent.data])
   const fresh = useNewIds(metrics.data)
   const me = useMe()
   const admin = me.role === 'admin'
@@ -100,7 +102,7 @@ function MetricList() {
                   </td>
                   <td className="py-2 pr-4 font-mono text-[12px] text-muted-foreground tabular-nums">{nowText(m)}</td>
                   <td className="py-2 pr-4">
-                    <RowSpark id={m.id} minDelta={m.min_delta} />
+                    <Sparkline buckets={sparks.get(m.id) ?? []} minDelta={m.min_delta} />
                   </td>
                   <td className="max-w-[380px] py-2 pr-4">
                     <code className="block truncate font-mono text-[12px] text-muted-foreground" title={m.when}>
@@ -117,11 +119,6 @@ function MetricList() {
       {editing && <MetricDialog metric={null} onClose={() => setEditing(false)} />}
     </div>
   )
-}
-
-function RowSpark({ id, minDelta }: { id: number; minDelta: number }) {
-  const s = useSeries(id, 'hour', '24h')
-  return <Sparkline buckets={s.data?.buckets ?? []} minDelta={minDelta} />
 }
 
 const RES: { id: Resolution; label: string }[] = [

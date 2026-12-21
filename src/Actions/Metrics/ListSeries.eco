@@ -1,0 +1,34 @@
+namespace Sediment::Actions::Metrics;
+
+use Sediment::DB::Model::Metric;
+use Sediment::Services::{MetricService, SeriesService};
+use Sediment::Transformers::SeriesTransformer;
+use Sediment::Types::{Caller, Series};
+
+/**
+ * `GET /v1/metrics/series`: the last 24 hours by the hour of every metric the caller may see, by
+ * name, each as `GET /v1/metrics/{id}/series?res=hour&from=24h` answers it: the sparklines of the
+ * metric list in one request.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class ListSeries : nexus::Action
+{
+    private MetricService $metrics;
+    private SeriesService $series;
+    private SeriesTransformer $transformer;
+
+    public constructor(MetricService $metrics, SeriesService $series, SeriesTransformer $transformer)
+    {
+        $this->transformer = $transformer;
+        $this->series = $series;
+        $this->metrics = $metrics;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        array<Metric> $all = try $this->metrics->all($c);
+        array<Series> $out = try $this->series->recent($all);
+        return $this->transformer->createCollectionResponse($payload, $out);
+    }
+}

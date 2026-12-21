@@ -1,6 +1,6 @@
 namespace Sediment::Transformers;
 
-use Sediment::Config::{CompactionConfig, GuardConfig, JournalConfig, LimitsConfig, SedimentConfig, StorageConfig, TailConfig};
+use Sediment::Config::{JournalConfig, LimitsConfig, Setting};
 use Sediment::Lifecycle::Compacted;
 use Sediment::Intake::IntakeStats;
 use Sediment::Native::Space;
@@ -8,28 +8,21 @@ use Sediment::Query::Render;
 use Sediment::Types::ServerStatus;
 
 /**
- * The server's own state as the admin page shows it, with the main settings it runs with.
+ * The server's own state as the admin page shows it, with the settings it runs with (every one
+ * the config structs read, secrets left out).
  */
 #[atomic]
 public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
 {
-    private SedimentConfig $config;
-    private StorageConfig $storage;
-    private CompactionConfig $compaction;
     private JournalConfig $journal;
     private LimitsConfig $limits;
-    private TailConfig $tail;
-    private GuardConfig $guard;
+    private array<Setting> $settings;
 
-    public constructor(SedimentConfig $config, StorageConfig $storage, CompactionConfig $compaction, JournalConfig $journal, LimitsConfig $limits, TailConfig $tail, GuardConfig $guard)
+    public constructor(JournalConfig $journal, LimitsConfig $limits, array<Setting> $settings)
     {
-        $this->config = $config;
-        $this->storage = $storage;
-        $this->compaction = $compaction;
         $this->journal = $journal;
         $this->limits = $limits;
-        $this->tail = $tail;
-        $this->guard = $guard;
+        $this->settings = $settings;
     }
 
     public function name() : string
@@ -99,21 +92,9 @@ public class StatusTransformer : nexus::rest::Transformer<ServerStatus>
             $item->value('intake', json::object(['connections' => $i->connections, 'open' => $i->open, 'lines' => $i->lines, 'stored' => $i->stored, 'bad_token' => $i->badToken, 'too_long' => $i->tooLong, 'failed' => $i->failed, 'refused' => $i->refused]));
         }
         json::Value $settings = json::object();
-        $settings['data'] = $this->config->data;
-        $settings['block_bytes'] = $this->storage->blockBytes;
-        $settings['flush_age_ms'] = $this->storage->flushAge->as_millis() as int64;
-        $settings['level'] = $this->storage->level;
-        $settings['compact_level'] = $this->compaction->compactLevel;
-        $settings['compact_block_bytes'] = $this->compaction->compactBlockBytes;
-        $settings['compact_at'] = $this->compaction->compactAt;
-        $settings['retention_days'] = $this->limits->retentionDays;
-        $settings['max_event'] = $this->limits->maxEvent;
-        $settings['max_batch'] = $this->limits->maxBatch;
-        $settings['tail_bytes'] = $this->tail->tailBytes;
-        $settings['guard_flush_ms'] = $this->guard->guardFlush->as_millis() as int64;
-        $settings['guard_queue'] = $this->guard->guardQueue;
-        $settings['guard_actors'] = $this->guard->guardActors;
-        $settings['guard_keep_days'] = $this->guard->guardKeepDays;
+        foreach ($this->settings as const &$one) {
+            $settings[$one->key] = $one->value->json();
+        }
         $item->value('settings', $settings);
     }
 }

@@ -1,0 +1,18 @@
+namespace Sediment::Guard;
+
+/**
+ * The enabled rules compiled at one version of `Changes::rules`, never changed once made: Guard
+ * shares it by its handle with every group of events it judges rather than copying the rules.
+ */
+#[atomic]
+public class RuleSet
+{
+    public const int64 $version;
+    public const array<Compiled> $rules;
+
+    public constructor(int64 $version, array<Compiled> $rules)
+    {
+        $this->version = $version;
+        $this->rules = mv $rules;
+    }
+}

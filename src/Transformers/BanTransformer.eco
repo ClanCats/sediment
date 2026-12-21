@@ -1,7 +1,7 @@
 namespace Sediment::Transformers;
 
 use Sediment::DB::Model::{Ban, BanMapping, Strike};
-use Sediment::Types::{ActorIds, BanStrikes};
+use Sediment::Types::{ActorIds, BanList, BanStrikes};
 
 /**
  * A ban as the API shows it: what `Ban` exposes, the id of its actor when the action knows it
@@ -42,5 +42,15 @@ public class BanTransformer : nexus::rest::Transformer<Ban>, BanMapping
             }
             $item->includeCollection<Strike>('strikes', $own);
         }
+    }
+
+    /**
+     * What a list of bans hands its transformer: the ids of their actors.
+     */
+    public static function listed(const BanList& $found) : nexus::rest::TransformerContext
+    {
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<ActorIds>($of: $found->ids);
+        return $ctx;
     }
 }

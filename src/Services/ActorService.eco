@@ -5,10 +5,11 @@ use Sediment::DB::Like;
 use Sediment::DB::Model::{Actor, ActorDay, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, Strike, StrikeRepository, StrikeTable};
 use Sediment::Services::{Directory, Service};
 use Sediment::Services::BanService;
-use Sediment::Types::{ActorDetail, ActorFact, ActorFilter, ActorList};
+use Sediment::Inputs::{ActorListing, BanListing};
+use Sediment::Types::{ActorDetail, ActorFact, ActorList, BanList};
 use Sediment::Guard::Actors;
 use Sediment::Guard::AllowList;
-use Sediment::Guard::AllowedEntry;
+use Sediment::Guard::AllowedKind;
 
 /**
  * What Guard knows about actors, for the admin API and the MCP tools: the busiest or most struck
@@ -43,7 +44,7 @@ public class ActorService
      * The actors `$f` asks for, each with its events of the last `days` days (`recent`) and
      * whether it is banned now.
      */
-    public function list(const ActorFilter& $f) : result<ActorList, nexus::Problem>
+    public function list(const ActorListing& $f) : result<ActorList, nexus::Problem>
     {
         string $since = Clock::day(Clock::now() - ($f->days - 1) * Clock::DAY);
         array<Actor> $found = [];
@@ -87,7 +88,7 @@ public class ActorService
             }
             $byKind->at($a->kind)[] = $a->value;
         }
-        map<string, array<AllowedEntry>> $allowed = map<string, array<AllowedEntry>>();
+        map<string, AllowedKind> $allowed = map<string, AllowedKind>();
         map<string, map<string, bool>> $banned = map<string, map<string, bool>>();
         foreach ($byKind as $kind => const &$values) {
             $allowed[$kind] = $this->allow->of($kind);
@@ -120,6 +121,18 @@ public class ActorService
             return .ok(null);
         };
         return .ok($a->id);
+    }
+
+    /**
+     * The bans `$f` asks for, newest first, with the ids of their actors and the `before` of the
+     * next page.
+     */
+    public function bans(const BanListing& $f) : result<BanList, nexus::Problem>
+    {
+        array<Ban> $found = try $this->bans->list($f);
+        map<string, int64> $ids = try $this->ids($found);
+        int64? $next = BanService::next($found, $f);
+        return .ok(BanList(mv $found, mv $ids, $next));
     }
 
     /**
@@ -197,7 +210,7 @@ public class ActorService
     }
 
     // the ids of the actors with the most events since `$since`, the most first
-    private function busiest(const string& $since, const ActorFilter& $f) : result<array<int64>, carbon::Error>
+    private function busiest(const string& $since, const ActorListing& $f) : result<array<int64>, carbon::Error>
     {
         hydrahon::Term<int64?> $total = hydrahon::fn::sum(ActorDayTable::$events);
         hydrahon::Select $sel = hydrahon::Select(from: ActorDayTable());

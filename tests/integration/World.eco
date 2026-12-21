@@ -134,7 +134,9 @@ internal class World
     }
 
     /**
-     * Waits until service `$name` is published up to seq `$seq`; false after ten seconds.
+     * Waits until service `$name` is published up to seq `$seq`; false after ten seconds. Once it
+     * is, the meter was handed every block up to there (and Guard every event once its request was
+     * answered), so their `sync` writes all of it.
      */
     public function settle(const string& $name, int64 $seq) : bool
     {

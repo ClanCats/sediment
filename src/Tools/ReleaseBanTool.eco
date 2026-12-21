@@ -10,7 +10,8 @@ use Sediment::Transformers::Documents;
 
 /**
  * Releases a ban by hand (its id, from list_bans): the actor leaves the blocklist, and the ban
- * stays in its history with who released it and why. Admins only, and only when the person asks.
+ * stays in its history with who released it and why (`release.note`). Admins only, and only when
+ * the person asks.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ReleaseBanTool : nexus::mcp::Tool
@@ -29,7 +30,7 @@ public class ReleaseBanTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ReleaseArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        Ban $b = try $this->bans->release($c->user, $in->id, $in->note);
+        Ban $b = try $this->bans->release($c->user, $in->id, $in->release->note);
         return .ok(Shaped::one(Guarded::dated(Documents::one<Ban>($this->transformer, $b, $this->network)), 'all', '', Shaper(0), ''));
     }
 }

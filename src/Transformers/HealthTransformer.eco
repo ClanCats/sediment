@@ -1,32 +1,15 @@
 namespace Sediment::Transformers;
 
-use Sediment::Types::Alive;
+use Sediment::Types::{Alive, AliveMapping};
 
 /**
  * What `/v1/health` answers.
  */
 #[atomic]
-public class HealthTransformer : nexus::rest::Transformer<Alive>
+public class HealthTransformer : nexus::rest::Transformer<Alive>, AliveMapping
 {
     public function name() : string
     {
         return 'health';
-    }
-
-    public function availableIncludes() : array<string>
-    {
-        array<string> $none = [];
-        return $none;
-    }
-
-    public function defaultIncludes() : array<string>
-    {
-        array<string> $none = [];
-        return $none;
-    }
-
-    public function map(const Alive& $h, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
-    {
-        $item->bool('ok', $h->ok);
     }
 }

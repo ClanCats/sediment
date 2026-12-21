@@ -21,7 +21,17 @@ public struct Program
      */
     public const function matches(const Event& $e, const string& $service) : bool
     {
-        return $this->test($this->root, $e, $service);
+        Docs $docs = Docs();
+        return $this->test($this->root, $e, $service, $docs);
+    }
+
+    /**
+     * Whether `$e` (of service `$service`) matches the whole event expression, reading its JSON
+     * attributes through `$docs`, the parsed JSON of `$e`.
+     */
+    public const function matches(const Event& $e, const string& $service, Docs& $docs) : bool
+    {
+        return $this->test($this->root, $e, $service, $docs);
     }
 
     /**
@@ -29,14 +39,24 @@ public struct Program
      */
     public const function test(int64 $at, const Event& $e, const string& $service) : bool
     {
+        Docs $docs = Docs();
+        return $this->test($at, $e, $service, $docs);
+    }
+
+    /**
+     * Whether `$e` (of service `$service`) matches the event expression at node `$at`, reading its
+     * JSON attributes through `$docs`, the parsed JSON of `$e`.
+     */
+    public const function test(int64 $at, const Event& $e, const string& $service, Docs& $docs) : bool
+    {
         const Node& $n = $this->nodes[$at as usize];
         return match ($n->kind) {
-            .all => $this->test($n->left, $e, $service) && $this->test($n->right, $e, $service),
-            .any => $this->test($n->left, $e, $service) || $this->test($n->right, $e, $service),
-            .negate => !$this->test($n->left, $e, $service),
+            .all => $this->test($n->left, $e, $service, $docs) && $this->test($n->right, $e, $service, $docs),
+            .any => $this->test($n->left, $e, $service, $docs) || $this->test($n->right, $e, $service, $docs),
+            .negate => !$this->test($n->left, $e, $service, $docs),
             .truth => $n->flag,
-            .exists => Fields::get($e, $service, $n->path) != null,
-            .compare => $this->compare($n, $e, $service),
+            .exists => Fields::get($e, $docs, $service, $n->path) != null,
+            .compare => $this->compare($n, $e, $service, $docs),
             .count => false,
         };
     }
@@ -59,24 +79,30 @@ public struct Program
         };
     }
 
-    private const function compare(const Node& $n, const Event& $e, const string& $service) : bool
+    private const function compare(const Node& $n, const Event& $e, const string& $service, Docs& $docs) : bool
     {
         const Pattern& $pat = $this->patterns[$n->pattern as usize];
         if ($pat->kind == PatternKind::severity) {
             // the event's own severity, whatever its level says
             return Program::holds($e->severity->value() as float64, $n->op, $pat->number);
         }
-        string? $found = Fields::get($e, $service, $n->path);
+        string? $found = Fields::get($e, $docs, $service, $n->path);
         if ($found == null) {
             // a field that is not there equals nothing, so it differs from everything
             return $n->op == Op::ne || $n->op == Op::unlike;
         }
         string $v = $found ?? '';
-        if ($n->op == Op::eq || $n->op == Op::like) {
-            return $this->is($n->pattern, $v);
-        }
-        if ($n->op == Op::ne || $n->op == Op::unlike) {
-            return !$this->is($n->pattern, $v);
+        if ($n->op == Op::eq || $n->op == Op::like || $n->op == Op::ne || $n->op == Op::unlike) {
+            // lowered once for every text the pattern holds, a list's included
+            string $low = '';
+            if ($this->lowers($n->pattern)) {
+                $low = str::lower($v);
+            }
+            bool $is = $this->is($n->pattern, $v, $low);
+            if ($n->op == Op::ne || $n->op == Op::unlike) {
+                return !$is;
+            }
+            return $is;
         }
         float64 $num = guard Program::number($v) else {
             return false;
@@ -84,25 +110,43 @@ public struct Program
         return Program::holds($num, $n->op, $this->patterns[$n->pattern as usize]->number);
     }
 
-    // whether text `$v` is what pattern `$p` names
-    private const function is(int64 $p, const string& $v) : bool
+    // whether text `$v` (`$low` lowered, when pattern `$p` compares text) is what `$p` names
+    private const function is(int64 $p, const string& $v, const string& $low) : bool
     {
         const Pattern& $pat = $this->patterns[$p as usize];
         return match ($pat->kind) {
-            .text => str::lower($v) == $pat->text,
+            .text => $low == $pat->text,
             .glob => Glob::matches($pat->text, $v),
             .regex => $pat->re?->test($v) ?? false,
             .range => $pat->range?->holds($v) ?? false,
             .number => Program::same($pat->number, $v),
-            .list => $this->anyOf($pat->items, $v),
+            .list => $this->anyOf($pat->items, $v, $low),
             .severity => false,
         };
     }
 
-    private const function anyOf(const array<int64>& $items, const string& $v) : bool
+    // whether pattern `$p` compares lowered text: it is text, or a list that holds some
+    private const function lowers(int64 $p) : bool
+    {
+        const Pattern& $pat = $this->patterns[$p as usize];
+        if ($pat->kind == PatternKind::text) {
+            return true;
+        }
+        if ($pat->kind != PatternKind::list) {
+            return false;
+        }
+        foreach ($pat->items as $i) {
+            if ($this->lowers($i)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private const function anyOf(const array<int64>& $items, const string& $v, const string& $low) : bool
     {
         foreach ($items as $i) {
-            if ($this->is($i, $v)) {
+            if ($this->is($i, $v, $low)) {
                 return true;
             }
         }

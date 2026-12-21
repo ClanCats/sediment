@@ -1,0 +1,57 @@
+/**
+ * The workers' clock: jobs run on it in the order they were set, at most once a pass, and a held
+ * clock moves only when a test advances it.
+ */
+
+use ecotest::expect;
+use Sediment::Lifecycle::Worker;
+
+/**
+ * What the jobs of a test worker saw, shared with their closures.
+ */
+#[atomic]
+internal class Runs
+{
+    public atomic<int64> $often = atomic<int64>(0);
+    public atomic<int64> $rarely = atomic<int64>(0);
+    public atomic<int64> $at = atomic<int64>(0);
+    public atomic<int64> $settled = atomic<int64>(0);
+}
+
+#[group: "unit"]
+test a_held_worker_moves_only_when_advanced_and_runs_each_due_job_once
+{
+    $r = Runs();
+    $w = Worker(5, settle: function[$r]() : void {
+        $r->settled->add(1);
+    });
+    $w->every(1000, function[$r](int64 $now) : void {
+        $r->often->add(1);
+        $r->at->store($now);
+    });
+    $w->every(60000, first: 0, function[$r](int64 $now) : void {
+        $r->rarely->add(1);
+    });
+    $w->hold();
+    int64 $from = $w->now();
+    expect($w->start()->failed())->no();
+    // a job due at once waits for the first advance too
+    expect($r->rarely->load())->is(0 as int64);
+    $w->advance(999);
+    expect($r->often->load())->is(0 as int64);
+    expect($r->rarely->load())->is(1 as int64);
+    expect($r->settled->load())->is(1 as int64);
+    $w->advance(1);
+    expect($r->often->load())->is(1 as int64);
+    expect($r->at->load())->is($from + 1000000000);
+    // five seconds at once run it once, not five times
+    $w->advance(5000);
+    expect($r->often->load())->is(2 as int64);
+    expect($r->rarely->load())->is(1 as int64);
+    expect($w->now())->is($from + 6000000000);
+    $w->stop();
+    expect($w->alive())->no();
+    // stopped, it forgot its jobs
+    $w->advance(60000);
+    expect($r->often->load())->is(2 as int64);
+}

@@ -1,9 +1,7 @@
 namespace Sediment::Tools;
 
-use Sediment::Actions::Metrics::ListMetrics;
 use Sediment::DB::Model::Metric;
 use Sediment::Inputs::MetricsArgs;
-use Sediment::Meter::Scores;
 use Sediment::Services::MetricService;
 use Sediment::Shape::{Shaped, Shaper, Views};
 use Sediment::Transformers::{Documents, MetricTransformer};
@@ -16,15 +14,13 @@ use Sediment::Types::Caller;
 public class ListMetricsTool : nexus::mcp::Tool
 {
     private MetricService $metrics;
-    private Scores $scores;
     private MetricTransformer $transformer;
     private nexus::rest::TransformerNetwork $network;
 
-    public constructor(MetricService $metrics, Scores $scores, MetricTransformer $transformer, nexus::rest::TransformerNetwork $network)
+    public constructor(MetricService $metrics, MetricTransformer $transformer, nexus::rest::TransformerNetwork $network)
     {
         $this->network = $network;
         $this->transformer = $transformer;
-        $this->scores = $scores;
         $this->metrics = $metrics;
     }
 
@@ -32,7 +28,7 @@ public class ListMetricsTool : nexus::mcp::Tool
     {
         $c = try $payload->state<Caller>();
         array<Metric> $all = try $this->metrics->all($c);
-        json::Value $rows = Documents::many<Metric>($this->transformer, $all, $this->network, ListMetrics::scored($this->scores, $all));
+        json::Value $rows = Documents::many<Metric>($this->transformer, $all, $this->network);
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['metrics' => $rows])));
         }

@@ -4,6 +4,7 @@ use std::thread;
 use std::time;
 use Sediment::Config::MeterConfig;
 use Sediment::DB::Model::{Metric, MetricCountTable, MetricModel, MetricModelRepository, MetricModelTable, MetricProgressTable, MetricRepository, MetricTable};
+use Sediment::Lifecycle::Worker;
 use Sediment::Logs::{MeterClockUnstarted, MetricTrained, MetricUntrained};
 use Sediment::Metrics::Metrics;
 use Sediment::Types::Resolution;
@@ -23,8 +24,9 @@ public class Trainer
     private Scores $scores;
     private Metrics $metrics;
     private int64 $atMinute;
-    private atomic<bool> $on = atomic<bool>(false);
-    private thread::handle? $worker = null;
+    private Worker $clock = Worker(250);
+    // the day (since the epoch) the daily training last ran; only the clock touches it
+    private int64 $day = -1;
     private thread::mutex<int64> $gate = thread::mutex<int64>(0);
 
     public constructor(carbon::DB $db, Changes $changes, Scores $scores, Metrics $metrics, const MeterConfig& $config, nexus::Logger $log)
@@ -39,53 +41,44 @@ public class Trainer
 
     public function start() : void
     {
-        if ($this->on->load()) {
+        if ($this->clock->alive()) {
             return;
         }
-        $this->on->store(true);
         Trainer $self = $this;
-        int64 $at = $this->atMinute;
-        thread::handle $h = guard thread::spawn(function[$self, $at]() : void {
-            int64 $slept = 0;
-            int64 $day = -1;
-            // a minute in, the metrics that never learned try for the first time
-            int64 $sweep = 540000;
-            while ($self->alive()) {
-                thread::sleep(250);
-                $slept = $slept + 250;
-                $sweep = $sweep + 250;
-                if ($slept < 60000) {
-                    continue;
-                }
-                $slept = 0;
-                int64 $now = time::timestamp::now()->unix_secs();
-                int64 $today = $now / 86400;
-                if (($now % 86400) / 60 >= $at && $today != $day) {
-                    $day = $today;
-                    $self->all(false);
-                }
-                if ($sweep >= 600000) {
-                    $sweep = 0;
-                    $self->all(true);
-                }
-            }
-        }) else ($e) {
+        $this->clock->every(60000, function[$self](int64 $now) : void {
+            $self->daily($now / 1000000000);
+        });
+        // a minute in, then every ten, the metrics that never learned try
+        $this->clock->every(600000, first: 60000, function[$self](int64 $now) : void {
+            $self->all(true);
+        });
+        guard $this->clock->start() else ($e) {
             $this->log->emit<MeterClockUnstarted>($e->message());
             return;
         };
-        $this->worker = $h;
     }
 
     public const function alive() : bool
     {
-        return $this->on->load();
+        return $this->clock->alive();
     }
 
     public function stop() : void
     {
-        $this->on->store(false);
-        $this->worker?->join();
-        $this->worker = null;
+        $this->clock->stop();
+    }
+
+    /**
+     * Teaches every enabled metric its rate once a day, the first time `$now` (unix seconds) is
+     * past `SEDIMENT_METER_TRAIN_AT` on a day it did not yet.
+     */
+    internal function daily(int64 $now) : void
+    {
+        int64 $today = $now / 86400;
+        if (($now % 86400) / 60 >= $this->atMinute && $today != $this->day) {
+            $this->day = $today;
+            $this->all(false);
+        }
     }
 
     /**

@@ -1,7 +1,6 @@
 namespace Sediment::Actions::Admin;
 
 use Sediment::Services::Service;
-use Sediment::Types::ServiceSettings;
 use Sediment::Inputs::ServiceChange;
 use Sediment::Services::Directory;
 use Sediment::Transformers::ServiceTransformer;
@@ -26,7 +25,7 @@ public class UpdateService : nexus::Action
 
     public function handle(nexus::Payload& $payload, string $name, nexus::Body<ServiceChange> $in) : result<nexus::Response, nexus::Problem>
     {
-        Service $s = try $this->directory->change($name, ServiceSettings($in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind));
+        Service $s = try $this->directory->change($name, $in->value->settings());
         return $this->transformer->createResponse($payload, $s);
     }
 }

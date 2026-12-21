@@ -26,12 +26,30 @@ public struct Stored
     }
 
     /**
-     * Service `$service`'s blocks holding any event from sequence number `$from` to `$to`.
+     * The blocks holding any event of any of `$ranges`, in one query, by service and then oldest
+     * first.
      */
-    public static function holding(Catalog $catalog, int64 $service, uint64 $from, uint64 $to) : result<array<StoredBlock>, CatalogError>
+    public static function holding(Catalog $catalog, const array<SeqRange>& $ranges) : result<array<StoredBlock>, CatalogError>
     {
-        array<sqlite::Value> $args = [.int($service), .int($from as int64), .int($to as int64)];
-        return $catalog->rows<StoredBlock>(Stored::SELECT->concat(' AND b.last_seq >= ? AND b.first_seq <= ? ORDER BY b.first_seq'), $args, (const sqlite::Statement& $st) => Stored::row($st));
+        array<StoredBlock> $none = [];
+        if ($ranges->empty()) {
+            return .ok($none);
+        }
+        string $sql = 'SELECT b.service_id, s.path, b.offset, b.length, b.first_seq, b.last_seq, b.min_t, b.max_t FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE s.state IN (\'open\', \'sealed\') AND (';
+        array<sqlite::Value> $args = arr::room<sqlite::Value>($ranges->count() * 3);
+        bool $first = true;
+        foreach ($ranges as const &$r) {
+            if (!$first) {
+                $sql->append(' OR ');
+            }
+            $first = false;
+            $sql->append('(b.service_id = ? AND b.last_seq >= ? AND b.first_seq <= ?)');
+            $args[] = .int($r->service);
+            $args[] = .int($r->from as int64);
+            $args[] = .int($r->to as int64);
+        }
+        $sql->append(') ORDER BY b.service_id, b.first_seq');
+        return $catalog->rows<StoredBlock>($sql, $args, (const sqlite::Statement& $st) => Stored::row($st));
     }
 
     /**

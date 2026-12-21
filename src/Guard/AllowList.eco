@@ -1,21 +1,13 @@
 namespace Sediment::Guard;
 
-use std::thread;
+use Sediment::Cache::Versioned;
 use Sediment::DB::Model::{Allowed, AllowedRepository, AllowedTable};
 use Sediment::Logs::AllowListUnread;
 
 /**
- * The allow list as read from the database, at one version of `Changes`.
- */
-internal struct Kept
-{
-    public int64 $version = 0;
-    public array<Allowed> $rows = [];
-}
-
-/**
- * The allow list in memory, because Guard asks for every actor it judges: read once with a session
- * of its own, read again when it changed. Shared by every thread.
+ * The allow list in memory, because Guard asks for every group of actors it judges: read once
+ * with a session of its own, every kind at once, and read again when it changed. Shared by every
+ * thread.
  */
 #[atomic]
 public class AllowList
@@ -23,7 +15,7 @@ public class AllowList
     private nexus::Logger $log;
     private carbon::DB $db;
     private Changes $changes;
-    private thread::mutex<Kept> $kept = thread::mutex<Kept>(Kept());
+    private Versioned<AllowedKind> $kept = Versioned<AllowedKind>();
 
     public constructor(carbon::DB $db, Changes $changes, nexus::Logger $log)
     {
@@ -33,37 +25,44 @@ public class AllowList
     }
 
     /**
-     * The entries of kind `$kind`. A list that cannot be read allows nobody.
+     * The entries of kind `$kind`, shared: from memory unless the list changed. A list that
+     * cannot be read allows nobody.
      */
-    public function of(const string& $kind) : array<AllowedEntry>
+    public function of(const string& $kind) : AllowedKind
     {
         int64 $v = $this->changes->allow();
-        array<Allowed> $rows = [];
-        bool $fresh = false;
-        {
-            $held = $this->kept->lock();
-            if ($held->value->version == $v) {
-                $rows = $held->value->rows;
-                $fresh = true;
+        AllowedKind? $kept = $this->kept->get($kind, $v);
+        if ($kept != null) {
+            AllowedKind $fresh = guard $kept;
+            return $fresh;
+        }
+        array<AllowedEntry> $none = [];
+        AllowedRepository $repo = guard $this->db->scoped()->repo<AllowedRepository>() else ($e) {
+            $this->log->emit<AllowListUnread>("{$e}");
+            return AllowedKind($kind, $none);
+        };
+        array<Allowed> $read = guard $repo->find()->order(asc: AllowedTable::$value)->get() else ($e) {
+            $this->log->emit<AllowListUnread>("{$e}");
+            return AllowedKind($kind, $none);
+        };
+        // every kind it holds, so the next one asked for is fresh too; the one asked for even
+        // when it holds none of it
+        map<string, array<AllowedEntry>> $byKind = map<string, array<AllowedEntry>>();
+        $byKind[$kind] = [];
+        foreach ($read as const &$a) {
+            if (!$byKind->has($a->kind)) {
+                $byKind[$a->kind] = [];
             }
+            $byKind->at($a->kind)[] = AllowedEntry($a->kind, $a->value, Actors::range($a->kind, $a->value));
         }
-        if (!$fresh) {
-            AllowedRepository $repo = guard $this->db->scoped()->repo<AllowedRepository>() else ($e) {
-                $this->log->emit<AllowListUnread>("{$e}");
-                return [];
-            };
-            array<Allowed> $read = guard $repo->find()->order(asc: AllowedTable::$value)->get() else ($e) {
-                $this->log->emit<AllowListUnread>("{$e}");
-                return [];
-            };
-            $rows = $read;
-            $held = $this->kept->lock();
-            $held->value = Kept($v, $rows);
-        }
-        array<AllowedEntry> $out = [];
-        foreach ($rows as const &$a) {
-            if ($a->kind == $kind) {
-                $out[] = AllowedEntry($a->kind, $a->value, Actors::range($a->kind, $a->value));
+        AllowedKind $out = AllowedKind($kind, $none);
+        foreach ($byKind as $k => &$entries) {
+            array<AllowedEntry> $own = [];
+            $own->take_from($entries);
+            $made = AllowedKind($k, mv $own);
+            $this->kept->put($k, $v, $made);
+            if ($k == $kind) {
+                $out = $made;
             }
         }
         return $out;
@@ -74,19 +73,14 @@ public class AllowList
      */
     public function holds(const string& $kind, const string& $value) : bool
     {
-        return AllowList::within($this->of($kind), $value);
+        return $this->of($kind)->holds($value);
     }
 
     /**
-     * Whether `$entries` hold actor `$value`.
+     * Whether `$allowed` holds actor `$value`.
      */
-    public static function within(const array<AllowedEntry>& $entries, const string& $value) : bool
+    public static function within(const AllowedKind& $allowed, const string& $value) : bool
     {
-        foreach ($entries as const &$a) {
-            if ($a->holds($value)) {
-                return true;
-            }
-        }
-        return false;
+        return $allowed->holds($value);
     }
 }

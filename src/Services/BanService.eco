@@ -4,7 +4,7 @@ use std::time;
 use Sediment::DB::Model::{Ban, BanTable};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Guard::Actors;
-use Sediment::Types::BanFilter;
+use Sediment::Inputs::BanListing;
 use Sediment::DB::Model::User;
 use Sediment::Guard::{Changes, Spans};
 
@@ -125,18 +125,18 @@ public class BanService
     /**
      * The `before` of the page after `$found`, which `$f` asked for: null when it was the last.
      */
-    public static function next(const array<Ban>& $found, const BanFilter& $f) : json::Value
+    public static function next(const array<Ban>& $found, const BanListing& $f) : int64?
     {
         if (($found->count() as int64) == $f->limit && !$found->empty()) {
-            return json::Value::int($found[$found->count() - 1]->id);
+            return $found[$found->count() - 1]->id;
         }
-        return json::Value::nil();
+        return null;
     }
 
     /**
      * The bans `$f` asks for, newest first.
      */
-    public function list(const BanFilter& $f) : result<array<Ban>, nexus::Problem>
+    public function list(const BanListing& $f) : result<array<Ban>, nexus::Problem>
     {
         $q = $this->bans->find()->readonly();
         if ($f->state == Ban::ACTIVE || $f->state == Ban::RELEASED) {

@@ -1,0 +1,13 @@
+namespace Sediment::Auth;
+
+/**
+ * Which kind of caller a token's subject names, without the id: what lists and revocations of one
+ * kind of token filter by.
+ */
+public enum SubjectKind
+{
+    case user;
+    case service;
+    case blocklist;
+    case unknown;
+}

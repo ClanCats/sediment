@@ -1,7 +1,7 @@
 namespace Sediment::Guard;
 
 use Sediment::Codec::{Clock, Event};
-use Sediment::Expr::{Fields, Program};
+use Sediment::Expr::{Docs, Fields, Program};
 
 /**
  * Decides when a rule strikes, event by event, as Guard sees them or as a dry run replays them.
@@ -38,9 +38,9 @@ public class Judge
     }
 
     // whether rule `$c`'s `unless` excuses `$e`
-    private static function excused(const Compiled& $c, const Event& $e, const string& $service) : bool
+    private static function excused(const Compiled& $c, const Event& $e, const string& $service, Docs& $docs) : bool
     {
-        return ($c->unless?->matches($e, $service)) ?? false;
+        return ($c->unless?->matches($e, $service, $docs)) ?? false;
     }
 
     /**
@@ -49,10 +49,21 @@ public class Judge
      */
     public function see(const Compiled& $c, const string& $service, const string& $attr, const string& $kind, const string& $value, const Event& $e) : Verdict?
     {
+        Docs $docs = Docs();
+        return $this->see($c, $service, $attr, $kind, $value, $e, $docs);
+    }
+
+    /**
+     * Event `$e` of actor `$value` (kind `$kind`, named by attribute `$attr` in service `$service`)
+     * seen by rule `$c`: the strike it makes, if it makes one. `$docs` is the parsed JSON of `$e`,
+     * shared with every other rule and read of the same event.
+     */
+    public function see(const Compiled& $c, const string& $service, const string& $attr, const string& $kind, const string& $value, const Event& $e, Docs& $docs) : Verdict?
+    {
         // `when` first: most events fail it, and `unless` only excuses events that match
         const Program& $p = $c->when;
         if (!$p->aggregate) {
-            if (!$p->matches($e, $service) || Judge::excused($c, $e, $service)) {
+            if (!$p->matches($e, $service, $docs) || Judge::excused($c, $e, $service, $docs)) {
                 return null;
             }
             string $key = "{$c->rule->id}\n{$kind}\n{$value}";
@@ -64,7 +75,7 @@ public class Judge
                 $this->forgetStruck($e->t);
             }
             json::Value $samples = json::arr();
-            $samples[] = Judge::sample($e, $service, $attr, $p, $c->unless);
+            $samples[] = Judge::sample($e, $docs, $service, $attr, $p);
             json::Value $signal = json::object(['expr' => $c->rule->expr, 'count' => 1, 'first' => $samples, 'newest' => json::arr()]);
             json::Value $signals = json::arr();
             $signals[] = $signal;
@@ -74,13 +85,13 @@ public class Judge
         array<bool> $hit = [];
         bool $any = false;
         foreach ($p->signals as $s) {
-            bool $h = $s < 0 || $p->test($s, $e, $service);
+            bool $h = $s < 0 || $p->test($s, $e, $service, $docs);
             $hit[] = $h;
             if ($h) {
                 $any = true;
             }
         }
-        if (!$any || Judge::excused($c, $e, $service)) {
+        if (!$any || Judge::excused($c, $e, $service, $docs)) {
             return null;
         }
         string $key = "{$c->rule->id}\n{$kind}\n{$value}";
@@ -140,7 +151,7 @@ public class Judge
                 }
                 $t->total[$i] = $t->total[$i] + 1;
                 if ($sample == null) {
-                    $sample = Judge::sample($e, $service, $attr, $p, $c->unless);
+                    $sample = Judge::sample($e, $docs, $service, $attr, $p);
                 }
                 json::Value $one = $sample ?? json::object();
                 if ($t->first[$i]->count() < Judge::SAMPLES) {
@@ -201,16 +212,16 @@ public class Judge
 
     /**
      * Event `$e` as a strike's evidence keeps it: where and when, its message (cut at 300 bytes),
-     * and the fields the rule reads.
+     * and the fields the rule reads. `$docs` is the parsed JSON of `$e`.
      */
-    public static function sample(const Event& $e, const string& $service, const string& $attr, const Program& $p, const Program? $unless) : json::Value
+    public static function sample(const Event& $e, Docs& $docs, const string& $service, const string& $attr, const Program& $p) : json::Value
     {
         string $message = $e->message;
         if ($message->size() > 300) {
             $message = $message->sub(0, 300)->clone();
         }
         json::Value $attrs = json::object();
-        string? $who = Fields::get($e, $service, $attr);
+        string? $who = Fields::get($e, $docs, $service, $attr);
         if ($who != null) {
             $attrs[$attr] = $who ?? '';
         }
@@ -218,7 +229,7 @@ public class Judge
             if ($path == 'message' || $path == 'msg' || $path == 'service') {
                 continue;
             }
-            string? $v = Fields::get($e, $service, $path);
+            string? $v = Fields::get($e, $docs, $service, $path);
             if ($v != null) {
                 string $text = $v ?? '';
                 if ($text->size() > 300) {

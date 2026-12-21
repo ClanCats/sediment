@@ -1,0 +1,50 @@
+namespace Sediment::Cache;
+
+use std::thread;
+
+/**
+ * One value a `Versioned` keeps, and the version of what it was built from.
+ */
+internal struct Stamped<T>
+{
+    public int64 $version;
+    public T $value;
+}
+
+/**
+ * Values built from something that changes rarely and read on every request (the allow list, the
+ * compiled rules, the blocklist), kept by key beside the version they were built at: a value is
+ * served while its version is the current one, and built again by whoever finds it stale. Shared
+ * by every thread. A class `T` (an immutable snapshot) is shared by its handle rather than
+ * copied, so a read that finds it fresh costs a lock and a retain.
+ *
+ * The caller reads the version before it builds, and puts the value at that version: a change
+ * that lands while it builds leaves the value stale, never wrongly fresh.
+ */
+#[atomic]
+public class Versioned<T>
+{
+    private thread::mutex<map<string, Stamped<T>>> $held = thread::mutex<map<string, Stamped<T>>>(map<string, Stamped<T>>());
+
+    /**
+     * The value kept under `$key` when it was built at `$version`; null when there is none or it
+     * is of another version.
+     */
+    public function get(const string& $key, int64 $version) : T?
+    {
+        $g = $this->held->lock();
+        if ($g->value->has($key) && $g->value->at($key)->version == $version) {
+            return $g->value->at($key)->value;
+        }
+        return null;
+    }
+
+    /**
+     * Keeps `$value` under `$key`, built at `$version`.
+     */
+    public function put(const string& $key, int64 $version, T $value) : void
+    {
+        $g = $this->held->lock();
+        $g->value[$key] = Stamped<T>($version, mv $value);
+    }
+}

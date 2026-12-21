@@ -8,7 +8,7 @@ use Sediment::Transformers::ServiceTransformer;
 use Sediment::Transformers::Documents;
 
 /**
- * Changes a service's retention, daily quota, filter level or redaction rules; only what is given changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.
+ * Changes a service's retention, daily quota, filter level, redaction rules or actor attribute; only what `changes` gives changes. Admins only, and only when the person asks. Rules apply to batches accepted from now on; stored events are never rewritten. Answers the service as it is now.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class UpdateServiceTool : nexus::mcp::Tool
@@ -27,9 +27,9 @@ public class UpdateServiceTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ServiceChangeArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        ServiceSettings $to = ServiceSettings($in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
+        ServiceSettings $to = $in->changes->settings();
         if ($to->empty()) {
-            return .error(.badRequest('give what to change: retention_days, quota_bytes_day, filter, redact, actor_attr or actor_kind'));
+            return .error(.badRequest('give what to change in changes: retention_days, quota_bytes_day, filter, redact, actor_attr or actor_kind'));
         }
         Service $known = try Manage::service($this->directory, $c, $in->name);
         Service $s = try $this->directory->change($known->name, $to);

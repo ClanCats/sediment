@@ -99,6 +99,7 @@ Everyone sees the metrics whose services they may read. A metric of every servic
 
 ```bash
 GET  /v1/metrics                                   # every metric, with its state and score now
+GET  /v1/metrics/series                            # every metric's last 24 hours by the hour, as one series each
 GET  /v1/metrics/{id}
 GET  /v1/metrics/{id}/series?res=hour&from=7d      # buckets: t, n, and expected, low, high once learned
 GET  /v1/metrics/{id}/events?from=2h&to=&cursor=   # the events it matched, like /v1/events

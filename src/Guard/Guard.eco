@@ -1,13 +1,12 @@
 namespace Sediment::Guard;
 
-use std::thread;
-use std::time;
 use Sediment::Codec::{Clock, Event, Severity};
-use Sediment::Expr::Fields;
+use Sediment::Expr::{Docs, Fields};
 use Sediment::Config::GuardConfig;
 use Sediment::DB::Model::{Actor, ActorDayRepository, ActorDayTable, ActorRepository, ActorTable, Ban, BanTable, Strike, StrikeRepository};
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Journal::Record;
+use Sediment::Lifecycle::Worker;
 use Sediment::Metrics::Metrics;
 use Sediment::Services::Directory;
 use Sediment::Logs::{CountsUnforgotten, GuardClockUnstarted, GuardUnwritten, QuietReleased, ReleasesFailed};
@@ -54,8 +53,9 @@ internal enum GuardJob
  * strikes make, and releases them once an actor stayed quiet long enough. Services without one
  * cost nothing.
  *
- * The journal thread hands each accepted group here (`take`) after its fsync, so a retried batch
- * is never counted twice and events are already redacted. One thread of its own judges them and
+ * The journal thread hands each accepted group here (`take`) after its fsync and before it answers
+ * the requests, so a retried batch is never counted twice, events are already redacted, and a
+ * `sync` after the answer finds them. One thread of its own judges them and
  * writes the counts, strikes and bans every `SEDIMENT_GUARD_FLUSH` in one transaction of a
  * session of its own on Guard's database. More than `SEDIMENT_GUARD_QUEUE` events waiting are
  * dropped (and counted), never waited for: Guard must not hold up ingestion.
@@ -68,10 +68,9 @@ public class Guard
     private Metrics $metrics;
     private GuardState $state;
     private nexus::Mailbox<GuardJob> $mail;
+    private Worker $clock;
     private int64 $most;
     private int64 $flushMs;
-    private atomic<bool> $on = atomic<bool>(false);
-    private thread::handle? $worker = null;
 
     public constructor(carbon::DB $db, Directory $directory, Changes $changes, AllowList $allow, RuleBook $rules, Metrics $metrics, const GuardConfig& $config, nexus::Logger $log)
     {
@@ -80,13 +79,14 @@ public class Guard
         $this->metrics = $metrics;
         $this->most = $config->guardQueue;
         $this->flushMs = $config->guardFlush->as_millis() as int64;
-        if ($this->flushMs < 50) {
-            $this->flushMs = 50;
-        }
         $state = GuardState($db, $changes, $allow, $rules, $metrics, $config->guardKeepDays, $config->guardActors, $log);
         $this->state = $state;
-        $this->mail = nexus::Mailbox<GuardJob>(function[$state](GuardJob $job) : void {
+        $mail = nexus::Mailbox<GuardJob>(function[$state](GuardJob $job) : void {
             $state->run($job);
+        });
+        $this->mail = $mail;
+        $this->clock = Worker(50, settle: function[$mail]() : void {
+            $mail->settle();
         });
     }
 
@@ -118,60 +118,31 @@ public class Guard
     }
 
     /**
-     * Starts writing: a session of its own on Guard's database, and the thread that flushes,
-     * releases and prunes on the clock.
+     * Starts writing: a session of its own on Guard's database, and the clock that flushes every
+     * `SEDIMENT_GUARD_FLUSH`, releases every minute and prunes every hour.
      */
     public function start() : void
     {
-        if ($this->on->load()) {
+        if ($this->clock->alive()) {
             return;
         }
         $this->mail->put(.open);
-        $this->on->store(true);
-        Guard $self = $this;
-        int64 $every = $this->flushMs;
-        thread::handle $h = guard thread::spawn(function[$self, $every]() : void {
-            int64 $slept = 0;
-            int64 $sinceRelease = 0;
-            int64 $sincePrune = 0;
-            while ($self->alive()) {
-                thread::sleep(50);
-                $slept = $slept + 50;
-                $sinceRelease = $sinceRelease + 50;
-                $sincePrune = $sincePrune + 50;
-                if ($slept >= $every) {
-                    $self->post(.flush);
-                    $slept = 0;
-                }
-                if ($sinceRelease >= 60000) {
-                    $self->post(.release(time::timestamp::now()->unix_secs()));
-                    $sinceRelease = 0;
-                }
-                if ($sincePrune >= 3600000) {
-                    $self->post(.prune(time::timestamp::now()->unix_secs()));
-                    $sincePrune = 0;
-                }
-            }
-        }) else ($e) {
+        nexus::Mailbox<GuardJob> $mail = $this->mail;
+        $this->clock->every($this->flushMs, function[$mail](int64 $now) : void {
+            $mail->put(.flush);
+        });
+        $this->clock->every(60000, function[$mail](int64 $now) : void {
+            $mail->put(.release($now / 1000000000));
+        });
+        $this->clock->every(3600000, function[$mail](int64 $now) : void {
+            $mail->put(.prune($now / 1000000000));
+        });
+        guard $this->clock->start() else ($e) {
             $this->log->emit<GuardClockUnstarted>($e->message());
             return;
         };
-        $this->worker = $h;
         // bans whose quiet time ran out while the server was down
-        $this->post(.release(time::timestamp::now()->unix_secs()));
-    }
-
-    public const function alive() : bool
-    {
-        return $this->on->load();
-    }
-
-    /**
-     * Hands `$job` to Guard's thread.
-     */
-    public function post(GuardJob $job) : void
-    {
-        $this->mail->put($job);
+        $this->mail->put(.release($this->clock->now() / 1000000000));
     }
 
     /**
@@ -180,9 +151,7 @@ public class Guard
      */
     public function stop() : void
     {
-        $this->on->store(false);
-        $this->worker?->join();
-        $this->worker = null;
+        $this->clock->stop();
         $this->sync();
         $this->mail->put(.close);
         $this->mail->settle();
@@ -190,6 +159,7 @@ public class Guard
 
     /**
      * Judges everything handed over so far and writes it, then answers: for tests, and at stop.
+     * Everything a request handed over is here once it was answered.
      */
     public function sync() : void
     {
@@ -199,23 +169,12 @@ public class Guard
     }
 
     /**
-     * Releases the bans whose quiet time ran out by `$now` (unix seconds), on Guard's thread, and
-     * waits for it: for tests.
+     * The clock that flushes, releases and prunes, which a test holds and moves ahead
+     * (`advance`) instead of waiting for it.
      */
-    public function release(int64 $now) : void
+    public function clock() : Worker
     {
-        $this->mail->put(.release($now));
-        $this->mail->settle();
-    }
-
-    /**
-     * Forgets the daily counts older than `SEDIMENT_GUARD_KEEP_DAYS` as of `$now` (unix seconds),
-     * and the actors last seen before then that were never struck or banned; waits for it.
-     */
-    public function prune(int64 $now) : void
-    {
-        $this->mail->put(.prune($now));
-        $this->mail->settle();
+        return $this->clock;
     }
 
     /**
@@ -295,18 +254,20 @@ internal class GuardState
     {
         // the rules of this service's actors, and the allow list, once for the whole group
         array<Compiled> $rules = [];
-        foreach ($this->rules->compiled() as const &$c) {
+        foreach ($this->rules->compiled()->rules as const &$c) {
             if ($c->rule->covers($name, $kind)) {
                 $rules[] = $c;
             }
         }
-        array<AllowedEntry> $allowed = [];
+        AllowedKind $allowed = AllowedKind($kind, []);
         if (!$rules->empty()) {
             $allowed = $this->allow->of($kind);
         }
         foreach ($events as const &$e) {
             $this->metrics->guardEvents->add(1);
-            string $raw = guard Fields::get($e, $name, $attr) else {
+            // the event's JSON attributes, parsed once for the actor and every rule
+            Docs $docs = Docs();
+            string $raw = guard Fields::get($e, $docs, $name, $attr) else {
                 continue;
             };
             string $value = guard Actors::normal($kind, $raw) else {
@@ -340,7 +301,7 @@ internal class GuardState
                 continue;
             }
             foreach ($rules as const &$r) {
-                Verdict? $v = $this->judge->see($r, $name, $attr, $kind, $value, $e);
+                Verdict? $v = $this->judge->see($r, $name, $attr, $kind, $value, $e, $docs);
                 if ($v != null) {
                     Verdict $made = guard $v;
                     $this->verdicts[] = mv $made;
@@ -363,26 +324,30 @@ internal class GuardState
         carbon::Session $s = guard $this->session else {
             return;
         };
-        array<Counted> $actors = [];
-        foreach ($this->actors as $k => const &$a) {
-            $actors[] = $a;
+        // handed over to the transaction, never copied
+        array<Counted> $actors = arr::room<Counted>($this->actors->count());
+        array<string> $keys = $this->actors->keys();
+        foreach ($keys as const &$k) {
+            $actors[] = $this->actors->take($k);
         }
-        array<DayCounted> $days = [];
-        foreach ($this->days as $k => const &$d) {
-            $days[] = $d;
+        array<DayCounted> $days = arr::room<DayCounted>($this->days->count());
+        $keys = $this->days->keys();
+        foreach ($keys as const &$k) {
+            $days[] = $this->days->take($k);
         }
-        array<Verdict> $verdicts = $this->verdicts;
-        $this->verdicts = [];
+        array<Verdict> $verdicts = [];
+        $verdicts->take_from($this->verdicts);
         $this->actors = map<string, Counted>();
         $this->days = map<string, DayCounted>();
+        int64 $struck = $verdicts->count() as int64;
         Flush $f = guard Flush::of($s) else ($e) {
             $this->log->emit<GuardUnwritten>("{$e}", 0);
             return;
         };
-        guard $s->transaction(function[$f, $actors, $days, $verdicts]() : status<carbon::Error> {
+        guard $s->transaction(function[$f, mv $actors, mv $days, mv $verdicts]() : status<carbon::Error> {
             return $f->write($actors, $days, $verdicts);
         }) else ($e) {
-            $this->log->emit<GuardUnwritten>("{$e}", $verdicts->count() as int64);
+            $this->log->emit<GuardUnwritten>("{$e}", $struck);
             return;
         };
         if ($f->banned) {

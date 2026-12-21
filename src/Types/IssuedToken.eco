@@ -5,7 +5,10 @@ namespace Sediment::Types;
  */
 public struct IssuedToken
 {
+    #[nexus::expose]
     public string $token;
+    #[nexus::expose]
     public string $name = '';
+    #[nexus::expose]
     public string $service = '';
 }

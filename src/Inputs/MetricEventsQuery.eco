@@ -1,22 +1,33 @@
 namespace Sediment::Inputs;
 
 /**
- * Which of the events a metric matched to list, newest first, from the query string: from `from`
- * to `to` (written like a search's; the last 24 hours by default), `limit` a page, the page after
- * `cursor`.
+ * Which of the events a metric matched to list, newest first: the query string of
+ * `GET /v1/metrics/{id}/events`, and the `query` of metric_events.
  */
 #[nexus::input]
 public struct MetricEventsQuery
 {
+    /**
+     * Oldest event time: RFC 3339, a unix number, or an age before now (`15m`, `2h`); the last 24 hours by default.
+     */
     #[nexus::rule: { trim: true, max: 40 }]
     public string $from = '';
 
+    /**
+     * Newest event time (excluded), written like `from`.
+     */
     #[nexus::rule: { trim: true, max: 40 }]
     public string $to = '';
 
+    /**
+     * Events per page, 1 to 500.
+     */
     #[nexus::rule: { min: 1, max: 500 }]
     public int64 $limit = 100;
 
+    /**
+     * `next` from the previous answer, for the following page.
+     */
     #[nexus::rule: { trim: true, max: 64 }]
     public string $cursor = '';
 }

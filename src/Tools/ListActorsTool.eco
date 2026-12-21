@@ -1,7 +1,5 @@
 namespace Sediment::Tools;
 
-use Sediment::Types::ActorFilter;
-
 use Sediment::Services::ActorService;
 
 use Sediment::Shape::{Shaped, Shaper, Views};
@@ -9,13 +7,13 @@ use Sediment::Inputs::ActorsArgs;
 use Sediment::Transformers::ActorTransformer;
 use Sediment::Transformers::Documents;
 use Sediment::DB::Model::Actor;
-use Sediment::Types::{ActorFacts, ActorList};
+use Sediment::Types::ActorList;
 
 /**
  * The actors Guard counted (the clients of services that name an actor attribute, like the IP
  * addresses of an access log), one table row each: events in all and in the last `days` days,
- * strikes, whether banned. `sort` is `last_seen` (the default), `events`, `strikes` or `recent`
- * (the busiest of the last `days` first). Admins only. get_actor shows one whole.
+ * strikes, whether banned. `filter.sort` is `last_seen` (the default), `events`, `strikes` or
+ * `recent` (the busiest of the last `filter.days` first). Admins only. get_actor shows one whole.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListActorsTool : nexus::mcp::Tool
@@ -33,11 +31,8 @@ public class ListActorsTool : nexus::mcp::Tool
 
     public function handle(nexus::Payload& $payload, ActorsArgs $in) : result<nexus::Response, nexus::Problem>
     {
-        ActorFilter $f = ActorFilter($in->kind, $in->q, $in->sort, $in->days, $in->limit);
-        ActorList $found = try $this->actors->list($f);
-        $ctx = nexus::rest::TransformerContext();
-        $ctx->set<ActorFacts>($of: $found->facts);
-        json::Value $rows = Documents::many<Actor>($this->transformer, $found->actors, $this->network, $ctx);
+        ActorList $found = try $this->actors->list($in->filter);
+        json::Value $rows = Documents::many<Actor>($this->transformer, $found->actors, $this->network, ActorTransformer::listed($found));
         if (Shaped::wantsJson($in->format, $in->fields)) {
             return .ok(Shaped::json(json::object(['actors' => $rows])));
         }

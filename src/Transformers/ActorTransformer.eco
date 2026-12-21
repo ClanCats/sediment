@@ -2,7 +2,7 @@ namespace Sediment::Transformers;
 
 use Sediment::DB::Model::{Actor, ActorDay, ActorMapping, Ban, Strike};
 use Sediment::Services::Service;
-use Sediment::Types::{ActorDetail, ActorFact, ActorFacts, ActorRecord, BanStrikes};
+use Sediment::Types::{ActorDetail, ActorFact, ActorFacts, ActorList, ActorRecord, BanStrikes};
 
 /**
  * An actor as the API shows it: what `Actor` exposes, then what the action found out about it:
@@ -66,6 +66,16 @@ public class ActorTransformer : nexus::rest::Transformer<Actor>, ActorMapping
         $ctx->set<ActorFacts>($of: $facts);
         $ctx->set<ActorRecord>($days: $d->days, $services: $d->services, $bans: $d->bans, $loose: $d->loose);
         $ctx->set<BanStrikes>($of: $d->strikes);
+        return $ctx;
+    }
+
+    /**
+     * What a list of actors hands its transformer: their facts.
+     */
+    public static function listed(const ActorList& $found) : nexus::rest::TransformerContext
+    {
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<ActorFacts>($of: $found->facts);
         return $ctx;
     }
 }

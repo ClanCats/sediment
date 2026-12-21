@@ -2,7 +2,7 @@ namespace Sediment::Actions::Services;
 
 use Sediment::Services::{Directory, Service, StatsService};
 use Sediment::Transformers::ServiceTransformer;
-use Sediment::Types::{Caller, Volume, Volumes};
+use Sediment::Types::{Caller, ServiceList};
 
 /**
  * `GET /v1/services`: the services this user sees, with what they sent and what it takes on
@@ -27,9 +27,7 @@ public class ListServices : nexus::Action
     {
         $c = try $payload->state<Caller>();
         array<Service> $seen = try $this->directory->seenBy($c);
-        map<int64, Volume> $volumes = try $this->stats->volumes();
-        $ctx = nexus::rest::TransformerContext();
-        $ctx->set<Volumes>($of: $volumes);
-        return $this->transformer->createCollectionResponse($payload, $seen, nexus::rest::Meta(), $ctx);
+        ServiceList $found = try $this->stats->listed(mv $seen);
+        return $this->transformer->createCollectionResponse($payload, $found->services, nexus::rest::Meta(), ServiceTransformer::listed($found));
     }
 }

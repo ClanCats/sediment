@@ -2,7 +2,7 @@ namespace Sediment::Transformers;
 
 use Sediment::Query::Render;
 use Sediment::Services::Service;
-use Sediment::Types::{Volume, Volumes};
+use Sediment::Types::{ServiceList, Volume, Volumes};
 
 /**
  * A service as the API shows it: its settings and, when the action read them, what it holds:
@@ -55,5 +55,15 @@ public class ServiceTransformer : nexus::rest::Transformer<Service>
         $item->int('expired_bytes', $v->expired);
         $item->value('ratio', Render::ratio($v->raw, $v->stored));
         $item->value('last_event', Render::moment($v->last));
+    }
+
+    /**
+     * What a list of services hands its transformer: what each holds.
+     */
+    public static function listed(const ServiceList& $found) : nexus::rest::TransformerContext
+    {
+        $ctx = nexus::rest::TransformerContext();
+        $ctx->set<Volumes>($of: $found->volumes);
+        return $ctx;
     }
 }

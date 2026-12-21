@@ -10,10 +10,22 @@ public class ClassSet
     public const int64 $version;
     public const array<Watch> $watches;
 
+    /**
+     * Where each metric's watch is in `watches`, by metric id.
+     */
+    public const map<int64, usize> $index;
+
     public constructor(int64 $version, array<Watch> $watches)
     {
+        map<int64, usize> $index = map<int64, usize>();
+        usize $i = 0;
+        while ($i < $watches->count()) {
+            $index[$watches[$i]->metricId] = $i;
+            $i++;
+        }
         $this->version = $version;
-        $this->watches = $watches;
+        $this->watches = mv $watches;
+        $this->index = mv $index;
     }
 
     /**
@@ -27,5 +39,21 @@ public class ClassSet
             }
         }
         return false;
+    }
+
+    /**
+     * Whether metric `$id` has a watch: it is enabled and compiles.
+     */
+    public const function has(int64 $id) : bool
+    {
+        return $this->index->has($id);
+    }
+
+    /**
+     * Metric `$id`'s watch; only for one that `has` it.
+     */
+    public const function watch(int64 $id) : const Watch&
+    {
+        return $this->watches[$this->index->get($id)];
     }
 }

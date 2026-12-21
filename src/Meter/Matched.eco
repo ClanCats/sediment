@@ -16,14 +16,17 @@ public struct Matched
     public array<MetricMatch> $matches = [];
 
     /**
-     * What metric `$metricId` found; null when it matched nothing.
+     * What metric `$metricId` found, handed over: it is no longer among `matches`. Null when it
+     * matched nothing.
      */
-    public const function of(int64 $metricId) : MetricMatch?
+    public function take(int64 $metricId) : MetricMatch?
     {
-        foreach ($this->matches as const &$m) {
-            if ($m->metricId == $metricId) {
-                return $m;
+        usize $i = 0;
+        while ($i < $this->matches->count()) {
+            if ($this->matches[$i]->metricId == $metricId) {
+                return $this->matches->pluck($i);
             }
+            $i++;
         }
         return null;
     }

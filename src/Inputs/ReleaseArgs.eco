@@ -12,8 +12,7 @@ public struct ReleaseArgs
     public int64 $id;
 
     /**
-     * Why, for whoever reads the ban later.
+     * Why it is released: `note`, for whoever reads the ban later.
      */
-    #[nexus::rule: { trim: true, max: 2000 }]
-    public string $note = '';
+    public BanRelease $release = BanRelease();
 }

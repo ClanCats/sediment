@@ -4,7 +4,7 @@ use Sediment::Catalog::Catalog;
 use Sediment::Codec::{Clock, Event};
 use Sediment::DB::Model::{Metric, MetricCountTable, MetricEpisode, MetricEpisodeRepository, MetricEpisodeTable, MetricHitTable, MetricModel, MetricModelRepository, MetricModelTable, MetricRepository};
 use Sediment::Inputs::{MetricEventsQuery, SeriesQuery};
-use Sediment::Meter::{Forecasts, SeqList, Stored, StoredBlock};
+use Sediment::Meter::{Forecasts, SeqList, SeqRange, Stored, StoredBlock};
 use Sediment::Native::{Decompressor, File};
 use Sediment::Query::{Cursor, Hit, Page, Params, Search};
 use Sediment::Store::Readers;
@@ -23,6 +23,11 @@ public class SeriesService
      */
     public const int64 BUCKETS = 5000;
     public const int64 HIT_ROWS = 2000;
+
+    /**
+     * How many rows of matched events one query reads, the blocks they point at looked up together.
+     */
+    public const int64 BATCH = 50;
 
     private MetricRepository $metrics;
     private MetricEpisodeRepository $episodes;
@@ -99,21 +104,77 @@ public class SeriesService
         }
         $out = Series($m->id, $res, $first, $last);
         $out->service = $in->service;
-        int64 $t = $first;
-        while ($t < $last) {
-            $b = Bucket($t);
-            if ($counted->has($t)) {
-                $b->n = $counted->get($t);
-            }
-            $out->buckets[] = $b;
-            $t = $t + $res->secs();
-        }
+        SeriesService::fill($out, $counted);
         // what it expected, once it learned a rate of what it counts now; a rate that does not
         // read back leaves the counts as they are
         MetricModel? $model = try $this->models->find()->where(MetricModelTable::$metricId == $m->id)->where(MetricModelTable::$generation == $m->generation)->first();
         if ($model != null) {
             MetricModel $learned = guard $model;
             $this->forecasts->fill($learned, $out);
+        }
+        return .ok($out);
+    }
+
+    /**
+     * The last 24 hours of each of `$metrics` by the hour, every service, each as `series`
+     * answers `res=hour&from=24h`: what they all counted in one query, their learned rates in
+     * another. In the order of `$metrics`.
+     */
+    public function recent(const array<Metric>& $metrics) : result<array<Series>, nexus::Problem>
+    {
+        array<Series> $out = arr::room<Series>($metrics->count());
+        if ($metrics->empty()) {
+            return .ok($out);
+        }
+        Resolution $res = Resolution::hour;
+        int64 $to = Clock::now() / 1000000000;
+        int64 $first = $res->floor($to - 86400);
+        int64 $last = $res->floor($to - 1) + $res->secs();
+        array<int64> $ids = arr::room<int64>($metrics->count());
+        foreach ($metrics as const &$m) {
+            $ids[] = $m->id;
+        }
+        hydrahon::Term<int64?> $total = hydrahon::fn::sum(MetricCountTable::$n);
+        hydrahon::Select $sel = hydrahon::Select(from: MetricCountTable());
+        $sel->fields([MetricCountTable::$metricId, MetricCountTable::$bucket, $total->named('total')]);
+        $sel->where(MetricCountTable::$metricId in $ids);
+        $sel->where(MetricCountTable::$res == ($res->value() as int64));
+        $sel->where(MetricCountTable::$bucket >= $first);
+        $sel->where(MetricCountTable::$bucket < $last);
+        $sel->group([MetricCountTable::$metricId, MetricCountTable::$bucket]);
+        carbon::Cursor $c = try $this->metrics->connection()->query($sel);
+        // by metric, then bucket start
+        map<int64, map<int64, int64>> $counted = map<int64, map<int64, int64>>();
+        while (true) {
+            bool $row = try $c->step();
+            if (!$row) {
+                break;
+            }
+            int64 $metric = $c->int(0) ?? 0;
+            if (!$counted->has($metric)) {
+                $counted[$metric] = map<int64, int64>();
+            }
+            $counted->at($metric)[$c->int(1) ?? 0] = $c->int(2) ?? 0;
+        }
+        array<MetricModel> $found = try $this->models->find()->where(MetricModelTable::$metricId in $ids)->get();
+        map<int64, MetricModel> $learned = map<int64, MetricModel>();
+        foreach ($found as const &$x) {
+            $learned[$x->metricId] = $x;
+        }
+        map<int64, int64> $nothing = map<int64, int64>();
+        foreach ($metrics as const &$m) {
+            $s = Series($m->id, $res, $first, $last);
+            if ($counted->has($m->id)) {
+                SeriesService::fill($s, $counted->at($m->id));
+            } else {
+                SeriesService::fill($s, $nothing);
+            }
+            // a rate of what it counts now only, as `series` reads it
+            if ($learned->has($m->id) && $learned->get($m->id)->generation == $m->generation) {
+                MetricModel $model = $learned->get($m->id);
+                $this->forecasts->fill($model, $s);
+            }
+            $out[] = mv $s;
         }
         return .ok($out);
     }
@@ -148,12 +209,16 @@ public class SeriesService
         }
         usize $limit = $in->limit as usize;
         array<Hit> $hits = [];
+        // the times of the `$limit + 1` newest hits so far: once it holds that many, a row older
+        // than its least can change neither the page nor whether a next one follows
+        $newest = Newest($limit + 1);
         $page = Page();
         int64 $ticket = $this->readers->enter();
         map<string, File> $files = map<string, File>();
         $zstd = Decompressor();
         int64 $read = 0;
-        int64 $offset = 0;
+        // where the last batch of rows ended, by (max_t, first_seq, service_id) falling
+        HitRow? $past = null;
         bool $done = false;
         while (!$done) {
             hydrahon::Select $sel = hydrahon::Select(from: MetricHitTable());
@@ -164,53 +229,59 @@ public class SeriesService
             if ($after != null) {
                 $sel->where(MetricHitTable::$minT <= (($after?->t) ?? 0));
             }
-            $sel->order([MetricHitTable::$maxT->desc(), MetricHitTable::$firstSeq->desc()]);
-            $sel->limit(50);
-            $sel->offset($offset as uint64);
-            carbon::Cursor $rows = guard $this->metrics->connection()->query($sel) else ($e) {
+            if ($past != null) {
+                HitRow $k = guard $past;
+                $sel->where(MetricHitTable::$maxT < $k->maxT || (MetricHitTable::$maxT == $k->maxT && (MetricHitTable::$firstSeq < ($k->firstSeq as int64) || (MetricHitTable::$firstSeq == ($k->firstSeq as int64) && MetricHitTable::$serviceId < $k->service))));
+            }
+            $sel->order([MetricHitTable::$maxT->desc(), MetricHitTable::$firstSeq->desc(), MetricHitTable::$serviceId->desc()]);
+            $sel->limit(SeriesService::BATCH as uint64);
+            array<HitRow> $batch = guard SeriesService::rows($this->metrics->connection(), $sel) else ($e) {
                 $this->readers->leave($ticket);
                 return .error(.unavailable("the matched events could not be read: {$e}"));
             };
-            int64 $got = 0;
-            while (true) {
-                bool $row = guard $rows->step() else ($e) {
-                    $this->readers->leave($ticket);
-                    return .error(.unavailable("the matched events could not be read: {$e}"));
-                };
-                if (!$row) {
-                    break;
+            // the blocks of every row the caller may read, in one query for the batch
+            array<SeqRange> $ranges = arr::room<SeqRange>($batch->count());
+            foreach ($batch as const &$r) {
+                if ($c->sees($r->service)) {
+                    $ranges[] = SeqRange($r->service, $r->firstSeq, $r->lastSeq);
                 }
+            }
+            array<StoredBlock> $blocks = guard Stored::holding($this->catalog, $ranges) else ($e) {
+                $this->readers->leave($ticket);
+                return .error(nexus::Problem::from($e));
+            };
+            int64 $got = 0;
+            foreach ($batch as const &$r) {
                 $got++;
                 $read++;
-                int64 $service = $rows->int(0) ?? 0;
-                uint64 $firstSeq = ($rows->int(1) ?? 0) as uint64;
-                uint64 $lastSeq = ($rows->int(2) ?? 0) as uint64;
-                int64 $maxT = $rows->int(3) ?? 0;
                 // every later row is older still: once the page is full and this row cannot hold a
                 // newer event than its last, the page is done
-                if ($hits->count() >= $limit) {
-                    SeriesService::order($hits);
-                    if ($maxT < $hits[$limit - 1]->event->t) {
-                        $done = true;
-                        break;
-                    }
+                if ($newest->full() && $r->maxT < $newest->least()) {
+                    $done = true;
+                    break;
                 }
-                if (!$c->sees($service)) {
+                if (!$c->sees($r->service)) {
                     continue;
                 }
-                hydrahon::Bytes $packed = $rows->bytes(4) ?? hydrahon::Bytes('');
                 array<uint64> $none = [];
-                array<uint64> $seqs = SeqList::unpack($packed->data, $firstSeq - 1) ?? $none;
-                try $this->pick($service, $firstSeq, $lastSeq, $seqs, $from, $to, $after, $files, $zstd, $hits, $page);
+                array<uint64> $seqs = SeqList::unpack($r->seqs->data, $r->firstSeq - 1) ?? $none;
+                usize $had = $hits->count();
+                $this->pick($r, $blocks, $seqs, $from, $to, $after, $files, $zstd, $hits, $page);
+                while ($had < $hits->count()) {
+                    $newest->add($hits[$had]->event->t);
+                    $had++;
+                }
             }
-            if ($got < 50 || $read >= SeriesService::HIT_ROWS) {
-                if ($read >= SeriesService::HIT_ROWS && $got == 50) {
+            if ($got < SeriesService::BATCH || $read >= SeriesService::HIT_ROWS) {
+                if ($read >= SeriesService::HIT_ROWS && $got == SeriesService::BATCH) {
                     $page->partial = true;
                     $page->reason = 'it read the most matched blocks a page reads';
                 }
                 $done = true;
             }
-            $offset = $offset + 50;
+            if (!$batch->empty()) {
+                $past = $batch[$batch->count() - 1];
+            }
         }
         $this->readers->leave($ticket);
         SeriesService::order($hits);
@@ -238,15 +309,33 @@ public class SeriesService
         return .ok($out);
     }
 
-    // the events of service `$service` with sequence numbers `$seqs` (from `$from` to `$to`),
-    // read from the blocks holding them, those in the window and before `$after` onto `$hits`
-    private function pick(int64 $service, uint64 $firstSeq, uint64 $lastSeq, const array<uint64>& $seqs, int64 $from, int64 $to, Cursor? $after, map<string, File>& $files, Decompressor $zstd, array<Hit>& $hits, Page& $page) : status<nexus::Problem>
+    // the rows of matched blocks `$sel` reads
+    private static function rows(carbon::Connection $db, const hydrahon::Select& $sel) : result<array<HitRow>, carbon::Error>
+    {
+        array<HitRow> $out = [];
+        carbon::Cursor $rows = try $db->query($sel);
+        while (true) {
+            bool $row = try $rows->step();
+            if (!$row) {
+                break;
+            }
+            $out[] = HitRow($rows->int(0) ?? 0, ($rows->int(1) ?? 0) as uint64, ($rows->int(2) ?? 0) as uint64, $rows->int(3) ?? 0, $rows->bytes(4) ?? hydrahon::Bytes(''));
+        }
+        return .ok($out);
+    }
+
+    // the events of row `$r` with sequence numbers `$seqs`, read from those of `$blocks` holding
+    // them, the ones in the window and before `$after` onto `$hits`
+    private function pick(const HitRow& $r, const array<StoredBlock>& $blocks, const array<uint64>& $seqs, int64 $from, int64 $to, Cursor? $after, map<string, File>& $files, Decompressor $zstd, array<Hit>& $hits, Page& $page) : void
     {
         if ($seqs->empty()) {
-            return .ok;
+            return;
         }
-        array<StoredBlock> $blocks = try Stored::holding($this->catalog, $service, $firstSeq, $lastSeq);
+        int64 $service = $r->service;
         foreach ($blocks as const &$b) {
+            if ($b->service != $service || $b->lastSeq < $r->firstSeq || $b->firstSeq > $r->lastSeq) {
+                continue;
+            }
             $page->opened = $page->opened + 1;
             array<Event> $events = guard Stored::events($b, $files, $zstd) else ($e) {
                 $page->errors[] = "{$e}";
@@ -273,12 +362,27 @@ public class SeriesService
                 $hits[] = Hit($service, $e->detach());
             }
         }
-        return .ok;
     }
 
     private static function order(array<Hit>& $hits) : void
     {
         Search::order($hits, true);
+    }
+
+    // every bucket of `$s`, from `$counted` (bucket start to count), the empty ones as 0
+    private static function fill(Series& $s, const map<int64, int64>& $counted) : void
+    {
+        int64 $step = $s->res->secs();
+        $s->buckets = arr::room<Bucket>((($s->to - $s->from) / $step) as usize);
+        int64 $t = $s->from;
+        while ($t < $s->to) {
+            $b = Bucket($t);
+            if ($counted->has($t)) {
+                $b->n = $counted->get($t);
+            }
+            $s->buckets[] = $b;
+            $t = $t + $step;
+        }
     }
 
     // field `$field`'s time `$text` in unix seconds, `$otherwise` when it is empty
@@ -291,5 +395,86 @@ public class SeriesService
             return .error(.invalid([nexus::FieldError($field, 'time', "'{$text}' is no time: RFC 3339, a unix number or an age like 24h")]));
         };
         return .ok($ns / 1000000000);
+    }
+}
+
+/**
+ * One row of `metric_hits` as a page of matched events reads it: the block range of one service,
+ * the time of its newest matched event, and the matched sequence numbers packed.
+ */
+internal struct HitRow
+{
+    public int64 $service;
+    public uint64 $firstSeq;
+    public uint64 $lastSeq;
+    public int64 $maxT;
+    public hydrahon::Bytes $seqs;
+}
+
+/**
+ * The times of the `k` newest hits seen so far, as a heap whose least is the k-th newest: a page
+ * of `k` is full once it holds `k`, and a row older than the least cannot reach into it.
+ */
+internal struct Newest
+{
+    public usize $k;
+    public array<int64> $heap = [];
+
+    public const function full() : bool
+    {
+        return $this->k > 0 && $this->heap->count() >= $this->k;
+    }
+
+    public const function least() : int64
+    {
+        return $this->heap[0];
+    }
+
+    public function add(int64 $t) : void
+    {
+        if ($this->k == 0) {
+            return;
+        }
+        if ($this->heap->count() < $this->k) {
+            // up from the bottom while it is less than its parent
+            usize $i = $this->heap->count();
+            $this->heap[] = $t;
+            while ($i > 0) {
+                usize $up = ($i - 1) / 2;
+                if ($this->heap[$up] <= $this->heap[$i]) {
+                    break;
+                }
+                int64 $was = $this->heap[$up];
+                $this->heap[$up] = $this->heap[$i];
+                $this->heap[$i] = $was;
+                $i = $up;
+            }
+            return;
+        }
+        if ($t <= $this->heap[0]) {
+            return;
+        }
+        // the least goes; down from the top while a child is less
+        $this->heap[0] = $t;
+        usize $i = 0;
+        usize $n = $this->heap->count();
+        while (true) {
+            usize $least = $i;
+            usize $l = 2 * $i + 1;
+            usize $r = $l + 1;
+            if ($l < $n && $this->heap[$l] < $this->heap[$least]) {
+                $least = $l;
+            }
+            if ($r < $n && $this->heap[$r] < $this->heap[$least]) {
+                $least = $r;
+            }
+            if ($least == $i) {
+                break;
+            }
+            int64 $was = $this->heap[$least];
+            $this->heap[$least] = $this->heap[$i];
+            $this->heap[$i] = $was;
+            $i = $least;
+        }
     }
 }

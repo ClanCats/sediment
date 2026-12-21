@@ -2,7 +2,6 @@ namespace Sediment::Actions::Metrics;
 
 use Sediment::DB::Model::Metric;
 use Sediment::Inputs::NewMetric;
-use Sediment::Meter::Scores;
 use Sediment::Services::MetricService;
 use Sediment::Transformers::MetricTransformer;
 
@@ -15,20 +14,17 @@ use Sediment::Transformers::MetricTransformer;
 public class CreateMetric : nexus::Action
 {
     private MetricService $metrics;
-    private Scores $scores;
     private MetricTransformer $transformer;
 
-    public constructor(MetricService $metrics, Scores $scores, MetricTransformer $transformer)
+    public constructor(MetricService $metrics, MetricTransformer $transformer)
     {
         $this->transformer = $transformer;
-        $this->scores = $scores;
         $this->metrics = $metrics;
     }
 
     public function handle(nexus::Payload& $payload, nexus::Body<NewMetric> $in) : result<nexus::Response, nexus::Problem>
     {
         Metric $m = try $this->metrics->create($in->value);
-        array<Metric> $one = [$m];
-        return $this->transformer->createResponse($payload, $m, ListMetrics::scored($this->scores, $one), status: 201);
+        return $this->transformer->createResponse($payload, $m, status: 201);
     }
 }

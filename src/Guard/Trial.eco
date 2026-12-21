@@ -5,7 +5,7 @@ use Sediment::DB::Model::Rule;
 use Sediment::Query::{Budget, Hit, Query, Search};
 use Sediment::Services::{Directory, Service};
 use Sediment::Types::TrialResult;
-use Sediment::Expr::Fields;
+use Sediment::Expr::{Docs, Fields};
 
 /**
  * One service a trial reads: its name and the attribute that names its actors.
@@ -59,7 +59,7 @@ public struct Trial
         if ($ids->empty()) {
             return .error(.invalid([nexus::FieldError('services', 'actors', "no service names actors of kind {$rule->kind}: give one an actor_attr first")]));
         }
-        array<AllowedEntry> $allowed = $allow->of($rule->kind);
+        AllowedKind $allowed = $allow->of($rule->kind);
         int64 $now = Clock::now();
         Query $q = Query();
         $q->services = $ids;
@@ -78,7 +78,9 @@ public struct Trial
                 if ($w->id != $h->service) {
                     continue;
                 }
-                string $raw = guard Fields::get($h->event, $w->name, $w->attr) else {
+                // the event's JSON attributes, parsed once for the actor and the rule
+                Docs $docs = Docs();
+                string $raw = guard Fields::get($h->event, $docs, $w->name, $w->attr) else {
                     return true;
                 };
                 string $value = guard Actors::normal($kind, $raw) else {
@@ -89,7 +91,7 @@ public struct Trial
                     $found->allowed = $found->allowed + 1;
                     return true;
                 }
-                Verdict? $s = $judge->see($c, $w->name, $w->attr, $kind, $value, $h->event);
+                Verdict? $s = $judge->see($c, $w->name, $w->attr, $kind, $value, $h->event, $docs);
                 if ($s != null) {
                     Verdict $made = guard $s;
                     $found->strikes[] = mv $made;
