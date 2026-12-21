@@ -1,65 +1,30 @@
 namespace Sediment::Commands;
 
-use std::io;
-use Sediment::Services::{Directory, Service, Users};
+use Sediment::Catalog::Catalog;
 use Sediment::DB::Model::User;
-use Sediment::Types::Role;
+use Sediment::Inputs::UserAdd;
+use Sediment::Services::Users;
 
 /**
- * `user:create`: add someone who reads logs, as an admin or as a reader limited to some services.
+ * Adds someone who reads logs: an admin, or a reader of every service or only of the `--scope`
+ * ones. The same rules as the admin API: a service that does not exist is refused, never made.
  */
-public class UserCreate : nexus::Command
+public class UserCreate : nexus::Cli
 {
-    public const function name() : string
+    private Users $users;
+    private Catalog $catalog;
+
+    public constructor(Users $users, Catalog $catalog)
     {
-        return 'user:create';
+        $this->users = $users;
+        $this->catalog = $catalog;
     }
 
-    public const function summary() : string
+    public function handle(nexus::Payload& $payload, command::CLIContext& $out, UserAdd $in) : status<nexus::Problem>
     {
-        return 'add a user: an admin, or a reader of every service or only of --scope ones';
-    }
-
-    public const function options() : array<nexus::CommandOption>
-    {
-        array<nexus::CommandOption> $out = [];
-        $out[] = nexus::CommandOption(value: 'email', '<email>', 'what they sign in with');
-        $out[] = nexus::CommandOption(value: 'password', '<password>', '10 to 200 bytes');
-        $out[] = nexus::CommandOption(flag: 'admin', 'manages users, services and retention, and sees everything');
-        $out[] = nexus::CommandOption(list: 'scope', '<service>', 'limit a reader to this service (repeat for more)');
-        return $out;
-    }
-
-    public function run(nexus::Invocation& $in) : int32
-    {
-        $kernel = guard $in->kernel() else {
-            return 1;
-        };
-        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
-            return 1;
-        }
-        nexus::Payload $payload = $kernel->background('command', 'user:create');
-        Role $role = Role::reader;
-        if ($in->flag('admin')) {
-            $role = Role::admin;
-        }
-        array<int64> $services = [];
-        Directory $directory = $payload->get<Directory>();
-        foreach ($in->list('scope') as const &$name) {
-            // like the admin API: a typo must not make a service
-            $s = guard $directory->named($name) else {
-                nexus::Kernel::finish($payload);
-                io::eprintln("there is no service {$name}");
-                return 1;
-            };
-            $services[] = $s->id;
-        }
-        result<User, nexus::Problem> $made = $payload->get<Users>()->create($in->value('email'), $in->value('password'), $role, $services);
-        nexus::Kernel::finish($payload);
-        User $u = guard $made else ($p) {
-            return nexus::Console::report($in->out, $p, $in->mode);
-        };
-        io::println("user {$u->id}: {$u->email} ({$u->role})");
-        return 0;
+        try intact($this->catalog);
+        User $u = try $this->users->add($in->user());
+        $out->line("user {$u->id}: {$u->email} ({$u->role})");
+        return .ok;
     }
 }

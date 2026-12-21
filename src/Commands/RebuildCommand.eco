@@ -1,75 +1,49 @@
 namespace Sediment::Commands;
 
 use std::fs;
-use std::io;
 use Sediment::Catalog::Catalog;
 use Sediment::Config::SedimentConfig;
 use Sediment::Native::Lock;
 use Sediment::Pipeline::{Rebuild, Rebuilt};
 
 /**
- * `rebuild-catalog`: makes the catalog again from the segment files' own headers, in a new file
- * put in place of the old one (kept as `catalog.broken-<ns>.sqlite`). Users, services, tokens and
- * statistics come from the old catalog where it still reads, else from the snapshot, and service
- * names also from the sidecars beside the segments. Works when the catalog does not open at all.
- * The server must be stopped (the data folder's lock says so); `serve` does the same by itself
- * when it finds the catalog damaged or behind. Events in the journal that the rebuilt catalog does
- * not have are published again at the next start.
+ * Makes the catalog again from the segment files' own headers, in a new file put in place of the
+ * old one (kept as `catalog.broken-<ns>.sqlite`). Services and statistics come from the old
+ * catalog where it still reads, else from the snapshot, and service names also from the sidecars
+ * beside the segments. Works when the catalog does not open at all. The server must be stopped
+ * (the data folder's lock says so); `serve` does the same by itself when it finds the catalog
+ * damaged or behind. Events in the journal that the rebuilt catalog does not have are published
+ * again at the next start.
  */
-public class RebuildCommand : nexus::Command
+public class RebuildCommand : nexus::Cli
 {
-    public const function name() : string
+    private Catalog $catalog;
+    private SedimentConfig $config;
+
+    public constructor(Catalog $catalog, SedimentConfig $config)
     {
-        return 'rebuild-catalog';
+        $this->catalog = $catalog;
+        $this->config = $config;
     }
 
-    public const function summary() : string
+    public function handle(nexus::Payload& $payload, command::CLIContext& $out) : status<nexus::Problem>
     {
-        return 'make the catalog again from the segment files (server stopped)';
-    }
-
-    public const function options() : array<nexus::CommandOption>
-    {
-        return [];
-    }
-
-    public function run(nexus::Invocation& $in) : int32
-    {
-        $kernel = guard $in->kernel() else {
-            return 1;
-        };
-        SedimentConfig $config = $kernel->services->get<SedimentConfig>();
-        $data = fs::path($config->data);
+        $data = fs::path($this->config->data);
         $lock = guard Lock::take($data / 'LOCK') else {
-            io::eprintln('the server is running on this data folder: stop it first');
-            return 1;
+            return .error(.conflict('the server is running on this data folder: stop it first'));
         };
         // the old file is moved aside: no connection may still point at it
-        $kernel->services->get<Catalog>()->close();
-        Rebuilt $done = guard Rebuild::run($data, $config->threads()) else ($e) {
-            io::eprintln("the catalog was not rebuilt: {$e}");
-            return 1;
+        $this->catalog->close();
+        Rebuilt $done = guard Rebuild::run($data, $this->config->threads()) else ($e) {
+            return .error(failed("the catalog was not rebuilt: {$e}"));
         };
         foreach ($done->problems as const &$p) {
-            io::eprintln($p);
+            $out->printError($p);
         }
-        io::println("{$done->segments} segments, {$done->blocks} blocks found");
+        $out->line("{$done->segments} segments, {$done->blocks} blocks found");
         if (!$done->setAside->empty()) {
-            io::println("the catalog it replaced is at {$done->setAside}");
+            $out->line("the catalog it replaced is at {$done->setAside}");
         }
-        return 0;
+        return .ok;
     }
-}
-
-/**
- * Whether the catalog did not open, said on stderr with what to do: commands other than
- * `rebuild-catalog` must not run on the empty stand-in.
- */
-internal function damaged(const Catalog& $catalog) : bool
-{
-    if ($catalog->broken()->empty()) {
-        return false;
-    }
-    io::eprintln("the catalog is damaged ({$catalog->broken()}): run `sediment rebuild-catalog`");
-    return true;
 }

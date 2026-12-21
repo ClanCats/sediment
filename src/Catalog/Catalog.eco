@@ -362,6 +362,45 @@ public class Catalog
     }
 
     /**
+     * Every published block with its segment, in file order: id, path, offset, length, events,
+     * first and last seq, and the segment's state. What `check` reads back.
+     */
+    public function publishedBlocks() : result<sqlite::Statement, CatalogError>
+    {
+        array<sqlite::Value> $none = [];
+        return $this->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none);
+    }
+
+    /**
+     * Service `$service`'s blocks in order of arrival: path, offset, length. What `bench` reads.
+     */
+    public function serviceBlocks(int64 $service) : result<sqlite::Statement, CatalogError>
+    {
+        array<sqlite::Value> $by = [.int($service)];
+        return $this->select('SELECT s.path, b.offset, b.length FROM blocks b JOIN segments s ON s.id = b.segment_id WHERE b.service_id = ? ORDER BY b.first_seq', $by);
+    }
+
+    /**
+     * How many segments are marked damaged.
+     */
+    public function damagedSegments() : result<int64, CatalogError>
+    {
+        array<sqlite::Value> $none = [];
+        int64? $n = try $this->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none);
+        return .ok($n ?? 0);
+    }
+
+    /**
+     * Whether segment `$path` still holds published blocks (open or sealed).
+     */
+    public function holdsSegment(const string& $path) : result<bool, CatalogError>
+    {
+        array<sqlite::Value> $args = [.text($path)];
+        int64? $n = try $this->scalar('SELECT COUNT(*) FROM segments WHERE path = ? AND state IN (\'open\', \'sealed\')', $args);
+        return .ok(($n ?? 0) > 0);
+    }
+
+    /**
      * `$sql` prepared with `$args` bound, ready to step on this thread.
      */
     public function select(const string& $sql, const array<sqlite::Value>& $args) : result<sqlite::Statement, CatalogError>

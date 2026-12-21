@@ -5,6 +5,8 @@ use Sediment::DB::Model::{User, UserRepository, UserServiceRepository};
 use Sediment::Services::{Directory, TokenService, Users};
 use Sediment::Transformers::UserTransformer;
 use container::Container;
+use Sediment::Commands::UserCreate;
+use Sediment::Catalog::Catalog;
 
 /**
  * The people who read logs: admins manage them.
@@ -25,5 +27,11 @@ public class UsersProvider : nexus::Provider
             ->route([.patch], '/v1/admin/users/{id}');
         $app->bindAction<DeleteUser>((Container $c) => DeleteUser($c->get<Users>()))
             ->route([.delete], '/v1/admin/users/{id}');
+    }
+
+    public function commands(nexus::Commands& $cmds) : void
+    {
+        $cmds->bindCommand<UserCreate>((Container $c) => UserCreate($c->get<Users>(), $c->get<Catalog>()))
+            ->name('user:create');
     }
 }

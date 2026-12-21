@@ -12,6 +12,8 @@ use Sediment::Services::Directory;
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
 use Sediment::Tail::TailFeed;
+use Sediment::Commands::{BackupCommand, BenchCommand, CheckCommand, RebuildCommand, RestoreCommand};
+use container::Container;
 
 /**
  * sediment as an extension: it opens the catalog in the data folder, builds what the whole app
@@ -115,12 +117,16 @@ public class App : nexus::Extension
     public function commands(nexus::Commands& $cmds) : void
     {
         nexus::App::commands($cmds, $this->providers());
-        $cmds->add(Sediment::Commands::UserCreate());
-        $cmds->add(Sediment::Commands::TokenCreate());
-        $cmds->add(Sediment::Commands::CheckCommand());
-        $cmds->add(Sediment::Commands::RebuildCommand());
-        $cmds->add(Sediment::Commands::BenchCommand());
-        $cmds->add(Sediment::Commands::BackupCommand());
-        $cmds->add(Sediment::Commands::RestoreCommand());
+        // the data folder as a whole
+        $cmds->bindCommand<CheckCommand>((Container $c) => CheckCommand($c->get<Catalog>(), $c->get<SedimentConfig>()))
+            ->name('check');
+        $cmds->bindCommand<RebuildCommand>((Container $c) => RebuildCommand($c->get<Catalog>(), $c->get<SedimentConfig>()))
+            ->name('rebuild-catalog');
+        $cmds->bindCommand<BenchCommand>((Container $c) => BenchCommand($c->get<Catalog>(), $c->get<Directory>()))
+            ->name('bench');
+        $cmds->bindCommand<BackupCommand>((Container $c) => BackupCommand($c->get<Catalog>(), $c->get<SedimentConfig>(), $c->get<nexus::carbon::DatabaseConfig>()))
+            ->name('backup');
+        // never boots the app: it fills a data folder no server has opened yet
+        $cmds->add(RestoreCommand());
     }
 }

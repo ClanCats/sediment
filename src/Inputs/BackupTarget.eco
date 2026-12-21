@@ -1,0 +1,15 @@
+namespace Sediment::Inputs;
+
+/**
+ * Where `backup` writes.
+ */
+#[nexus::input]
+public struct BackupTarget
+{
+    /**
+     * The new or empty folder to back up into.
+     */
+    #[nexus::positional]
+    #[nexus::rule: { notBlank: true }]
+    public string $dir;
+}

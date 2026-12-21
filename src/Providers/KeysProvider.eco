@@ -1,10 +1,13 @@
 namespace Sediment::Providers;
 
 use Sediment::Actions::Admin::{CreateKey, ListKeys, RevokeKey};
-use Sediment::Services::{Directory, Keys, TokenService};
+use Sediment::Services::{Directory, Keys, TokenService, Users};
 use Sediment::Tools::{CreateIngestTokenTool, ListIngestTokensTool, RevokeIngestTokenTool};
 use Sediment::Transformers::{IssuedTokenTransformer, TokenTransformer};
 use container::Container;
+use Sediment::Commands::TokenCreate;
+use Sediment::Catalog::Catalog;
+use Sediment::Services::BlocklistTokens;
 
 /**
  * Ingest tokens, the keys producers send with: admins make, list and revoke them, in the API and
@@ -28,5 +31,11 @@ public class KeysProvider : nexus::Provider
             ->offer('create_ingest_token', title: 'Create an ingest token', destructive: false);
         $app->bindTool<RevokeIngestTokenTool>((Container $c) => RevokeIngestTokenTool($c->get<Keys>(), $c->get<Directory>()))
             ->offer('revoke_ingest_token', title: 'Revoke an ingest token', destructive: true, idempotent: true);
+    }
+
+    public function commands(nexus::Commands& $cmds) : void
+    {
+        $cmds->bindCommand<TokenCreate>((Container $c) => TokenCreate($c->get<Keys>(), $c->get<Users>(), $c->get<BlocklistTokens>(), $c->get<Catalog>()))
+            ->name('token:create');
     }
 }

@@ -1,54 +1,46 @@
 namespace Sediment::Commands;
 
 use std::fs;
-use std::io;
 use Sediment::Catalog::Catalog;
+use Sediment::Config::SedimentConfig;
 use Sediment::Native::{Decompressor, File};
 use Sediment::Store::Blocks;
 
 /**
- * `check`: reads every published block back (checksums, decompression, decoding) and compares it
- * with the catalog. Safe beside a running server: it only reads what is published. Exits 1 when
- * anything is wrong.
+ * Reads every published block back (checksums, decompression, decoding) and compares it with the
+ * catalog. Safe beside a running server: it only reads what is published. Exits 1 when anything
+ * is wrong.
  */
-public class CheckCommand : nexus::Command
+public class CheckCommand : nexus::Cli
 {
-    public const function name() : string
+    private Catalog $catalog;
+    private SedimentConfig $config;
+
+    public constructor(Catalog $catalog, SedimentConfig $config)
     {
-        return 'check';
+        $this->catalog = $catalog;
+        $this->config = $config;
     }
 
-    public const function summary() : string
+    public function handle(nexus::Payload& $payload, command::CLIContext& $out) : status<nexus::Problem>
     {
-        return 'read every published block back and compare it with the catalog';
-    }
-
-    public const function options() : array<nexus::CommandOption>
-    {
-        return [];
-    }
-
-    public function run(nexus::Invocation& $in) : int32
-    {
-        $kernel = guard $in->kernel() else {
-            return 1;
-        };
-        if (damaged($kernel->services->get<Sediment::Catalog::Catalog>())) {
-            return 1;
+        try intact($this->catalog);
+        fs::path $file = fs::path($this->config->data) / Catalog::FILE;
+        int64 $problems = CheckCommand::verify($this->catalog, $file, $out);
+        if ($problems > 0) {
+            return .error(failed("{$problems} problem(s)"));
         }
-        fs::path $file = fs::path($kernel->services->get<Sediment::Config::SedimentConfig>()->data) / Catalog::FILE;
-        return CheckCommand::verify($kernel->services->get<Catalog>(), $file);
+        return .ok;
     }
 
     /**
      * Reads every block `$catalog` (the one at `$file`) publishes back and compares it with its
-     * row, printing each problem; 0 when there is none, else 1. `restore` checks with it too.
+     * row, printing each problem on `$out`; how many there were. `restore` checks with it too.
      */
-    public static function verify(Catalog $catalog, const fs::path& $file) : int32
+    public static function verify(Catalog $catalog, const fs::path& $file, command::CLIContext& $out) : int64
     {
-        array<sqlite::Value> $none = [];
-        $st = guard $catalog->select('SELECT b.id, s.path, b.offset, b.length, b.count, b.first_seq, b.last_seq, s.state FROM blocks b JOIN segments s ON s.id = b.segment_id ORDER BY s.id, b.offset', $none) else ($e) {
-            io::eprintln("the catalog failed: {$e}");
+        $st = guard $catalog->publishedBlocks() else ($e) {
+            $out->printError("the catalog failed: {$e}");
             return 1;
         };
         int64 $blocks = 0;
@@ -62,7 +54,7 @@ public class CheckCommand : nexus::Command
         while (true) {
             // a catalog that fails mid-scan must not end in "0 problems"
             bool $row = guard Catalog::next($st) else ($e) {
-                io::eprintln("the catalog failed after {$blocks} blocks: {$e}");
+                $out->printError("the catalog failed after {$blocks} blocks: {$e}");
                 return 1;
             };
             if (!$row) {
@@ -86,7 +78,7 @@ public class CheckCommand : nexus::Command
                     $retired++;
                     continue;
                 }
-                io::eprintln("block {$id}: {$path} is missing");
+                $out->printError("block {$id}: {$path} is missing");
                 $problems++;
                 continue;
             };
@@ -94,38 +86,34 @@ public class CheckCommand : nexus::Command
             match (Blocks::events($f, $st->int(2) ?? 0, $st->int(3) ?? 0, $zstd)) {
                 .ok($evs) => {
                     if ($evs->count() as int64 != $count) {
-                        io::eprintln("block {$id}: {$evs->count()} events, the catalog says {$count}");
+                        $out->printError("block {$id}: {$evs->count()} events, the catalog says {$count}");
                         $problems++;
                     } else if (!$evs->empty() && ($evs[0]->seq as int64 != ($st->int(5) ?? 0) || $evs[$evs->count() - 1]->seq as int64 != ($st->int(6) ?? 0))) {
-                        io::eprintln("block {$id}: its seqs differ from the catalog's");
+                        $out->printError("block {$id}: its seqs differ from the catalog's");
                         $problems++;
                     }
                     $events = $events + ($evs->count() as int64);
                 },
                 .error($why) => {
-                    io::eprintln("{$why}");
+                    $out->printError("{$why}");
                     $problems++;
                 },
             };
             $blocks++;
         }
-        int64? $counted = guard $catalog->scalar('SELECT COUNT(*) FROM segments WHERE state = \'damaged\'', $none) else ($e) {
-            io::eprintln("the catalog failed: {$e}");
+        int64 $damaged = guard $catalog->damagedSegments() else ($e) {
+            $out->printError("the catalog failed: {$e}");
             return 1;
         };
-        int64 $damaged = $counted ?? 0;
         if ($damaged > 0) {
-            io::eprintln("{$damaged} segment(s) are marked damaged: restore them from a backup");
+            $out->printError("{$damaged} segment(s) are marked damaged: restore them from a backup");
             $problems = $problems + $damaged;
         }
         if ($retired > 0) {
-            io::println("{$retired} block(s) were retired while the check ran and are left out");
+            $out->line("{$retired} block(s) were retired while the check ran and are left out");
         }
-        io::println("{$blocks} blocks, {$events} events checked, {$problems} problem(s)");
-        if ($problems > 0) {
-            return 1;
-        }
-        return 0;
+        $out->line("{$blocks} blocks, {$events} events checked, {$problems} problem(s)");
+        return $problems;
     }
 
     /**
@@ -137,9 +125,8 @@ public class CheckCommand : nexus::Command
         $now = guard Catalog::open($file) else {
             return false;
         };
-        array<sqlite::Value> $args = [.text($path)];
-        int64? $held = $now->scalar('SELECT COUNT(*) FROM segments WHERE path = ? AND state IN (\'open\', \'sealed\')', $args)->or(null);
+        bool $held = $now->holdsSegment($path)->or(true);
         $now->close();
-        return ($held ?? 1) == 0;
+        return !$held;
     }
 }

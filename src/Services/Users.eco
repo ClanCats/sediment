@@ -273,6 +273,18 @@ public class Users
         return .ok($t->text());
     }
 
+    /**
+     * A new personal token for the user signing in as `$email`, named `$name`; its text.
+     */
+    public function tokenFor(const string& $email, const string& $name) : result<string, nexus::Problem>
+    {
+        User? $found = try $this->byEmail($email);
+        User $u = guard $found else {
+            return .error(.notFound("user {$email}"));
+        };
+        return $this->token($u->id, $name);
+    }
+
     // the ids of the services named `$names`
     private function ids(const array<string>& $names) : result<array<int64>, nexus::Problem>
     {

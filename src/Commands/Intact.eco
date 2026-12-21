@@ -1,0 +1,23 @@
+namespace Sediment::Commands;
+
+use Sediment::Catalog::Catalog;
+
+/**
+ * Refused when the catalog did not open, with what to do: commands other than `rebuild-catalog`
+ * must not run on the empty stand-in.
+ */
+internal function intact(const Catalog& $catalog) : status<nexus::Problem>
+{
+    if ($catalog->broken()->empty()) {
+        return .ok;
+    }
+    return .error(.unavailable("the catalog is damaged ({$catalog->broken()}): run `sediment rebuild-catalog`"));
+}
+
+/**
+ * A command's work that found something wrong, said as `failed: <what>`.
+ */
+internal function failed(const string& $what) : nexus::Problem
+{
+    return .custom(nexus::ProblemDetail('about:blank', 409, 'failed', $what));
+}

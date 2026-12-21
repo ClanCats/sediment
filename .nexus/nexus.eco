@@ -2393,6 +2393,439 @@ public struct ServeAssetDispatch
 }
 
 
+namespace Sediment::Commands;
+
+/**
+ * Runs Sediment::Commands::BackupCommand as a command.
+ */
+public class BackupCommandCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Copies the data folder (catalog, app database, segments, journal) consistently into a new or empty folder, beside a running server (`Backup` says how). Exits 1 when it could not be taken, or when the server retired a segment before its file was copied (its events are missing: back up again).';
+    }
+
+    public const function help() : string
+    {
+        return 'Copies the data folder (catalog, app database, segments, journal) consistently into a new or empty folder, beside a running server (`Backup` says how). Exits 1 when it could not be taken, or when the server retired a segment before its file was copied (its events are missing: back up again).';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(positional: 'dir', '<dir>', 'The new or empty folder to back up into.', true);
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::BackupCommand>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        $pairs = nexus::Query();
+        $word0 = $in->positional(0);
+        if ($word0 != null) {
+            $given0 = guard $word0;
+            $pairs->add('dir', $given0);
+        }
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $fields = nexus::Fields(pairs: $pairs);
+        $input = guard Sediment::Inputs::BackupTargetDecoder::decode($payload, $fields) else ($p) {
+            nexus::Kernel::finish($payload);
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        $command = $payload->get<Sediment::Commands::BackupCommand>();
+        $done = $command->handle($payload, $out, mv $input);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+/**
+ * Runs Sediment::Commands::BenchCommand as a command.
+ */
+public class BenchCommandCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Stores one set of events every way sediment can, side by side, so a codec, block size or zstd level is chosen on numbers (architecture §13). The events come from a service\'s published blocks (`--service`) or from a file of sediment events, one JSON object a line. Each way is measured on the same events: the frames uncompressed, one zstd stream over all of them, codec 1 blocks, codec 2 blocks grouped and in arrival order, and per block the smaller of 1 and 2 as `SEDIMENT_CODEC=auto` stores; each with its size before zstd, so the encoding and zstd are told apart, and every block decoded again and compared byte for byte. Reads only.';
+    }
+
+    public const function help() : string
+    {
+        return 'Stores one set of events every way sediment can, side by side, so a codec, block size or zstd level is chosen on numbers (architecture §13). The events come from a service\'s published blocks (`--service`) or from a file of sediment events, one JSON object a line. Each way is measured on the same events: the frames uncompressed, one zstd stream over all of them, codec 1 blocks, codec 2 blocks grouped and in arrival order, and per block the smaller of 1 and 2 as `SEDIMENT_CODEC=auto` stores; each with its size before zstd, so the encoding and zstd are told apart, and every block decoded again and compared byte for byte. Reads only.';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(positional: 'file', '<file>', 'Sediment events, one JSON object a line (instead of --service).', false);
+        $out[] = nexus::CommandOption(value: 'service', '<service>', 'The service whose published events to use.');
+        $out[] = nexus::CommandOption(value: 'blocks', '<blocks>', 'Block sizes, like 256k,1m.');
+        $out[] = nexus::CommandOption(value: 'levels', '<levels>', 'zstd levels, 1 to 22.');
+        $out[] = nexus::CommandOption(flag: 'json', 'Answer JSON, not a table.');
+        $out[] = nexus::CommandOption(value: 'needles', '<needles>', 'Also measure word and trigram text filters for these searches, | between them.');
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::BenchCommand>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        $pairs = nexus::Query();
+        $word0 = $in->positional(0);
+        if ($word0 != null) {
+            $given0 = guard $word0;
+            $pairs->add('file', $given0);
+        }
+        if ($in->stated('service')) {
+            $pairs->add('service', $in->value('service'));
+        }
+        if ($in->stated('blocks')) {
+            $pairs->add('blocks', $in->value('blocks'));
+        }
+        if ($in->stated('levels')) {
+            $pairs->add('levels', $in->value('levels'));
+        }
+        if ($in->flag('json')) {
+            $pairs->add('json', 'true');
+        } else {
+            $pairs->add('json', 'false');
+        }
+        if ($in->stated('needles')) {
+            $pairs->add('needles', $in->value('needles'));
+        }
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $fields = nexus::Fields(pairs: $pairs);
+        $input = guard Sediment::Inputs::BenchRunDecoder::decode($payload, $fields) else ($p) {
+            nexus::Kernel::finish($payload);
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        $command = $payload->get<Sediment::Commands::BenchCommand>();
+        $done = $command->handle($payload, $out, mv $input);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+/**
+ * Runs Sediment::Commands::CheckCommand as a command.
+ */
+public class CheckCommandCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Reads every published block back (checksums, decompression, decoding) and compares it with the catalog. Safe beside a running server: it only reads what is published. Exits 1 when anything is wrong.';
+    }
+
+    public const function help() : string
+    {
+        return 'Reads every published block back (checksums, decompression, decoding) and compares it with the catalog. Safe beside a running server: it only reads what is published. Exits 1 when anything is wrong.';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::CheckCommand>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $command = $payload->get<Sediment::Commands::CheckCommand>();
+        $done = $command->handle($payload, $out);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+/**
+ * Runs Sediment::Commands::RebuildCommand as a command.
+ */
+public class RebuildCommandCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Makes the catalog again from the segment files\' own headers, in a new file put in place of the old one (kept as `catalog.broken-<ns>.sqlite`). Services and statistics come from the old catalog where it still reads, else from the snapshot, and service names also from the sidecars beside the segments. Works when the catalog does not open at all. The server must be stopped (the data folder\'s lock says so); `serve` does the same by itself when it finds the catalog damaged or behind. Events in the journal that the rebuilt catalog does not have are published again at the next start.';
+    }
+
+    public const function help() : string
+    {
+        return 'Makes the catalog again from the segment files\' own headers, in a new file put in place of the old one (kept as `catalog.broken-<ns>.sqlite`). Services and statistics come from the old catalog where it still reads, else from the snapshot, and service names also from the sidecars beside the segments. Works when the catalog does not open at all. The server must be stopped (the data folder\'s lock says so); `serve` does the same by itself when it finds the catalog damaged or behind. Events in the journal that the rebuilt catalog does not have are published again at the next start.';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::RebuildCommand>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $command = $payload->get<Sediment::Commands::RebuildCommand>();
+        $done = $command->handle($payload, $out);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+/**
+ * Runs Sediment::Commands::TokenCreate as a command.
+ */
+public class TokenCreateCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Makes a token that never expires: an ingest token for a producer (`--service`, made when new), a personal token for a user\'s MCP client or script (`--user`), or a list token that reads Guard\'s blocklist and nothing else (`--blocklist`). Its text is printed, this once.';
+    }
+
+    public const function help() : string
+    {
+        return 'Makes a token that never expires: an ingest token for a producer (`--service`, made when new), a personal token for a user\'s MCP client or script (`--user`), or a list token that reads Guard\'s blocklist and nothing else (`--blocklist`). Its text is printed, this once.';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(value: 'service', '<service>', 'The service the producer sends as, made when it is new.');
+        $out[] = nexus::CommandOption(value: 'user', '<user>', 'The email of the user a personal token signs in as.');
+        $out[] = nexus::CommandOption(flag: 'blocklist', 'A list token: reads GET /v1/guard/blocklist and nothing else.');
+        $out[] = nexus::CommandOption(value: 'name', '<name>', 'What the token is for, like billing-prod or claude-code.');
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::TokenCreate>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        $pairs = nexus::Query();
+        if ($in->stated('service')) {
+            $pairs->add('service', $in->value('service'));
+        }
+        if ($in->stated('user')) {
+            $pairs->add('user', $in->value('user'));
+        }
+        if ($in->flag('blocklist')) {
+            $pairs->add('blocklist', 'true');
+        } else {
+            $pairs->add('blocklist', 'false');
+        }
+        if ($in->stated('name')) {
+            $pairs->add('name', $in->value('name'));
+        }
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $fields = nexus::Fields(pairs: $pairs);
+        $input = guard Sediment::Inputs::TokenAddDecoder::decode($payload, $fields) else ($p) {
+            nexus::Kernel::finish($payload);
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        $command = $payload->get<Sediment::Commands::TokenCreate>();
+        $done = $command->handle($payload, $out, mv $input);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+/**
+ * Runs Sediment::Commands::UserCreate as a command.
+ */
+public class UserCreateCli : nexus::Command
+{
+    private string $named;
+
+    public constructor(const string& $name)
+    {
+        $this->named = $name;
+    }
+
+    public const function name() : string
+    {
+        return $this->named;
+    }
+
+    public const function summary() : string
+    {
+        return 'Adds someone who reads logs: an admin, or a reader of every service or only of the `--scope` ones. The same rules as the admin API: a service that does not exist is refused, never made.';
+    }
+
+    public const function help() : string
+    {
+        return 'Adds someone who reads logs: an admin, or a reader of every service or only of the `--scope` ones. The same rules as the admin API: a service that does not exist is refused, never made.';
+    }
+
+    public const function options() : array<nexus::CommandOption>
+    {
+        array<nexus::CommandOption> $out = [];
+        $out[] = nexus::CommandOption(value: 'email', '<email>', 'What they sign in with.');
+        $out[] = nexus::CommandOption(value: 'password', '<password>', '10 to 200 bytes.');
+        $out[] = nexus::CommandOption(flag: 'admin', 'Manages users, services and retention, and sees everything.');
+        $out[] = nexus::CommandOption(list: 'scope', '<scope>', 'Limits a reader to this service; give it once per service.');
+        return $out;
+    }
+
+    public const function bound(container::Container $services) : bool
+    {
+        return $services->has<Sediment::Commands::UserCreate>();
+    }
+
+    public function run(nexus::Invocation& $in) : int32
+    {
+        command::CLIContext $out = $in->out;
+        $pairs = nexus::Query();
+        if ($in->stated('email')) {
+            $pairs->add('email', $in->value('email'));
+        }
+        if ($in->stated('password')) {
+            $pairs->add('password', $in->value('password'));
+        }
+        if ($in->flag('admin')) {
+            $pairs->add('admin', 'true');
+        } else {
+            $pairs->add('admin', 'false');
+        }
+        foreach ($in->list('scope') as const &$item) {
+            $pairs->add('scope', $item);
+        }
+        nexus::Kernel $k = guard $in->kernel() else {
+            return 1;
+        };
+        $payload = $k->background($this->named, nexus::Kernel::id());
+        $payload->door = .cli;
+        $fields = nexus::Fields(pairs: $pairs);
+        $input = guard Sediment::Inputs::UserAddDecoder::decode($payload, $fields) else ($p) {
+            nexus::Kernel::finish($payload);
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        $command = $payload->get<Sediment::Commands::UserCreate>();
+        $done = $command->handle($payload, $out, mv $input);
+        nexus::Kernel::finish($payload);
+        guard $done else ($p) {
+            return nexus::Console::report($out, $payload->localized($p), $in->mode);
+        };
+        return 0;
+    }
+}
+
+
 namespace Sediment::DB::Model;
 
 /**
@@ -2978,6 +3411,47 @@ public struct ActorsArgsDecoder
 }
 
 /**
+ * Reads and checks a Sediment::Inputs::BackupTarget from request fields.
+ */
+public struct BackupTargetDecoder
+{
+    /**
+     * A Sediment::Inputs::BackupTarget from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::BackupTarget, nexus::Problem>
+    {
+        $value = BackupTargetDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::BackupTarget from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::BackupTarget?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::BackupTarget';
+        usize $before = $v->count();
+        // dir
+        $v->at('dir', 'string', '');
+        string? $vDir = null;
+        $rDir = $f->string('dir', required: true);
+        if ($rDir != null) {
+            $xDir = guard $rDir;
+            $v->notBlank($xDir);
+            $vDir = mv $xDir;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okDir = guard $vDir;
+        return Sediment::Inputs::BackupTarget($dir: mv $okDir);
+    }
+}
+
+/**
  * Reads and checks a Sediment::Inputs::BanArgs from request fields.
  */
 public struct BanArgsDecoder
@@ -3274,6 +3748,87 @@ public struct BansArgsDecoder
             return null;
         }
         return Sediment::Inputs::BansArgs($state: mv $okState, $kind: mv $okKind, $q: mv $okQ, $before: $okBefore, $limit: $okLimit, $fields: mv $okFields, $format: mv $okFormat);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Inputs::BenchRun from request fields.
+ */
+public struct BenchRunDecoder
+{
+    /**
+     * A Sediment::Inputs::BenchRun from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::BenchRun, nexus::Problem>
+    {
+        $value = BenchRunDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::BenchRun from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::BenchRun?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::BenchRun';
+        usize $before = $v->count();
+        // file
+        $v->at('file', 'string', '');
+        string $okFile = '';
+        $rFile = $f->string('file', required: false);
+        if ($rFile != null) {
+            $xFile = guard $rFile;
+            $okFile = mv $xFile;
+        }
+        // service
+        $v->at('service', 'string', '');
+        string $okService = '';
+        $rService = $f->string('service', required: false);
+        if ($rService != null) {
+            $xService = guard $rService;
+            $okService = mv $xService;
+        }
+        // blocks
+        $v->at('blocks', 'string', '');
+        string $okBlocks = '256k,1m,4m,8m';
+        $rBlocks = $f->string('blocks', required: false);
+        if ($rBlocks != null) {
+            $xBlocks = guard $rBlocks;
+            $v->notBlank($xBlocks);
+            $okBlocks = mv $xBlocks;
+        }
+        // levels
+        $v->at('levels', 'string', '');
+        string $okLevels = '1,3,6,9,19';
+        $rLevels = $f->string('levels', required: false);
+        if ($rLevels != null) {
+            $xLevels = guard $rLevels;
+            $v->notBlank($xLevels);
+            $okLevels = mv $xLevels;
+        }
+        // json
+        $v->at('json', 'boolean', '');
+        bool $okJson = false;
+        $rJson = $f->bool('json', required: false);
+        if ($rJson != null) {
+            $xJson = guard $rJson;
+            $okJson = $xJson;
+        }
+        // needles
+        $v->at('needles', 'string', '');
+        string $okNeedles = '';
+        $rNeedles = $f->string('needles', required: false);
+        if ($rNeedles != null) {
+            $xNeedles = guard $rNeedles;
+            $okNeedles = mv $xNeedles;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        return Sediment::Inputs::BenchRun($file: mv $okFile, $service: mv $okService, $blocks: mv $okBlocks, $levels: mv $okLevels, $json: $okJson, $needles: mv $okNeedles);
     }
 }
 
@@ -4766,6 +5321,70 @@ public struct StatsArgsDecoder
 }
 
 /**
+ * Reads and checks a Sediment::Inputs::TokenAdd from request fields.
+ */
+public struct TokenAddDecoder
+{
+    /**
+     * A Sediment::Inputs::TokenAdd from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::TokenAdd, nexus::Problem>
+    {
+        $value = TokenAddDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::TokenAdd from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::TokenAdd?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::TokenAdd';
+        usize $before = $v->count();
+        // service
+        $v->at('service', 'string', '');
+        string $okService = '';
+        $rService = $f->string('service', required: false);
+        if ($rService != null) {
+            $xService = guard $rService;
+            $okService = mv $xService;
+        }
+        // user
+        $v->at('user', 'string', '');
+        string $okUser = '';
+        $rUser = $f->string('user', required: false);
+        if ($rUser != null) {
+            $xUser = guard $rUser;
+            $okUser = mv $xUser;
+        }
+        // blocklist
+        $v->at('blocklist', 'boolean', '');
+        bool $okBlocklist = false;
+        $rBlocklist = $f->bool('blocklist', required: false);
+        if ($rBlocklist != null) {
+            $xBlocklist = guard $rBlocklist;
+            $okBlocklist = $xBlocklist;
+        }
+        // name
+        $v->at('name', 'string', '');
+        string $okName = 'cli';
+        $rName = $f->string('name', required: false);
+        if ($rName != null) {
+            $xName = guard $rName;
+            $v->notBlank($xName);
+            $okName = mv $xName;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        return Sediment::Inputs::TokenAdd($service: mv $okService, $user: mv $okUser, $blocklist: $okBlocklist, $name: mv $okName);
+    }
+}
+
+/**
  * Reads and checks a Sediment::Inputs::TokenIdArgs from request fields.
  */
 public struct TokenIdArgsDecoder
@@ -4963,6 +5582,81 @@ public struct TraceArgsDecoder
         }
         $okTrace = guard $vTrace;
         return Sediment::Inputs::TraceArgs($trace: mv $okTrace, $at: mv $okAt, $window: mv $okWindow, $service: mv $okService, $full: $okFull, $fields: mv $okFields, $format: mv $okFormat);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Inputs::UserAdd from request fields.
+ */
+public struct UserAddDecoder
+{
+    /**
+     * A Sediment::Inputs::UserAdd from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::UserAdd, nexus::Problem>
+    {
+        $value = UserAddDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::UserAdd from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::UserAdd?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::UserAdd';
+        usize $before = $v->count();
+        // email
+        $v->at('email', 'string', '');
+        string? $vEmail = null;
+        $rEmail = $f->string('email', required: true);
+        if ($rEmail != null) {
+            $xEmail = guard $rEmail;
+            $xEmail = nexus::Check::trim($xEmail);
+            $v->notBlank($xEmail);
+            $v->maxLength($xEmail, 320);
+            $vEmail = mv $xEmail;
+        }
+        // password
+        $v->at('password', 'string', '');
+        string? $vPassword = null;
+        $rPassword = $f->string('password', required: true);
+        if ($rPassword != null) {
+            $xPassword = guard $rPassword;
+            $v->notBlank($xPassword);
+            $v->maxLength($xPassword, 200);
+            $vPassword = mv $xPassword;
+        }
+        // admin
+        $v->at('admin', 'boolean', '');
+        bool $okAdmin = false;
+        $rAdmin = $f->bool('admin', required: false);
+        if ($rAdmin != null) {
+            $xAdmin = guard $rAdmin;
+            $okAdmin = $xAdmin;
+        }
+        // scope
+        $v->at('scope', 'list', '');
+        usize $bScope = $v->count();
+        array<string> $okScope = [];
+        $rScope = $f->strings('scope', required: false);
+        if ($rScope != null) {
+            $xScope = guard $rScope;
+            if ($v->count() == $bScope) {
+                $ruleScope0 = $payload->get<Sediment::Rules::KnownServices>();
+                $ruleScope0->check($xScope, $v);
+            }
+            $okScope = mv $xScope;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okEmail = guard $vEmail;
+        $okPassword = guard $vPassword;
+        return Sediment::Inputs::UserAdd($email: mv $okEmail, $password: mv $okPassword, $admin: $okAdmin, $scope: mv $okScope);
     }
 }
 
@@ -5908,6 +6602,24 @@ public function generated(nexus::Generated $g) : void
     $g->action<Sediment::Actions::Web::ServeAsset>('Sediment::Actions::Web::ServeAsset', [nexus::PathParam('rest', '', false)], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Web::ServeAssetDispatch::dispatch($payload);
     });
+    $g->command<Sediment::Commands::BackupCommand>('Sediment::Commands::BackupCommand', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::BackupCommandCli($name);
+    });
+    $g->command<Sediment::Commands::BenchCommand>('Sediment::Commands::BenchCommand', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::BenchCommandCli($name);
+    });
+    $g->command<Sediment::Commands::CheckCommand>('Sediment::Commands::CheckCommand', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::CheckCommandCli($name);
+    });
+    $g->command<Sediment::Commands::RebuildCommand>('Sediment::Commands::RebuildCommand', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::RebuildCommandCli($name);
+    });
+    $g->command<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::TokenCreateCli($name);
+    });
+    $g->command<Sediment::Commands::UserCreate>('Sediment::Commands::UserCreate', function(const string& $name) : nexus::Command {
+        return Sediment::Commands::UserCreateCli($name);
+    });
     $g->name<Sediment::Tools::BanActorTool>('Sediment::Tools::BanActorTool');
     $g->name<Sediment::Tools::CreateIngestTokenTool>('Sediment::Tools::CreateIngestTokenTool');
     $g->name<Sediment::Tools::CreateServiceTool>('Sediment::Tools::CreateServiceTool');
@@ -5942,15 +6654,9 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Codec::Out>('Sediment::Codec::Out');
     $g->name<Sediment::Codec::RawBlock>('Sediment::Codec::RawBlock');
     $g->name<Sediment::Codec::Template>('Sediment::Codec::Template');
-    $g->name<Sediment::Commands::BackupCommand>('Sediment::Commands::BackupCommand');
     $g->name<Sediment::Commands::Cell>('Sediment::Commands::Cell');
-    $g->name<Sediment::Commands::BenchCommand>('Sediment::Commands::BenchCommand');
-    $g->name<Sediment::Commands::CheckCommand>('Sediment::Commands::CheckCommand');
-    $g->name<Sediment::Commands::RebuildCommand>('Sediment::Commands::RebuildCommand');
     $g->name<Sediment::Commands::RestoreCommand>('Sediment::Commands::RestoreCommand');
     $g->name<Sediment::Commands::TextFilters>('Sediment::Commands::TextFilters');
-    $g->name<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate');
-    $g->name<Sediment::Commands::UserCreate>('Sediment::Commands::UserCreate');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
     $g->name<Sediment::DB::DatabaseUrl>('Sediment::DB::DatabaseUrl');
     $g->name<Sediment::DB::Migrate>('Sediment::DB::Migrate');
@@ -6020,10 +6726,12 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::ActorArgs>('Sediment::Inputs::ActorArgs');
     $g->name<Sediment::Inputs::ActorListing>('Sediment::Inputs::ActorListing');
     $g->name<Sediment::Inputs::ActorsArgs>('Sediment::Inputs::ActorsArgs');
+    $g->name<Sediment::Inputs::BackupTarget>('Sediment::Inputs::BackupTarget');
     $g->name<Sediment::Inputs::BanArgs>('Sediment::Inputs::BanArgs');
     $g->name<Sediment::Inputs::BanListing>('Sediment::Inputs::BanListing');
     $g->name<Sediment::Inputs::BanRelease>('Sediment::Inputs::BanRelease');
     $g->name<Sediment::Inputs::BansArgs>('Sediment::Inputs::BansArgs');
+    $g->name<Sediment::Inputs::BenchRun>('Sediment::Inputs::BenchRun');
     $g->name<Sediment::Inputs::Credentials>('Sediment::Inputs::Credentials');
     $g->name<Sediment::Inputs::NewAllowed>('Sediment::Inputs::NewAllowed');
     $g->name<Sediment::Inputs::NewBan>('Sediment::Inputs::NewBan');
@@ -6042,9 +6750,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::ServiceChangeArgs>('Sediment::Inputs::ServiceChangeArgs');
     $g->name<Sediment::Inputs::ServicesArgs>('Sediment::Inputs::ServicesArgs');
     $g->name<Sediment::Inputs::StatsArgs>('Sediment::Inputs::StatsArgs');
+    $g->name<Sediment::Inputs::TokenAdd>('Sediment::Inputs::TokenAdd');
     $g->name<Sediment::Inputs::TokenIdArgs>('Sediment::Inputs::TokenIdArgs');
     $g->name<Sediment::Inputs::TokensArgs>('Sediment::Inputs::TokensArgs');
     $g->name<Sediment::Inputs::TraceArgs>('Sediment::Inputs::TraceArgs');
+    $g->name<Sediment::Inputs::UserAdd>('Sediment::Inputs::UserAdd');
     $g->name<Sediment::Inputs::UserChange>('Sediment::Inputs::UserChange');
     $g->name<Sediment::Intake::IntakeStats>('Sediment::Intake::IntakeStats');
     $g->name<Sediment::Intake::Conn>('Sediment::Intake::Conn');

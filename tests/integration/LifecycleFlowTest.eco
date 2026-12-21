@@ -449,7 +449,8 @@ test a_backup_taken_beside_a_running_server_restores_into_a_new_folder_with_ever
         die("not restored: {$why}");
     };
     $catalog = guard Catalog::open($restored / 'catalog.sqlite');
-    expect(Sediment::Commands::CheckCommand::verify($catalog, $restored / 'catalog.sqlite'))->is(0 as int32);
+    command::CLIContext $out = command::CLIContext::plain();
+    expect(Sediment::Commands::CheckCommand::verify($catalog, $restored / 'catalog.sqlite', $out))->is(0 as int64);
     $catalog->close();
     $w->stop();
 
