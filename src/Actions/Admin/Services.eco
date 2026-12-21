@@ -1,6 +1,7 @@
 namespace Sediment::Actions::Admin;
 
 use Sediment::Filter::Level;
+use Sediment::Guard::Actors;
 use Sediment::Ingest::Redactor;
 use Sediment::Inputs::{NewService, ServiceChange};
 use Sediment::Services::{Directory, Service};
@@ -34,7 +35,8 @@ public class CreateService : nexus::Action
 }
 
 /**
- * `PATCH /v1/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled
+ * `PATCH /v1/admin/services/{name}`: retention, quota, filter level, redaction rules and the actor
+ * attribute Guard tells actors apart by. Rules are compiled
  * before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply
  * to batches accepted from now on.
  */
@@ -53,7 +55,7 @@ public class UpdateService : nexus::Action
         $s = guard $this->directory->named($name) else {
             return .error(.notFound("service {$name}"));
         };
-        try ServiceEdit::apply($s, $in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter);
+        try ServiceEdit::apply($s, $in->value->retentionDays, $in->value->quotaBytesDay, $in->value->redact, $in->value->filter, $in->value->actorAttr, $in->value->actorKind);
         try $this->directory->update($s);
         $now = guard $this->directory->byId($s->id) else {
             return .error(.server('the service did not read back'));
@@ -65,11 +67,12 @@ public class UpdateService : nexus::Action
 /**
  * The changes to a service the admin API and the MCP tools both make, checked the same way:
  * retention 0 to 36500 days, a quota of 0 or more bytes, redaction rules that compile (so a bad
- * pattern never reaches ingestion), a known filter level. Only what is given changes.
+ * pattern never reaches ingestion), a known filter level, an actor attribute of at most 200 bytes
+ * and an actor kind Guard can name. Only what is given changes.
  */
 public struct ServiceEdit
 {
-    public static function apply(Service& $s, int64? $retentionDays, int64? $quotaBytesDay, json::Value? $redact, string? $filter) : status<nexus::Problem>
+    public static function apply(Service& $s, int64? $retentionDays, int64? $quotaBytesDay, json::Value? $redact, string? $filter, string? $actorAttr = null, string? $actorKind = null) : status<nexus::Problem>
     {
         if ($retentionDays != null) {
             int64 $days = guard $retentionDays;
@@ -99,6 +102,20 @@ public struct ServiceEdit
                 return .error(.invalid([nexus::FieldError('filter', 'level', 'the filter level is off, quick or heavy')]));
             };
             $s->filter = $level;
+        }
+        if ($actorAttr != null) {
+            string $attr = string::from(str::trim($actorAttr ?? ''));
+            if ($attr->size() > 200) {
+                return .error(.invalid([nexus::FieldError('actor_attr', 'max', 'an actor attribute is at most 200 bytes')]));
+            }
+            $s->actorAttr = $attr;
+        }
+        if ($actorKind != null) {
+            string $kind = string::from(str::trim($actorKind ?? ''));
+            if (!Actors::kind($kind)) {
+                return .error(.invalid([nexus::FieldError('actor_kind', 'kind', Actors::KIND_RULE)]));
+            }
+            $s->actorKind = $kind;
         }
         return .ok();
     }

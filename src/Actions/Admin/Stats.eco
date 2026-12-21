@@ -127,6 +127,10 @@ public class Stats : nexus::Action
         $settings['max_event'] = $this->config->maxEvent;
         $settings['max_batch'] = $this->config->maxBatch;
         $settings['tail_bytes'] = $this->config->tailBytes;
+        $settings['guard_flush_ms'] = $this->config->guardFlush->as_millis() as int64;
+        $settings['guard_queue'] = $this->config->guardQueue;
+        $settings['guard_actors'] = $this->config->guardActors;
+        $settings['guard_keep_days'] = $this->config->guardKeepDays;
         $o['settings'] = $settings;
         return .ok(nexus::Response(json: $o));
     }

@@ -1,0 +1,72 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Guard::{Allow, Allowed};
+use Sediment::Inputs::NewAllowed;
+
+/**
+ * `GET /v1/admin/guard/allow`: the actors and ranges no rule bans.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListAllowed : nexus::Action
+{
+    private Allow $allow;
+
+    public constructor(Allow $allow)
+    {
+        $this->allow = $allow;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        array<Allowed> $all = try $this->allow->all();
+        json::Value $out = json::arr();
+        foreach ($all as const &$a) {
+            $out[] = $a->toJson();
+        }
+        return .ok(nexus::Response(json: json::object(['allow' => $out])));
+    }
+}
+
+/**
+ * `POST /v1/admin/guard/allow`: an actor, or for `ip` a range (the office, a search engine's
+ * published addresses), that no rule bans from now on. A ban it has already stays until released.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateAllowed : nexus::Action
+{
+    private Allow $allow;
+
+    public constructor(Allow $allow)
+    {
+        $this->allow = $allow;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewAllowed> $in) : result<nexus::Response, nexus::Problem>
+    {
+        Allowed $a = try $this->allow->add($in->value->kind, $in->value->value, $in->value->note);
+        return .ok(nexus::Response(json: $a->toJson(), status: 201));
+    }
+}
+
+/**
+ * `DELETE /v1/admin/guard/allow/{id}`.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class DeleteAllowed : nexus::Action
+{
+    private Allow $allow;
+
+    public constructor(Allow $allow)
+    {
+        $this->allow = $allow;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id) : result<nexus::Response, nexus::Problem>
+    {
+        bool $gone = try $this->allow->remove($id);
+        if (!$gone) {
+            return .error(.notFound("allow list entry {$id}"));
+        }
+        return .ok(nexus::Response::noContent());
+    }
+}

@@ -8,7 +8,8 @@ use Sediment::Config::SedimentConfig;
 use Sediment::Ingest::{IngestService, Instances, Producers, Quotas, Redactor};
 use Sediment::Intake::LineIntake;
 use Sediment::Pipeline::Engine;
-use Sediment::Providers::{AdminProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
+use Sediment::Guard::{Allow, Bans, Blocklist, BlocklistTokens, Guard};
+use Sediment::Providers::{AdminProvider, GuardProvider, IngestProvider, McpProvider, QueryProvider, SystemProvider, WebProvider};
 use Sediment::Services::{Directory, Keys, Users};
 use Sediment::Metrics::Metrics;
 use Sediment::Store::Readers;
@@ -30,7 +31,7 @@ public class App : nexus::Extension
 
     public function providers() : array<nexus::Provider>
     {
-        array<nexus::Provider> $all = [SystemProvider(), IngestProvider(), QueryProvider(), AdminProvider(), McpProvider(), WebProvider()];
+        array<nexus::Provider> $all = [SystemProvider(), IngestProvider(), QueryProvider(), AdminProvider(), GuardProvider(), McpProvider(), WebProvider()];
         return $all;
     }
 
@@ -71,6 +72,28 @@ public class App : nexus::Extension
         $s->bind<TailFeed>(put: $tail);
         $metrics = Metrics();
         $s->bind<Metrics>(put: $metrics);
+        // Guard counts actors and keeps bans; it hears the same groups as the tail, and writes on
+        // a catalog connection of its own while the engine runs
+        $bans = Bans($catalog);
+        $allow = Allow($catalog);
+        $guard = Guard($directory, $bans, $allow, $metrics, $config);
+        $engine->listen(function[$guard](const array<Sediment::Journal::Record>& $rs) : void {
+            $guard->take($rs);
+        });
+        fs::path $file = $data / Catalog::FILE;
+        $engine->alongside(function[$guard, $file]() : void {
+            guard $guard->start($file) else ($e) {
+                nexus::Logger::process()->error('guard did not start: actors are not counted', ['error' => "{$e}"]);
+                return;
+            };
+        }, function[$guard]() : void {
+            $guard->stop();
+        });
+        $s->bind<Bans>(put: $bans);
+        $s->bind<Allow>(put: $allow);
+        $s->bind<Guard>(put: $guard);
+        $s->bind<Blocklist>(put: Blocklist($bans));
+        $s->bind<BlocklistTokens>(put: BlocklistTokens($tokens));
         $ingest = IngestService($engine, $directory, Producers($catalog), Instances($catalog), Redactor(), Quotas($catalog), $metrics, $config);
         $s->bind<IngestService>(put: $ingest);
         // a batch may be up to SEDIMENT_MAX_BATCH, unless NEXUS_HTTP_MAX_BODY says otherwise

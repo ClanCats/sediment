@@ -309,7 +309,7 @@ public struct UpdateServiceDispatch
      */
     public static function about() : string
     {
-        return '`PATCH /v1/admin/services/{name}`: retention, quota, filter level and redaction rules. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
+        return '`PATCH /v1/admin/services/{name}`: retention, quota, filter level, redaction rules and the actor attribute Guard tells actors apart by. Rules are compiled before they are kept, so a bad pattern is refused here and never reaches ingestion; they apply to batches accepted from now on.';
     }
 
     /**
@@ -320,7 +320,7 @@ public struct UpdateServiceDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Admin::UpdateServiceDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send; 0 for no quota."},"redact":{"description":"Redaction rules, `[{\\"pattern\\": \\"...\\", \\"replace\\": \\"...\\"}]`, POSIX extended regular expressions."},"filter":{"type":"string","description":"The filter level: `off`, `quick` or `heavy`."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Admin::UpdateService', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string"},"retention_days":{"type":"integer","description":"Days its events are kept; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send; 0 for no quota."},"redact":{"description":"Redaction rules, `[{\\"pattern\\": \\"...\\", \\"replace\\": \\"...\\"}]`, POSIX extended regular expressions."},"filter":{"type":"string","description":"The filter level: `off`, `quick` or `heavy`."},"actor_attr":{"type":"string","description":"The attribute that says which actor sent an event, like `http.ip`, for Guard; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor it names, like `ip` (the default) or `user`."}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Admin::UpdateServiceDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -900,6 +900,673 @@ public struct RevokeTokenDispatch
         };
         $okAId = guard $vAId;
         $target = $payload->get<Sediment::Actions::Auth::RevokeToken>();
+        $result = $target->handle($payload, $okAId);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+
+namespace Sediment::Actions::Guard;
+
+/**
+ * Runs Sediment::Actions::Guard::ListActors.
+ */
+public struct ListActorsDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::ListActors::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Guard::ListActors>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::ListActors unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/admin/guard/actors?kind=ip&q=203.0&sort=last_seen|events|strikes|recent&days=1&limit=100`: the actors Guard counted. `recent` is each one\'s events in the last `days` days (1 to 90), and `sort=recent` lists the busiest of those days first.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::ListActors offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::ListActorsDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListActors', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Guard::ListActorsDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::ListActors::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Guard::ListActors>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::GetActor.
+ */
+public struct GetActorDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::GetActor::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        int64 $argId = guard nexus::Param::int64($payload, 'id') else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $action = $payload->get<Sediment::Actions::Guard::GetActor>();
+        $result = $action->handle($payload, $argId);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::GetActor unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/admin/guard/actors/{id}`: one actor with everything Guard knows about it: its totals, its events per day and service (the last 90 days), the services it was seen in with the attribute that names it there (for a search of its events), whether it is on the allow list, and every ban it ever had, each with the strikes that made or extended it: when, which rule, and the events that matched.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::GetActor offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::GetActorDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::GetActor', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::GetActorDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::GetActor::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        int64? $vAId = $args->int64('id', required: true);
+        guard $args->done() else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        int64 $okAId = guard $vAId;
+        $target = $payload->get<Sediment::Actions::Guard::GetActor>();
+        $result = $target->handle($payload, $okAId);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::ListAllowed.
+ */
+public struct ListAllowedDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::ListAllowed::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Guard::ListAllowed>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::ListAllowed unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/admin/guard/allow`: the actors and ranges no rule bans.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::ListAllowed offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::ListAllowedDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListAllowed', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Guard::ListAllowedDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::ListAllowed::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Guard::ListAllowed>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::CreateAllowed.
+ */
+public struct CreateAllowedDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::CreateAllowed::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::NewAllowedDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewAllowed>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Guard::CreateAllowed>();
+        $result = $action->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::CreateAllowed unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/admin/guard/allow`: an actor, or for `ip` a range (the office, a search engine\'s published addresses), that no rule bans from now on. A ban it has already stays until released.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::CreateAllowed offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::CreateAllowedDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::CreateAllowed', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"minLength":1},"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, or for `ip` a range like `203.0.113.0/24`."},"note":{"type":"string","maxLength":2000}},"required":["value"],"additionalProperties":false}'), Sediment::Actions::Guard::CreateAllowedDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::CreateAllowed::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Inputs::NewAllowedDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewAllowed>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Guard::CreateAllowed>();
+        $result = $target->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::DeleteAllowed.
+ */
+public struct DeleteAllowedDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::DeleteAllowed::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        int64 $argId = guard nexus::Param::int64($payload, 'id') else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $action = $payload->get<Sediment::Actions::Guard::DeleteAllowed>();
+        $result = $action->handle($payload, $argId);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::DeleteAllowed unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`DELETE /v1/admin/guard/allow/{id}`.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::DeleteAllowed offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::DeleteAllowedDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::DeleteAllowed', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::DeleteAllowedDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::DeleteAllowed::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        int64? $vAId = $args->int64('id', required: true);
+        guard $args->done() else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        int64 $okAId = guard $vAId;
+        $target = $payload->get<Sediment::Actions::Guard::DeleteAllowed>();
+        $result = $target->handle($payload, $okAId);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::ListBans.
+ */
+public struct ListBansDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::ListBans::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Guard::ListBans>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::ListBans unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`: bans, newest first. `next` is the `before` of the next page, null on the last.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::ListBans offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::ListBansDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListBans', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Guard::ListBansDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::ListBans::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Guard::ListBans>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::CreateBan.
+ */
+public struct CreateBanDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::CreateBan::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::NewBanDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewBan>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Guard::CreateBan>();
+        $result = $action->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::CreateBan unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/admin/guard/bans`: bans an actor, or a range of addresses, by hand. `release_after` (`14d`, `12h`) releases it once that long passed; without it the ban stays until released.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::CreateBan offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::CreateBanDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::CreateBan', nexus::mcp::Schema::of('{"type":"object","properties":{"kind":{"type":"string","maxLength":32,"minLength":1,"description":"The kind of actor, like `ip` (the default) or `user`."},"value":{"type":"string","maxLength":200,"minLength":1,"description":"The actor, or for `ip` a range like `198.51.100.0/24`."},"note":{"type":"string","maxLength":2000,"description":"Why, for whoever reads the ban later."},"release_after":{"type":"string","maxLength":16,"description":"Released after this long, like `14d` or `12h`; empty or none never releases it on its own."}},"required":["value"],"additionalProperties":false}'), Sediment::Actions::Guard::CreateBanDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::CreateBan::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Inputs::NewBanDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewBan>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Guard::CreateBan>();
+        $result = $target->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::ReleaseBan.
+ */
+public struct ReleaseBanDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::ReleaseBan::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        int64 $argId = guard nexus::Param::int64($payload, 'id') else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::BanReleaseDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::BanRelease>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Guard::ReleaseBan>();
+        $result = $action->handle($payload, $argId, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::ReleaseBan unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/admin/guard/bans/{id}/release`: releases a ban by hand. It stays in the actor\'s history, with who released it and why.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::ReleaseBan offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::ReleaseBanDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ReleaseBan', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string","maxLength":2000}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::ReleaseBanDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::ReleaseBan::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        int64? $vAId = $args->int64('id', required: true);
+        guard $args->done() else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        int64 $okAId = guard $vAId;
+        $valueIn = guard Sediment::Inputs::BanReleaseDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::BanRelease>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Guard::ReleaseBan>();
+        $result = $target->handle($payload, $okAId, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::GetBlocklist.
+ */
+public struct GetBlocklistDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::GetBlocklist::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Guard::GetBlocklist>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::GetBlocklist unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/guard/blocklist?kind=ip`: every actively banned actor (and range) of a kind, one a line, sorted, nothing else: for a firewall or a proxy that fetches it every few minutes with a list token. The answer carries an ETag; a fetch that sends it back in `If-None-Match` gets an empty 304 while nothing changed, and one that accepts gzip gets the list gzipped.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::GetBlocklist offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::GetBlocklistDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::GetBlocklist', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Guard::GetBlocklistDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireListReader>('Sediment::Middleware::RequireListReader')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::GetBlocklist::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Guard::GetBlocklist>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::ListListTokens.
+ */
+public struct ListListTokensDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::ListListTokens::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Guard::ListListTokens>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::ListListTokens unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/admin/guard/tokens`: the list tokens, which read the blocklist and nothing else.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::ListListTokens offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::ListListTokensDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListListTokens', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Guard::ListListTokensDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::ListListTokens::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Guard::ListListTokens>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::CreateListToken.
+ */
+public struct CreateListTokenDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::CreateListToken::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::NewTokenDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewToken>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Guard::CreateListToken>();
+        $result = $action->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::CreateListToken unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/admin/guard/tokens`: a new list token; its text is in this answer only.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::CreateListToken offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::CreateListTokenDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::CreateListToken', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":100,"minLength":1}},"required":["name"],"additionalProperties":false}'), Sediment::Actions::Guard::CreateListTokenDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::CreateListToken::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Inputs::NewTokenDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::NewToken>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Guard::CreateListToken>();
+        $result = $target->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Guard::RevokeListToken.
+ */
+public struct RevokeListTokenDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Guard::RevokeListToken::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $argId = guard nexus::Param::string($payload, 'id') else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $action = $payload->get<Sediment::Actions::Guard::RevokeListToken>();
+        $result = $action->handle($payload, $argId);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Guard::RevokeListToken unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`DELETE /v1/admin/guard/tokens/{id}`: whatever fetches the list with it gets 401 from then on.';
+    }
+
+    /**
+     * What Sediment::Actions::Guard::RevokeListToken offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Guard::RevokeListTokenDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::RevokeListToken', nexus::mcp::Schema::of('{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}'), Sediment::Actions::Guard::RevokeListTokenDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Guard::RevokeListToken::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $vAId = $args->string('id', required: true);
+        guard $args->done() else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $okAId = guard $vAId;
+        $target = $payload->get<Sediment::Actions::Guard::RevokeListToken>();
         $result = $target->handle($payload, $okAId);
         return nexus::Reply::of($payload, $result);
     }
@@ -1515,10 +2182,26 @@ public struct ServiceChangeDecoder
             $xFilter = guard $rFilter;
             $okFilter = mv $xFilter;
         }
+        // actorAttr
+        $v->at('actor_attr', 'string', '');
+        string? $okActorAttr = null;
+        $rActorAttr = $f->string('actor_attr', required: false);
+        if ($rActorAttr != null) {
+            $xActorAttr = guard $rActorAttr;
+            $okActorAttr = mv $xActorAttr;
+        }
+        // actorKind
+        $v->at('actor_kind', 'string', '');
+        string? $okActorKind = null;
+        $rActorKind = $f->string('actor_kind', required: false);
+        if ($rActorKind != null) {
+            $xActorKind = guard $rActorKind;
+            $okActorKind = mv $xActorKind;
+        }
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Inputs::ServiceChange($retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $redact: mv $okRedact, $filter: mv $okFilter);
+        return Sediment::Inputs::ServiceChange($retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $redact: mv $okRedact, $filter: mv $okFilter, $actorAttr: mv $okActorAttr, $actorKind: mv $okActorKind);
     }
 }
 
@@ -1795,6 +2478,187 @@ public struct CredentialsDecoder
         $okEmail = guard $vEmail;
         $okPassword = guard $vPassword;
         return Sediment::Inputs::Credentials($email: mv $okEmail, $password: mv $okPassword);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Inputs::NewBan from request fields.
+ */
+public struct NewBanDecoder
+{
+    /**
+     * A Sediment::Inputs::NewBan from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::NewBan, nexus::Problem>
+    {
+        $value = NewBanDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::NewBan from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::NewBan?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::NewBan';
+        usize $before = $v->count();
+        // kind
+        $v->at('kind', 'string', '');
+        string $okKind = 'ip';
+        $rKind = $f->string('kind', required: false);
+        if ($rKind != null) {
+            $xKind = guard $rKind;
+            $xKind = nexus::Check::trim($xKind);
+            $xKind = nexus::Check::lower($xKind);
+            $v->notBlank($xKind);
+            $v->maxLength($xKind, 32);
+            $okKind = mv $xKind;
+        }
+        // value
+        $v->at('value', 'string', '');
+        string? $vValue = null;
+        $rValue = $f->string('value', required: true);
+        if ($rValue != null) {
+            $xValue = guard $rValue;
+            $xValue = nexus::Check::trim($xValue);
+            $v->notBlank($xValue);
+            $v->maxLength($xValue, 200);
+            $vValue = mv $xValue;
+        }
+        // note
+        $v->at('note', 'string', '');
+        string $okNote = '';
+        $rNote = $f->string('note', required: false);
+        if ($rNote != null) {
+            $xNote = guard $rNote;
+            $xNote = nexus::Check::trim($xNote);
+            $v->maxLength($xNote, 2000);
+            $okNote = mv $xNote;
+        }
+        // releaseAfter
+        $v->at('release_after', 'string', '');
+        string? $okReleaseAfter = null;
+        $rReleaseAfter = $f->string('release_after', required: false);
+        if ($rReleaseAfter != null) {
+            $xReleaseAfter = guard $rReleaseAfter;
+            $xReleaseAfter = nexus::Check::trim($xReleaseAfter);
+            $v->maxLength($xReleaseAfter, 16);
+            $okReleaseAfter = mv $xReleaseAfter;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okValue = guard $vValue;
+        return Sediment::Inputs::NewBan($kind: mv $okKind, $value: mv $okValue, $note: mv $okNote, $releaseAfter: mv $okReleaseAfter);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Inputs::BanRelease from request fields.
+ */
+public struct BanReleaseDecoder
+{
+    /**
+     * A Sediment::Inputs::BanRelease from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::BanRelease, nexus::Problem>
+    {
+        $value = BanReleaseDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::BanRelease from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::BanRelease?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::BanRelease';
+        usize $before = $v->count();
+        // note
+        $v->at('note', 'string', '');
+        string $okNote = '';
+        $rNote = $f->string('note', required: false);
+        if ($rNote != null) {
+            $xNote = guard $rNote;
+            $xNote = nexus::Check::trim($xNote);
+            $v->maxLength($xNote, 2000);
+            $okNote = mv $xNote;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        return Sediment::Inputs::BanRelease($note: mv $okNote);
+    }
+}
+
+/**
+ * Reads and checks a Sediment::Inputs::NewAllowed from request fields.
+ */
+public struct NewAllowedDecoder
+{
+    /**
+     * A Sediment::Inputs::NewAllowed from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::NewAllowed, nexus::Problem>
+    {
+        $value = NewAllowedDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::NewAllowed from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::NewAllowed?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::NewAllowed';
+        usize $before = $v->count();
+        // kind
+        $v->at('kind', 'string', '');
+        string $okKind = 'ip';
+        $rKind = $f->string('kind', required: false);
+        if ($rKind != null) {
+            $xKind = guard $rKind;
+            $xKind = nexus::Check::trim($xKind);
+            $xKind = nexus::Check::lower($xKind);
+            $v->notBlank($xKind);
+            $v->maxLength($xKind, 32);
+            $okKind = mv $xKind;
+        }
+        // value
+        $v->at('value', 'string', '');
+        string? $vValue = null;
+        $rValue = $f->string('value', required: true);
+        if ($rValue != null) {
+            $xValue = guard $rValue;
+            $xValue = nexus::Check::trim($xValue);
+            $v->notBlank($xValue);
+            $v->maxLength($xValue, 200);
+            $vValue = mv $xValue;
+        }
+        // note
+        $v->at('note', 'string', '');
+        string $okNote = '';
+        $rNote = $f->string('note', required: false);
+        if ($rNote != null) {
+            $xNote = guard $rNote;
+            $xNote = nexus::Check::trim($xNote);
+            $v->maxLength($xNote, 2000);
+            $okNote = mv $xNote;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okValue = guard $vValue;
+        return Sediment::Inputs::NewAllowed($kind: mv $okKind, $value: mv $okValue, $note: mv $okNote);
     }
 }
 
@@ -2386,11 +3250,27 @@ public struct NewServiceArgsDecoder
             $xRedact = guard $rRedact;
             $okRedact = mv $xRedact;
         }
+        // actorAttr
+        $v->at('actor_attr', 'string', '');
+        string? $okActorAttr = null;
+        $rActorAttr = $f->string('actor_attr', required: false);
+        if ($rActorAttr != null) {
+            $xActorAttr = guard $rActorAttr;
+            $okActorAttr = mv $xActorAttr;
+        }
+        // actorKind
+        $v->at('actor_kind', 'string', '');
+        string? $okActorKind = null;
+        $rActorKind = $f->string('actor_kind', required: false);
+        if ($rActorKind != null) {
+            $xActorKind = guard $rActorKind;
+            $okActorKind = mv $xActorKind;
+        }
         if ($v->count() != $before) {
             return null;
         }
         $okName = guard $vName;
-        return Sediment::Tools::NewServiceArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact);
+        return Sediment::Tools::NewServiceArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact, $actorAttr: mv $okActorAttr, $actorKind: mv $okActorKind);
     }
 }
 
@@ -2462,11 +3342,27 @@ public struct ServiceChangeArgsDecoder
             $xRedact = guard $rRedact;
             $okRedact = mv $xRedact;
         }
+        // actorAttr
+        $v->at('actor_attr', 'string', '');
+        string? $okActorAttr = null;
+        $rActorAttr = $f->string('actor_attr', required: false);
+        if ($rActorAttr != null) {
+            $xActorAttr = guard $rActorAttr;
+            $okActorAttr = mv $xActorAttr;
+        }
+        // actorKind
+        $v->at('actor_kind', 'string', '');
+        string? $okActorKind = null;
+        $rActorKind = $f->string('actor_kind', required: false);
+        if ($rActorKind != null) {
+            $xActorKind = guard $rActorKind;
+            $okActorKind = mv $xActorKind;
+        }
         if ($v->count() != $before) {
             return null;
         }
         $okName = guard $vName;
-        return Sediment::Tools::ServiceChangeArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact);
+        return Sediment::Tools::ServiceChangeArgs($name: mv $okName, $retentionDays: $okRetentionDays, $quotaBytesDay: $okQuotaBytesDay, $filter: mv $okFilter, $redact: mv $okRedact, $actorAttr: mv $okActorAttr, $actorKind: mv $okActorKind);
     }
 }
 
@@ -2733,7 +3629,7 @@ public struct CreateServiceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::CreateServiceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::CreateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name: 1 to 64 of a-z, 0-9, `.`, `-` and `_`, starting with a letter or digit, like `billing` or `shop-api`. Written in lower case."},"retention_days":{"type":"integer","description":"Days its events are kept; 0 or none for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 or none for no quota."},"filter":{"type":"string","description":"How hard secrets are kept out of its events before its own rules apply: `off`, `quick` (the default: secret-looking keys) or `heavy` (also tokens inside text)."},"redact":{"description":"Redaction rules applied before events are stored, `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::CreateServiceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::CreateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name: 1 to 64 of a-z, 0-9, `.`, `-` and `_`, starting with a letter or digit, like `billing` or `shop-api`. Written in lower case."},"retention_days":{"type":"integer","description":"Days its events are kept; 0 or none for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 or none for no quota."},"filter":{"type":"string","description":"How hard secrets are kept out of its events before its own rules apply: `off`, `quick` (the default: secret-looking keys) or `heavy` (also tokens inside text)."},"redact":{"description":"Redaction rules applied before events are stored, `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions."},"actor_attr":{"type":"string","description":"The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::CreateServiceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -2774,7 +3670,7 @@ public struct UpdateServiceToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::UpdateServiceToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::UpdateServiceToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::UpdateServiceTool', nexus::mcp::Schema::of('{"type":"object","properties":{"name":{"type":"string","maxLength":64,"minLength":1,"description":"The service\'s name (list_services)."},"retention_days":{"type":"integer","description":"Days its events are kept, 0 to 36500; 0 for the server\'s default."},"quota_bytes_day":{"type":"integer","description":"Raw bytes a day it may send, like `500000000` for 500 MB; 0 for no quota."},"filter":{"type":"string","description":"`off`, `quick` or `heavy`: how hard secrets are kept out of its events before its own rules apply."},"redact":{"description":"Its redaction rules, replacing the ones it has: `[{\\"pattern\\": \\"card=[0-9]+\\", \\"replace\\": \\"card=***\\"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on."},"actor_attr":{"type":"string","description":"The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard."},"actor_kind":{"type":"string","description":"The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors."}},"required":["name"],"additionalProperties":false}'), Sediment::Tools::UpdateServiceToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -3114,6 +4010,54 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Auth::RevokeTokenDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Auth::RevokeToken>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
+    $g->action<Sediment::Actions::Guard::ListActors>('Sediment::Actions::Guard::ListActors', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::ListActorsDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::ListActors>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::GetActor>('Sediment::Actions::Guard::GetActor', [nexus::PathParam('id', 'integer', false)], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::GetActorDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::GetActor>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::ListAllowed>('Sediment::Actions::Guard::ListAllowed', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::ListAllowedDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::ListAllowed>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::CreateAllowed>('Sediment::Actions::Guard::CreateAllowed', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::CreateAllowedDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::CreateAllowed>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::DeleteAllowed>('Sediment::Actions::Guard::DeleteAllowed', [nexus::PathParam('id', 'integer', false)], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::DeleteAllowedDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::DeleteAllowed>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::ListBans>('Sediment::Actions::Guard::ListBans', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::ListBansDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::ListBans>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::CreateBan>('Sediment::Actions::Guard::CreateBan', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::CreateBanDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::CreateBan>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::ReleaseBan>('Sediment::Actions::Guard::ReleaseBan', [nexus::PathParam('id', 'integer', false)], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::ReleaseBanDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::ReleaseBan>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::GetBlocklist>('Sediment::Actions::Guard::GetBlocklist', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::GetBlocklistDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::GetBlocklist>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireListReader>('Sediment::Middleware::RequireListReader')]);
+    $g->action<Sediment::Actions::Guard::ListListTokens>('Sediment::Actions::Guard::ListListTokens', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::ListListTokensDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::ListListTokens>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::CreateListToken>('Sediment::Actions::Guard::CreateListToken', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::CreateListTokenDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::CreateListToken>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Guard::RevokeListToken>('Sediment::Actions::Guard::RevokeListToken', [nexus::PathParam('id', '', false)], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Guard::RevokeListTokenDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Guard::RevokeListToken>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
     $g->action<Sediment::Actions::Ingest::Ingest>('Sediment::Actions::Ingest::Ingest', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Ingest::IngestDispatch::dispatch($payload);
     });
@@ -3164,6 +4108,11 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Actions::Admin::Prom>('Sediment::Actions::Admin::Prom');
     $g->name<Sediment::Actions::Admin::ServiceEdit>('Sediment::Actions::Admin::ServiceEdit');
     $g->name<Sediment::Actions::Admin::Access>('Sediment::Actions::Admin::Access');
+    $g->name<Sediment::Actions::Guard::ActorRow>('Sediment::Actions::Guard::ActorRow');
+    $g->name<Sediment::Actions::Guard::ActorDay>('Sediment::Actions::Guard::ActorDay');
+    $g->name<Sediment::Actions::Guard::History>('Sediment::Actions::Guard::History');
+    $g->name<Sediment::Actions::Guard::StrikeRow>('Sediment::Actions::Guard::StrikeRow');
+    $g->name<Sediment::Actions::Guard::Spans>('Sediment::Actions::Guard::Spans');
     $g->name<Sediment::Actions::Services::Seen>('Sediment::Actions::Services::Seen');
     $g->name<Sediment::Actions::Services::Volume>('Sediment::Actions::Services::Volume');
     $g->name<Sediment::App>('Sediment::App');
@@ -3193,6 +4142,20 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Commands::TokenCreate>('Sediment::Commands::TokenCreate');
     $g->name<Sediment::Commands::UserCreate>('Sediment::Commands::UserCreate');
     $g->name<Sediment::Config::SedimentConfig>('Sediment::Config::SedimentConfig');
+    $g->name<Sediment::Guard::Actors>('Sediment::Guard::Actors');
+    $g->name<Sediment::Guard::Allowed>('Sediment::Guard::Allowed');
+    $g->name<Sediment::Guard::Kept>('Sediment::Guard::Kept');
+    $g->name<Sediment::Guard::Allow>('Sediment::Guard::Allow');
+    $g->name<Sediment::Guard::Ban>('Sediment::Guard::Ban');
+    $g->name<Sediment::Guard::BanFilter>('Sediment::Guard::BanFilter');
+    $g->name<Sediment::Guard::Bans>('Sediment::Guard::Bans');
+    $g->name<Sediment::Guard::Listed>('Sediment::Guard::Listed');
+    $g->name<Sediment::Guard::Blocklist>('Sediment::Guard::Blocklist');
+    $g->name<Sediment::Guard::BlocklistTokens>('Sediment::Guard::BlocklistTokens');
+    $g->name<Sediment::Guard::Counted>('Sediment::Guard::Counted');
+    $g->name<Sediment::Guard::DayCounted>('Sediment::Guard::DayCounted');
+    $g->name<Sediment::Guard::Guard>('Sediment::Guard::Guard');
+    $g->name<Sediment::Guard::GuardState>('Sediment::Guard::GuardState');
     $g->name<Sediment::Ingest::Accepted>('Sediment::Ingest::Accepted');
     $g->name<Sediment::Ingest::IngestService>('Sediment::Ingest::IngestService');
     $g->name<Sediment::Ingest::Instances>('Sediment::Ingest::Instances');
@@ -3212,6 +4175,9 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::NewKey>('Sediment::Inputs::NewKey');
     $g->name<Sediment::Inputs::NewToken>('Sediment::Inputs::NewToken');
     $g->name<Sediment::Inputs::Credentials>('Sediment::Inputs::Credentials');
+    $g->name<Sediment::Inputs::NewBan>('Sediment::Inputs::NewBan');
+    $g->name<Sediment::Inputs::BanRelease>('Sediment::Inputs::BanRelease');
+    $g->name<Sediment::Inputs::NewAllowed>('Sediment::Inputs::NewAllowed');
     $g->name<Sediment::Intake::IntakeStats>('Sediment::Intake::IntakeStats');
     $g->name<Sediment::Intake::Conn>('Sediment::Intake::Conn');
     $g->name<Sediment::Intake::Checked>('Sediment::Intake::Checked');
@@ -3247,6 +4213,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Lifecycle::Retire>('Sediment::Lifecycle::Retire');
     $g->name<Sediment::Metrics::Metrics>('Sediment::Metrics::Metrics');
     $g->name<Sediment::Middleware::AdminToolGate>('Sediment::Middleware::AdminToolGate');
+    $g->name<Sediment::Middleware::RequireListReader>('Sediment::Middleware::RequireListReader');
     $g->name<Sediment::Middleware::Producer>('Sediment::Middleware::Producer');
     $g->name<Sediment::Middleware::RequireProducer>('Sediment::Middleware::RequireProducer');
     $g->name<Sediment::Middleware::Caller>('Sediment::Middleware::Caller');
@@ -3281,6 +4248,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Pipeline::Counted>('Sediment::Pipeline::Counted');
     $g->name<Sediment::Pipeline::Tally>('Sediment::Pipeline::Tally');
     $g->name<Sediment::Providers::AdminProvider>('Sediment::Providers::AdminProvider');
+    $g->name<Sediment::Providers::GuardProvider>('Sediment::Providers::GuardProvider');
     $g->name<Sediment::Providers::IngestProvider>('Sediment::Providers::IngestProvider');
     $g->name<Sediment::Providers::McpProvider>('Sediment::Providers::McpProvider');
     $g->name<Sediment::Providers::QueryProvider>('Sediment::Providers::QueryProvider');
@@ -3520,6 +4488,30 @@ public function configs(nexus::Env $env, container::Builder& $b) : status<nexus:
         int64 $xC0IntakeConns = guard $vC0IntakeConns;
         $okC0IntakeConns = $xC0IntakeConns;
     }
+    std::time::duration $okC0GuardFlush = std::time::duration::secs(2);
+    $vC0GuardFlush = $s->duration('SEDIMENT_GUARD_FLUSH', required: false);
+    if ($vC0GuardFlush != null) {
+        $xC0GuardFlush = guard $vC0GuardFlush;
+        $okC0GuardFlush = mv $xC0GuardFlush;
+    }
+    int64 $okC0GuardQueue = 100000;
+    int64? $vC0GuardQueue = $s->int64('SEDIMENT_GUARD_QUEUE', required: false);
+    if ($vC0GuardQueue != null) {
+        int64 $xC0GuardQueue = guard $vC0GuardQueue;
+        $okC0GuardQueue = $xC0GuardQueue;
+    }
+    int64 $okC0GuardActors = 200000;
+    int64? $vC0GuardActors = $s->int64('SEDIMENT_GUARD_ACTORS', required: false);
+    if ($vC0GuardActors != null) {
+        int64 $xC0GuardActors = guard $vC0GuardActors;
+        $okC0GuardActors = $xC0GuardActors;
+    }
+    int64 $okC0GuardKeepDays = 90;
+    int64? $vC0GuardKeepDays = $s->int64('SEDIMENT_GUARD_KEEP_DAYS', required: false);
+    if ($vC0GuardKeepDays != null) {
+        int64 $xC0GuardKeepDays = guard $vC0GuardKeepDays;
+        $okC0GuardKeepDays = $xC0GuardKeepDays;
+    }
     string $okC0Fault = '';
     $vC0Fault = $s->string('SEDIMENT_FAULT', required: false);
     if ($vC0Fault != null) {
@@ -3527,7 +4519,7 @@ public function configs(nexus::Env $env, container::Builder& $b) : status<nexus:
         $okC0Fault = mv $xC0Fault;
     }
     try $s->done();
-    $b->param<Sediment::Config::SedimentConfig>(Sediment::Config::SedimentConfig($data: mv $okC0Data, $blockBytes: $okC0BlockBytes, $flushAge: mv $okC0FlushAge, $level: $okC0Level, $compactLevel: $okC0CompactLevel, $compactBlockBytes: $okC0CompactBlockBytes, $compactAt: mv $okC0CompactAt, $codec: mv $okC0Codec, $workers: $okC0Workers, $segmentBytes: $okC0SegmentBytes, $segmentAge: mv $okC0SegmentAge, $snapshotEvery: mv $okC0SnapshotEvery, $journalGroup: mv $okC0JournalGroup, $journalGroupBytes: $okC0JournalGroupBytes, $journalFileBytes: $okC0JournalFileBytes, $journalQueue: $okC0JournalQueue, $maxEvent: $okC0MaxEvent, $maxBatch: $okC0MaxBatch, $dedupWindow: mv $okC0DedupWindow, $retentionDays: $okC0RetentionDays, $diskBudget: $okC0DiskBudget, $highWater: $okC0HighWater, $critical: $okC0Critical, $queryMaxBytes: $okC0QueryMaxBytes, $queryTimeout: mv $okC0QueryTimeout, $tailBytes: $okC0TailBytes, $intake: mv $okC0Intake, $intakeConns: $okC0IntakeConns, $fault: mv $okC0Fault));
+    $b->param<Sediment::Config::SedimentConfig>(Sediment::Config::SedimentConfig($data: mv $okC0Data, $blockBytes: $okC0BlockBytes, $flushAge: mv $okC0FlushAge, $level: $okC0Level, $compactLevel: $okC0CompactLevel, $compactBlockBytes: $okC0CompactBlockBytes, $compactAt: mv $okC0CompactAt, $codec: mv $okC0Codec, $workers: $okC0Workers, $segmentBytes: $okC0SegmentBytes, $segmentAge: mv $okC0SegmentAge, $snapshotEvery: mv $okC0SnapshotEvery, $journalGroup: mv $okC0JournalGroup, $journalGroupBytes: $okC0JournalGroupBytes, $journalFileBytes: $okC0JournalFileBytes, $journalQueue: $okC0JournalQueue, $maxEvent: $okC0MaxEvent, $maxBatch: $okC0MaxBatch, $dedupWindow: mv $okC0DedupWindow, $retentionDays: $okC0RetentionDays, $diskBudget: $okC0DiskBudget, $highWater: $okC0HighWater, $critical: $okC0Critical, $queryMaxBytes: $okC0QueryMaxBytes, $queryTimeout: mv $okC0QueryTimeout, $tailBytes: $okC0TailBytes, $intake: mv $okC0Intake, $intakeConns: $okC0IntakeConns, $guardFlush: mv $okC0GuardFlush, $guardQueue: $okC0GuardQueue, $guardActors: $okC0GuardActors, $guardKeepDays: $okC0GuardKeepDays, $fault: mv $okC0Fault));
     return .ok;
 }
 
@@ -3594,8 +4586,16 @@ public function envs() : array<nexus::EnvVar>
     $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE', $type: 'string', $fallback: nexus::EnvVar::text($d26), $required: false, $secret: false, $doc: 'Where the line intake listens for producers that keep a TCP connection open and write `<ingest token> <event>` lines (sediment events, or plain text), such as `127.0.0.1:3291`. Empty leaves it off. Plain TCP: put TLS in front of it.', $owner: 'Sediment::Config::SedimentConfig');
     int64 $d27 = 1024;
     $all[] = nexus::EnvVar($name: 'SEDIMENT_INTAKE_CONNS', $type: 'int64', $fallback: nexus::EnvVar::text($d27), $required: false, $secret: false, $doc: 'The most connections the line intake keeps open at once; more are closed as they come.', $owner: 'Sediment::Config::SedimentConfig');
-    string $d28 = '';
-    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`, for the recovery tests.', $owner: 'Sediment::Config::SedimentConfig');
+    std::time::duration $d28 = std::time::duration::secs(2);
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_FLUSH', $type: 'duration', $fallback: nexus::EnvVar::text($d28), $required: false, $secret: false, $doc: 'How often Guard writes what it counted about actors (and the strikes and bans its rules made) to the catalog.', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d29 = 100000;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_QUEUE', $type: 'int64', $fallback: nexus::EnvVar::text($d29), $required: false, $secret: false, $doc: 'The most events that may wait for Guard; more are dropped from its counts (never from the logs), so Guard never holds up ingestion.', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d30 = 200000;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_ACTORS', $type: 'int64', $fallback: nexus::EnvVar::text($d30), $required: false, $secret: false, $doc: 'The most actors whose rule windows Guard keeps in memory; the idlest are forgotten first.', $owner: 'Sediment::Config::SedimentConfig');
+    int64 $d31 = 90;
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_GUARD_KEEP_DAYS', $type: 'int64', $fallback: nexus::EnvVar::text($d31), $required: false, $secret: false, $doc: 'How many days of an actor\'s daily counts Guard keeps. Bans and strikes are kept for good.', $owner: 'Sediment::Config::SedimentConfig');
+    string $d32 = '';
+    $all[] = nexus::EnvVar($name: 'SEDIMENT_FAULT', $type: 'string', $fallback: nexus::EnvVar::text($d32), $required: false, $secret: false, $doc: 'Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`, for the recovery tests.', $owner: 'Sediment::Config::SedimentConfig');
     return $all;
 }
 
@@ -3623,6 +4623,18 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Auth::ListTokens>(Sediment::Actions::Auth::ListTokensDispatch::offer());
     $o->add<Sediment::Actions::Auth::CreateToken>(Sediment::Actions::Auth::CreateTokenDispatch::offer());
     $o->add<Sediment::Actions::Auth::RevokeToken>(Sediment::Actions::Auth::RevokeTokenDispatch::offer());
+    $o->add<Sediment::Actions::Guard::ListActors>(Sediment::Actions::Guard::ListActorsDispatch::offer());
+    $o->add<Sediment::Actions::Guard::GetActor>(Sediment::Actions::Guard::GetActorDispatch::offer());
+    $o->add<Sediment::Actions::Guard::ListAllowed>(Sediment::Actions::Guard::ListAllowedDispatch::offer());
+    $o->add<Sediment::Actions::Guard::CreateAllowed>(Sediment::Actions::Guard::CreateAllowedDispatch::offer());
+    $o->add<Sediment::Actions::Guard::DeleteAllowed>(Sediment::Actions::Guard::DeleteAllowedDispatch::offer());
+    $o->add<Sediment::Actions::Guard::ListBans>(Sediment::Actions::Guard::ListBansDispatch::offer());
+    $o->add<Sediment::Actions::Guard::CreateBan>(Sediment::Actions::Guard::CreateBanDispatch::offer());
+    $o->add<Sediment::Actions::Guard::ReleaseBan>(Sediment::Actions::Guard::ReleaseBanDispatch::offer());
+    $o->add<Sediment::Actions::Guard::GetBlocklist>(Sediment::Actions::Guard::GetBlocklistDispatch::offer());
+    $o->add<Sediment::Actions::Guard::ListListTokens>(Sediment::Actions::Guard::ListListTokensDispatch::offer());
+    $o->add<Sediment::Actions::Guard::CreateListToken>(Sediment::Actions::Guard::CreateListTokenDispatch::offer());
+    $o->add<Sediment::Actions::Guard::RevokeListToken>(Sediment::Actions::Guard::RevokeListTokenDispatch::offer());
     $o->add<Sediment::Actions::Ingest::Ingest>(Sediment::Actions::Ingest::IngestDispatch::offer());
     $o->add<Sediment::Actions::Query::Events>(Sediment::Actions::Query::EventsDispatch::offer());
     $o->add<Sediment::Actions::Query::Export>(Sediment::Actions::Query::ExportDispatch::offer());

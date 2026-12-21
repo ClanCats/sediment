@@ -1,0 +1,61 @@
+namespace Sediment::Guard;
+
+use std::thread;
+use Sediment::Native::Gzip;
+
+/**
+ * The blocklist of one kind as it is served: one value a line, gzipped too, and an ETag of its
+ * bytes, so an unchanged list gives the same ETag across restarts.
+ */
+public struct Listed
+{
+    public int64 $version;
+    public string $body;
+    public string $gzip;
+    public string $etag;
+    public int64 $count;
+}
+
+/**
+ * The active bans as plain text, for firewalls and proxies that fetch them every few minutes. The
+ * text of each kind is built once and kept until a ban changes, so a fetch that changed nothing
+ * costs a compare of the ETag.
+ */
+#[atomic]
+public class Blocklist
+{
+    private Bans $bans;
+    private thread::mutex<map<string, Listed>> $built = thread::mutex<map<string, Listed>>(map<string, Listed>());
+
+    public constructor(Bans $bans)
+    {
+        $this->bans = $bans;
+    }
+
+    /**
+     * The list of kind `$kind`, built again when the bans changed since it last was.
+     */
+    public function of(const string& $kind) : result<Listed, nexus::Problem>
+    {
+        int64 $version = $this->bans->version();
+        {
+            $held = $this->built->lock();
+            if ($held->value->has($kind) && $held->value->get($kind)->version == $version) {
+                return .ok($held->value[$kind]);
+            }
+        }
+        array<string> $values = try $this->bans->values($kind);
+        string $text = '';
+        foreach ($values as const &$v) {
+            $text->append($v);
+            $text->append("\n");
+        }
+        string $packed = Gzip::deflate($text, 6)->or('');
+        string $sum = crypto::hex(crypto::sha256($text));
+        string $tag = $sum->sub(0, 16)->clone();
+        Listed $l = Listed($version, $text, $packed, "\"{$tag}\"", $values->count() as int64);
+        $held = $this->built->lock();
+        $held->value[$kind] = $l;
+        return .ok($l);
+    }
+}

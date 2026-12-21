@@ -273,6 +273,17 @@ public struct NewServiceArgs
      * Redaction rules applied before events are stored, `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions.
      */
     public json::Value? $redact = null;
+    /**
+     * The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
 }
 
 /**
@@ -308,6 +319,17 @@ public struct ServiceChangeArgs
      * Its redaction rules, replacing the ones it has: `[{"pattern": "card=[0-9]+", "replace": "card=***"}]`, POSIX extended regular expressions; `[]` for none. They apply to batches accepted from now on.
      */
     public json::Value? $redact = null;
+    /**
+     * The attribute that says which actor (client) sent an event, like `http.ip`, so Guard counts and bans actors; empty leaves the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor that attribute names, like `ip` (the default) or `user`; services of one kind share their actors.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
 }
 
 /**

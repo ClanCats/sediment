@@ -1,0 +1,41 @@
+namespace Sediment::Middleware;
+
+use Sediment::Guard::BlocklistTokens;
+use Sediment::Services::{User, Users};
+
+/**
+ * Lets through list tokens, which read Guard's blocklist and nothing else, and admins' own tokens,
+ * so an admin can look at the list with theirs. Everybody else is refused.
+ */
+#[atomic]
+public class RequireListReader : nexus::Middleware
+{
+    private nexus::auth::Guards $guards;
+    private Users $users;
+
+    public constructor(nexus::auth::Guards $guards, Users $users)
+    {
+        $this->guards = $guards;
+        $this->users = $users;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Next $next) : nexus::Response
+    {
+        $id = guard $this->guards->demand($payload) else ($r) {
+            return $r;
+        };
+        if (BlocklistTokens::reads($id)) {
+            return $next->run($payload);
+        }
+        User? $found = guard $this->users->bySubject($id->subject) else ($p) {
+            return $payload->fail($p);
+        };
+        User $u = guard $found else {
+            return nexus::Response(json: json::object(['error' => 'only a list token or an admin may read the blocklist']), status: 403);
+        };
+        if (!$u->admin()) {
+            return nexus::Response(json: json::object(['error' => 'only a list token or an admin may read the blocklist']), status: 403);
+        }
+        return $next->run($payload);
+    }
+}

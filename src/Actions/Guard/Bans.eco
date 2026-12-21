@@ -1,0 +1,148 @@
+namespace Sediment::Actions::Guard;
+
+use Sediment::Guard::{Ban, BanFilter, Bans};
+use Sediment::Inputs::{BanRelease, NewBan};
+use Sediment::Middleware::Caller;
+use Sediment::Query::Params;
+
+/**
+ * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
+ * bans, newest first. `next` is the `before` of the next page, null on the last.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ListBans : nexus::Action
+{
+    private Bans $bans;
+
+    public constructor(Bans $bans)
+    {
+        $this->bans = $bans;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        BanFilter $f = try ListBans::filter($payload->request->query);
+        json::Value $out = try ListBans::page($this->bans, $f);
+        return .ok(nexus::Response(json: $out));
+    }
+
+    /**
+     * The filter the query parameters `state`, `kind`, `q`, `before` and `limit` (1 to 1000) say.
+     */
+    public static function filter(const nexus::Query& $p) : result<BanFilter, nexus::Problem>
+    {
+        BanFilter $f = BanFilter();
+        string $state = $p->get('state') ?? 'active';
+        if ($state != 'active' && $state != 'released' && $state != 'all') {
+            return .error(.invalid([nexus::FieldError('state', 'oneOf', 'state is active, released or all')]));
+        }
+        $f->state = $state;
+        $f->kind = $p->get('kind') ?? '';
+        $f->q = string::from(str::trim($p->get('q') ?? ''));
+        string $before = $p->get('before') ?? '';
+        if (!$before->empty()) {
+            int64 $b = guard str::int($before) else {
+                return .error(.invalid([nexus::FieldError('before', 'int', 'before is a ban id')]));
+            };
+            $f->before = $b;
+        }
+        string $limit = $p->get('limit') ?? '';
+        if (!$limit->empty()) {
+            int64 $l = guard str::int($limit) else {
+                return .error(.invalid([nexus::FieldError('limit', 'int', 'limit is 1 to 1000')]));
+            };
+            if ($l < 1 || $l > 1000) {
+                return .error(.invalid([nexus::FieldError('limit', 'range', 'limit is 1 to 1000')]));
+            }
+            $f->limit = $l;
+        }
+        return .ok($f);
+    }
+
+    /**
+     * One page of bans as `{"bans": [...], "next": <id>|null}`.
+     */
+    public static function page(Bans $bans, const BanFilter& $f) : result<json::Value, nexus::Problem>
+    {
+        array<Ban> $found = try $bans->list($f);
+        json::Value $list = json::arr();
+        foreach ($found as const &$b) {
+            $list[] = $b->toJson();
+        }
+        json::Value $next = json::Value::nil();
+        if (($found->count() as int64) == $f->limit && !$found->empty()) {
+            $next = json::Value::int($found[$found->count() - 1]->id);
+        }
+        return .ok(json::object(['bans' => $list, 'next' => $next]));
+    }
+}
+
+/**
+ * `POST /v1/admin/guard/bans`: bans an actor, or a range of addresses, by hand. `release_after`
+ * (`14d`, `12h`) releases it once that long passed; without it the ban stays until released.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class CreateBan : nexus::Action
+{
+    private Bans $bans;
+
+    public constructor(Bans $bans)
+    {
+        $this->bans = $bans;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<NewBan> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        int64? $after = try Spans::secs('release_after', $in->value->releaseAfter);
+        Ban $b = try $this->bans->ban($in->value->kind, $in->value->value, $in->value->note, $after, $c->user->id);
+        return .ok(nexus::Response(json: $b->toJson(), status: 201));
+    }
+}
+
+/**
+ * `POST /v1/admin/guard/bans/{id}/release`: releases a ban by hand. It stays in the actor's
+ * history, with who released it and why.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
+public class ReleaseBan : nexus::Action
+{
+    private Bans $bans;
+
+    public constructor(Bans $bans)
+    {
+        $this->bans = $bans;
+    }
+
+    public function handle(nexus::Payload& $payload, int64 $id, nexus::Body<BanRelease> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        Ban $b = try $this->bans->release($id, $in->value->note, $c->user->id);
+        return .ok(nexus::Response(json: $b->toJson()));
+    }
+}
+
+/**
+ * Spans as the Guard API takes them: `30s`, `10m`, `12h`, `14d`.
+ */
+public struct Spans
+{
+    /**
+     * Field `$field`'s span `$text` in seconds; null when it is null or empty.
+     */
+    public static function secs(const string& $field, string? $text) : result<int64?, nexus::Problem>
+    {
+        string $t = $text ?? '';
+        if ($t->empty()) {
+            return .ok(null);
+        }
+        int64 $ns = guard Params::span($t) else {
+            return .error(.invalid([nexus::FieldError($field, 'span', "'{$t}' is no span: give a number and s, m, h or d, like 14d")]));
+        };
+        int64 $s = $ns / 1000000000;
+        if ($s <= 0) {
+            return .error(.invalid([nexus::FieldError($field, 'span', 'a span is at least one second')]));
+        }
+        return .ok($s);
+    }
+}

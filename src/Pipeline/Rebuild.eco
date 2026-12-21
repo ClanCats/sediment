@@ -74,7 +74,7 @@ public struct Rebuild
      */
     public static function kept() : array<string>
     {
-        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired'];
+        array<string> $tables = ['services', 'users', 'user_services', 'tokens', 'oauth_clients', 'oauth_grants', 'producers', 'instances', 'dedup', 'stats_daily', 'expired', 'guard_rules', 'guard_actors', 'guard_daily', 'guard_bans', 'guard_strikes', 'guard_allow'];
         return $tables;
     }
 
@@ -431,8 +431,8 @@ public struct Rebuild
                 $problems[] = "{$file} is not a service: left out";
                 continue;
             };
-            array<sqlite::Value> $row = [.int($s->id), .text($s->name), .int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->createdAt), .text($s->filter->name())];
-            guard $catalog->write('INSERT INTO services (id, name, retention_days, quota_bytes_day, redact, created_at, filter) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, retention_days = excluded.retention_days, quota_bytes_day = excluded.quota_bytes_day, redact = excluded.redact, created_at = excluded.created_at, filter = excluded.filter', $row) else ($e) {
+            array<sqlite::Value> $row = [.int($s->id), .text($s->name), .int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .int($s->createdAt), .text($s->filter->name()), .text($s->actorAttr), .text($s->actorKind)];
+            guard $catalog->write('INSERT INTO services (id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, retention_days = excluded.retention_days, quota_bytes_day = excluded.quota_bytes_day, redact = excluded.redact, created_at = excluded.created_at, filter = excluded.filter, actor_attr = excluded.actor_attr, actor_kind = excluded.actor_kind', $row) else ($e) {
                 $problems[] = "{$file} could not be put back: {$e}";
                 continue;
             };

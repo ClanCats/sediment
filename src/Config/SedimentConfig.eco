@@ -179,6 +179,32 @@ public struct SedimentConfig
     public int64 $intakeConns = 1024;
 
     /**
+     * How often Guard writes what it counted about actors (and the strikes and bans its rules made)
+     * to the catalog.
+     */
+    #[nexus::env: 'GUARD_FLUSH']
+    public time::duration $guardFlush = time::duration::secs(2);
+
+    /**
+     * The most events that may wait for Guard; more are dropped from its counts (never from the
+     * logs), so Guard never holds up ingestion.
+     */
+    #[nexus::env: 'GUARD_QUEUE']
+    public int64 $guardQueue = 100000;
+
+    /**
+     * The most actors whose rule windows Guard keeps in memory; the idlest are forgotten first.
+     */
+    #[nexus::env: 'GUARD_ACTORS']
+    public int64 $guardActors = 200000;
+
+    /**
+     * How many days of an actor's daily counts Guard keeps. Bans and strikes are kept for good.
+     */
+    #[nexus::env: 'GUARD_KEEP_DAYS']
+    public int64 $guardKeepDays = 90;
+
+    /**
      * Debug builds only: crash on purpose at `after-journal`, `after-segment` or `after-catalog`,
      * for the recovery tests.
      */

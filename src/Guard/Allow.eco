@@ -1,0 +1,124 @@
+namespace Sediment::Guard;
+
+use std::thread;
+use std::time;
+use Sediment::Catalog::{Catalog, CatalogError};
+
+/**
+ * One entry of the allow list: an actor, or for `ip` a range, that rules never ban.
+ */
+public struct Allowed
+{
+    public int64 $id;
+    public string $kind;
+    public string $value;
+    public string $note = '';
+    public int64 $createdAt = 0;
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'kind' => $this->kind,
+            'value' => $this->value,
+            'note' => $this->note,
+            'created_at' => $this->createdAt,
+        ]);
+    }
+}
+
+/**
+ * The allow list as read from the catalog, once it was.
+ */
+internal struct Kept
+{
+    public bool $loaded = false;
+    public array<Allowed> $rows = [];
+}
+
+/**
+ * The allow list: actors and ranges (the office, a search engine's published addresses) that no
+ * rule bans, kept in the catalog and in memory, because Guard asks for every actor it counts. A
+ * ban made by hand still bans them.
+ */
+#[atomic]
+public class Allow
+{
+    private Catalog $catalog;
+    private thread::mutex<Kept> $cache = thread::mutex<Kept>(Kept());
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    public function all() : result<array<Allowed>, CatalogError>
+    {
+        {
+            $held = $this->cache->lock();
+            if ($held->value->loaded) {
+                return .ok($held->value->rows);
+            }
+        }
+        array<sqlite::Value> $none = [];
+        array<Allowed> $rows = try $this->catalog->rows<Allowed>('SELECT id, kind, value, note, created_at FROM guard_allow ORDER BY kind, value', $none, (const sqlite::Statement& $st) => Allowed($st->int(0) ?? 0, $st->text(1) ?? '', $st->text(2) ?? '', $st->text(3) ?? '', $st->int(4) ?? 0));
+        $held = $this->cache->lock();
+        $held->value = Kept(true, $rows);
+        return .ok($rows);
+    }
+
+    /**
+     * Whether actor `$value` of kind `$kind` is on the allow list, itself or in a range. A list
+     * that cannot be read allows nobody.
+     */
+    public function holds(const string& $kind, const string& $value) : bool
+    {
+        array<Allowed> $all = $this->all()->or([]);
+        foreach ($all as const &$a) {
+            if ($a->kind == $kind && Actors::holds($kind, $a->value, $value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Puts `$value` (an actor, or for `ip` a range) of kind `$kind` on the allow list.
+     */
+    public function add(const string& $kind, const string& $value, const string& $note) : result<Allowed, nexus::Problem>
+    {
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        string $entry = guard Actors::entry($kind, $value) else {
+            return .error(.invalid([nexus::FieldError('value', 'value', "'{$value}' is no {$kind} actor (or range)")]));
+        };
+        array<sqlite::Value> $args = [.text($kind), .text($entry), .text($note), .int(time::timestamp::now()->unix_secs())];
+        int64 $made = try $this->catalog->changed('INSERT INTO guard_allow (kind, value, note, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (kind, value) DO NOTHING', $args);
+        $this->forget();
+        if ($made == 0) {
+            return .error(.conflict("{$kind} {$entry} is on the allow list already"));
+        }
+        array<Allowed> $all = try $this->all();
+        foreach ($all as const &$a) {
+            if ($a->kind == $kind && $a->value == $entry) {
+                return .ok($a);
+            }
+        }
+        return .error(.server('the entry did not read back'));
+    }
+
+    public function remove(int64 $id) : result<bool, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($id)];
+        int64 $gone = try $this->catalog->changed('DELETE FROM guard_allow WHERE id = ?', $args);
+        $this->forget();
+        return .ok($gone > 0);
+    }
+
+    private function forget() : void
+    {
+        $held = $this->cache->lock();
+        $held->value = Kept();
+    }
+}

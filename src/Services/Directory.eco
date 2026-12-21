@@ -37,6 +37,18 @@ public struct Service
      */
     public Level $filter = Level::quick;
 
+    /**
+     * The attribute that says which actor sent an event (`http.ip`), for Guard; empty leaves the
+     * service out of Guard.
+     */
+    public string $actorAttr = '';
+
+    /**
+     * The kind of actor `actorAttr` names, like `ip` or `user`. Services of one kind share their
+     * actors, so an address seen by nginx and by the app is one actor.
+     */
+    public string $actorKind = 'ip';
+
     public const function toJson() : json::Value
     {
         return json::object([
@@ -46,6 +58,8 @@ public struct Service
             'quota_bytes_day' => $this->quotaBytesDay,
             'redact' => json::parse($this->redact)->or(json::arr()),
             'filter' => $this->filter->name(),
+            'actor_attr' => $this->actorAttr,
+            'actor_kind' => $this->actorKind,
             'created_at' => $this->createdAt,
         ]);
     }
@@ -94,6 +108,8 @@ public class Directory
             'quota_bytes_day' => $s->quotaBytesDay,
             'redact' => $s->redact,
             'filter' => $s->filter->name(),
+            'actor_attr' => $s->actorAttr,
+            'actor_kind' => $s->actorKind,
             'created_at' => $s->createdAt,
         ]));
     }
@@ -116,7 +132,7 @@ public class Directory
             return null;
         }
         Level $filter = Level::parse($doc->get('filter')?->asStr() ?? 'quick') ?? Level::quick;
-        return Service($id, $name, $doc->get('retention_days')?->asInt() ?? 0, $doc->get('quota_bytes_day')?->asInt() ?? 0, $doc->get('redact')?->asStr() ?? '[]', $doc->get('created_at')?->asInt() ?? 0, $filter);
+        return Service($id, $name, $doc->get('retention_days')?->asInt() ?? 0, $doc->get('quota_bytes_day')?->asInt() ?? 0, $doc->get('redact')?->asStr() ?? '[]', $doc->get('created_at')?->asInt() ?? 0, $filter, $doc->get('actor_attr')?->asStr() ?? '', $doc->get('actor_kind')?->asStr() ?? 'ip');
     }
 
     /**
@@ -126,7 +142,7 @@ public class Directory
     public function remember(int64 $id) : void
     {
         array<sqlite::Value> $args = [.int($id)];
-        $s = guard $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE id = ?', $args) else {
+        $s = guard $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind FROM services WHERE id = ?', $args) else {
             return;
         };
         $this->write($s);
@@ -214,7 +230,7 @@ public class Directory
             }
         }
         array<sqlite::Value> $args = [.int($id)];
-        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE id = ?', $args);
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind FROM services WHERE id = ?', $args);
     }
 
     /**
@@ -229,22 +245,22 @@ public class Directory
     public function named(const string& $name) : Service?
     {
         array<sqlite::Value> $args = [.text($name)];
-        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services WHERE name = ?', $args);
+        return $this->load('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind FROM services WHERE name = ?', $args);
     }
 
     public function all() : result<array<Service>, CatalogError>
     {
         array<sqlite::Value> $none = [];
-        return $this->catalog->rows<Service>('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter FROM services ORDER BY name', $none, (const sqlite::Statement& $st) => Directory::row($st));
+        return $this->catalog->rows<Service>('SELECT id, name, retention_days, quota_bytes_day, redact, created_at, filter, actor_attr, actor_kind FROM services ORDER BY name', $none, (const sqlite::Statement& $st) => Directory::row($st));
     }
 
     /**
-     * Changes a service's retention, quota, filter level and redaction rules.
+     * Changes a service's retention, quota, filter level, redaction rules and actor attribute.
      */
     public function update(const Service& $s) : status<CatalogError>
     {
-        array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .text($s->filter->name()), .int($s->id)];
-        try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ?, filter = ? WHERE id = ?', $args);
+        array<sqlite::Value> $args = [.int($s->retentionDays), .int($s->quotaBytesDay), .text($s->redact), .text($s->filter->name()), .text($s->actorAttr), .text($s->actorKind), .int($s->id)];
+        try $this->catalog->write('UPDATE services SET retention_days = ?, quota_bytes_day = ?, redact = ?, filter = ?, actor_attr = ?, actor_kind = ? WHERE id = ?', $args);
         {
             $held = $this->cache->lock();
             $held->value->remove($s->id);
@@ -273,7 +289,7 @@ public class Directory
     private static function row(const sqlite::Statement& $st) : Service
     {
         Level $filter = Level::parse($st->text(6) ?? 'quick') ?? Level::quick;
-        return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0, $filter);
+        return Service($st->int(0) ?? 0, $st->text(1) ?? '', $st->int(2) ?? 0, $st->int(3) ?? 0, $st->text(4) ?? '[]', $st->int(5) ?? 0, $filter, $st->text(7) ?? '', $st->text(8) ?? 'ip');
     }
 }
 

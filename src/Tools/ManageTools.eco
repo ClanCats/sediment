@@ -89,14 +89,14 @@ public class CreateServiceTool : nexus::mcp::Tool
         }
         // the settings are checked before anything is made, so a refused one leaves no service behind
         Service $probe = Service(0, $in->name);
-        try ServiceEdit::apply($probe, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter);
+        try ServiceEdit::apply($probe, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
         $s = guard $this->directory->ensure($in->name) else ($e) {
             return match ($e) {
                 .catalog($ce) => .error($ce),
                 else => .error(.invalid([nexus::FieldError('name', 'name', "{$e}")])),
             };
         };
-        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter);
+        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
         try $this->directory->update($s);
         return Manage::answer($this->directory, $s, "next: create_ingest_token with service={$s->name} gives its producer a token\n");
     }
@@ -118,11 +118,11 @@ public class UpdateServiceTool : nexus::mcp::Tool
     public function handle(nexus::Payload& $payload, ServiceChangeArgs $in) : result<nexus::Response, nexus::Problem>
     {
         $c = try $payload->state<Caller>();
-        if ($in->retentionDays == null && $in->quotaBytesDay == null && $in->redact == null && $in->filter == null) {
-            return .error(.badRequest('give what to change: retention_days, quota_bytes_day, filter or redact'));
+        if ($in->retentionDays == null && $in->quotaBytesDay == null && $in->redact == null && $in->filter == null && $in->actorAttr == null && $in->actorKind == null) {
+            return .error(.badRequest('give what to change: retention_days, quota_bytes_day, filter, redact, actor_attr or actor_kind'));
         }
         Service $s = try Manage::service($this->directory, $c, $in->name);
-        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter);
+        try ServiceEdit::apply($s, $in->retentionDays, $in->quotaBytesDay, $in->redact, $in->filter, $in->actorAttr, $in->actorKind);
         try $this->directory->update($s);
         return Manage::answer($this->directory, $s, '');
     }

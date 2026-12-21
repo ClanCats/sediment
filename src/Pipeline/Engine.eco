@@ -75,6 +75,8 @@ public class Engine
     private Pressure $pressure = Pressure();
     private atomic<bool> $running = atomic<bool>(false);
     private array<function<void(const array<Record>&)>> $listeners = [];
+    private array<function<void()>> $starts = [];
+    private array<function<void()>> $stops = [];
     private uint64 $began = 0;
 
     private Tally $tally = Tally();
@@ -96,6 +98,17 @@ public class Engine
     public function listen(function<void(const array<Record>&)> $listener) : void
     {
         $this->listeners[] = $listener;
+    }
+
+    /**
+     * Runs `$start` once the engine started and `$stop` once it stopped taking batches and
+     * published them, for work beside the pipeline that writes to the catalog: Guard. Add before
+     * `start`.
+     */
+    public function alongside(function<void()> $start, function<void()> $stop) : void
+    {
+        $this->starts[] = $start;
+        $this->stops[] = $stop;
     }
 
     /**
@@ -281,6 +294,9 @@ public class Engine
             $this->snapshots = $snapshots;
         }
         $this->running->store(true);
+        foreach ($this->starts as const &$f) {
+            $f();
+        }
         return .ok;
     }
 
@@ -369,6 +385,9 @@ public class Engine
         {
             $cg = $this->coordinator->lock();
             $cg->value = null;
+        }
+        foreach ($this->stops as const &$f) {
+            $f();
         }
         $this->lock = null;
     }

@@ -37,6 +37,19 @@ public struct ServiceChange
      * The filter level: `off`, `quick` or `heavy`.
      */
     public string? $filter = null;
+
+    /**
+     * The attribute that says which actor sent an event, like `http.ip`, for Guard; empty leaves
+     * the service out of Guard.
+     */
+    #[nexus::name: 'actor_attr']
+    public string? $actorAttr = null;
+
+    /**
+     * The kind of actor it names, like `ip` (the default) or `user`.
+     */
+    #[nexus::name: 'actor_kind']
+    public string? $actorKind = null;
 }
 
 /**

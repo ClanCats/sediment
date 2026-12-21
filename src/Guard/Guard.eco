@@ -1,0 +1,420 @@
+namespace Sediment::Guard;
+
+use std::fs;
+use std::thread;
+use std::time;
+use Sediment::Catalog::{Catalog, CatalogError};
+use Sediment::Codec::{Clock, Event, Severity};
+use Sediment::Config::SedimentConfig;
+use Sediment::Journal::Record;
+use Sediment::Metrics::Metrics;
+use Sediment::Services::Directory;
+
+/**
+ * One actor's events since the last flush, on their way to `guard_actors`. Times are unix seconds.
+ */
+internal struct Counted
+{
+    public string $kind;
+    public string $value;
+    public int64 $first;
+    public int64 $last;
+    public int64 $events = 0;
+}
+
+/**
+ * One actor's events in one service on one day since the last flush, on their way to
+ * `guard_daily`.
+ */
+internal struct DayCounted
+{
+    public string $kind;
+    public string $value;
+    public string $day;
+    public int64 $service;
+    public int64 $events = 0;
+    public int64 $warnings = 0;
+}
+
+internal enum GuardJob
+{
+    case events(int64 $service, string $kind, string $attr, array<Event> $events);
+    case attach(Catalog $catalog);
+    case detach;
+    case flush;
+    case release(int64 $now);
+    case prune(int64 $now);
+}
+
+/**
+ * Guard watches the actors of every service that names an actor attribute (`http.ip` on an
+ * access log): it counts what each one sends, keeps bans, and releases them once an actor stayed
+ * quiet long enough. Services without one cost nothing.
+ *
+ * The journal thread hands each accepted group here (`take`) after its fsync, so a retried batch
+ * is never counted twice and events are already redacted. One thread of its own counts them and
+ * writes the counts every `SEDIMENT_GUARD_FLUSH` in one transaction on a catalog connection of
+ * its own. More than `SEDIMENT_GUARD_QUEUE` events waiting are dropped (and counted), never
+ * waited for: Guard must not hold up ingestion.
+ */
+#[atomic]
+public class Guard
+{
+    private Directory $directory;
+    private Bans $bans;
+    private Metrics $metrics;
+    private GuardState $state;
+    private nexus::Mailbox<GuardJob> $mail;
+    private int64 $most;
+    private int64 $flushMs;
+    private atomic<bool> $on = atomic<bool>(false);
+    private thread::handle? $worker = null;
+
+    public constructor(Directory $directory, Bans $bans, Allow $allow, Metrics $metrics, const SedimentConfig& $config)
+    {
+        $this->directory = $directory;
+        $this->bans = $bans;
+        $this->metrics = $metrics;
+        $this->most = $config->guardQueue;
+        $this->flushMs = $config->guardFlush->as_millis() as int64;
+        if ($this->flushMs < 50) {
+            $this->flushMs = 50;
+        }
+        $state = GuardState($bans, $allow, $metrics, $config->guardKeepDays);
+        $this->state = $state;
+        $this->mail = nexus::Mailbox<GuardJob>(function[$state](GuardJob $job) : void {
+            $state->run($job);
+        });
+    }
+
+    /**
+     * An accepted group of journal records: the engine's listener. Only events of services with an
+     * actor attribute are kept, and only while fewer than `SEDIMENT_GUARD_QUEUE` wait.
+     */
+    public function take(const array<Record>& $records) : void
+    {
+        foreach ($records as const &$r) {
+            if ($r->events->empty()) {
+                continue;
+            }
+            $s = guard $this->directory->byId($r->service) else {
+                continue;
+            };
+            if ($s->actorAttr->empty()) {
+                continue;
+            }
+            int64 $n = $r->events->count() as int64;
+            if ($this->state->queued->load() + $n > $this->most) {
+                $this->metrics->guardDropped->add($n);
+                continue;
+            }
+            $this->state->queued->add($n);
+            array<Event> $events = $r->events;
+            $this->mail->put(.events($r->service, $s->actorKind, $s->actorAttr, mv $events));
+        }
+    }
+
+    /**
+     * Starts writing: a catalog connection of its own on `$file`, and the thread that flushes,
+     * releases and prunes on the clock.
+     */
+    public function start(const fs::path& $file) : status<CatalogError>
+    {
+        if ($this->on->load()) {
+            return .ok;
+        }
+        $catalog = try Catalog::open($file);
+        $this->mail->put(.attach($catalog));
+        $this->on->store(true);
+        Guard $self = $this;
+        int64 $every = $this->flushMs;
+        thread::handle $h = guard thread::spawn(function[$self, $every]() : void {
+            int64 $slept = 0;
+            int64 $sinceRelease = 0;
+            int64 $sincePrune = 0;
+            while ($self->alive()) {
+                thread::sleep(50);
+                $slept = $slept + 50;
+                $sinceRelease = $sinceRelease + 50;
+                $sincePrune = $sincePrune + 50;
+                if ($slept >= $every) {
+                    $self->post(.flush);
+                    $slept = 0;
+                }
+                if ($sinceRelease >= 60000) {
+                    $self->post(.release(time::timestamp::now()->unix_secs()));
+                    $sinceRelease = 0;
+                }
+                if ($sincePrune >= 3600000) {
+                    $self->post(.prune(time::timestamp::now()->unix_secs()));
+                    $sincePrune = 0;
+                }
+            }
+        }) else ($e) {
+            nexus::Logger::process()->error('guard did not start: actors are not counted', ['error' => $e->message()]);
+            return .ok;
+        };
+        $this->worker = $h;
+        // bans whose quiet time ran out while the server was down
+        $this->post(.release(time::timestamp::now()->unix_secs()));
+        return .ok;
+    }
+
+    public const function alive() : bool
+    {
+        return $this->on->load();
+    }
+
+    /**
+     * Hands `$job` to Guard's thread.
+     */
+    public function post(GuardJob $job) : void
+    {
+        $this->mail->put($job);
+    }
+
+    /**
+     * Stops the clock, writes what was counted and closes Guard's catalog connection. After the
+     * journal stopped, so nothing more arrives.
+     */
+    public function stop() : void
+    {
+        $this->on->store(false);
+        $this->worker?->join();
+        $this->worker = null;
+        $this->sync();
+        $this->mail->put(.detach);
+        $this->mail->settle();
+    }
+
+    /**
+     * Counts everything handed over so far and writes it, then answers: for tests, and at stop.
+     */
+    public function sync() : void
+    {
+        $this->mail->settle();
+        $this->mail->put(.flush);
+        $this->mail->settle();
+    }
+
+    /**
+     * Releases the bans whose quiet time ran out by `$now` (unix seconds), on Guard's thread, and
+     * waits for it: for tests.
+     */
+    public function release(int64 $now) : void
+    {
+        $this->mail->put(.release($now));
+        $this->mail->settle();
+    }
+
+    /**
+     * Forgets the daily counts older than `SEDIMENT_GUARD_KEEP_DAYS` as of `$now` (unix seconds),
+     * and the actors last seen before then that were never struck or banned; waits for it.
+     */
+    public function prune(int64 $now) : void
+    {
+        $this->mail->put(.prune($now));
+        $this->mail->settle();
+    }
+
+    /**
+     * Events handed over and not counted yet.
+     */
+    public const function queued() : int64
+    {
+        return $this->state->queued->load();
+    }
+
+    private static function yes(bool $b) : string
+    {
+        if ($b) {
+            return 'true';
+        }
+        return 'false';
+    }
+
+    /**
+     * The text of attribute `$key` of `$e`, as the `attr.*` filters compare it; null when it has
+     * none or it is no single value.
+     */
+    public static function attr(const Event& $e, const string& $key) : string?
+    {
+        foreach ($e->attrs as const &$a) {
+            if ($a->key != $key) {
+                continue;
+            }
+            return match ($a->value) {
+                .text($s) => $s,
+                .int($i) => "{$i}",
+                .bool($b) => Guard::yes($b),
+                else => null,
+            };
+        }
+        return null;
+    }
+}
+
+/**
+ * What Guard counted and not yet wrote, changed only on its own thread.
+ */
+#[atomic]
+internal class GuardState
+{
+    public atomic<int64> $queued = atomic<int64>(0);
+    private Bans $bans;
+    private Allow $allow;
+    private Metrics $metrics;
+    private int64 $keepDays;
+    private Catalog? $catalog = null;
+    private map<string, Counted> $actors = map<string, Counted>();
+    private map<string, DayCounted> $days = map<string, DayCounted>();
+
+    public constructor(Bans $bans, Allow $allow, Metrics $metrics, int64 $keepDays)
+    {
+        $this->bans = $bans;
+        $this->allow = $allow;
+        $this->metrics = $metrics;
+        $this->keepDays = $keepDays;
+    }
+
+    public function run(GuardJob $job) : void
+    {
+        match ($job) {
+            .events($service, $kind, $attr, $events) => {
+                $this->count($service, $kind, $attr, $events);
+                $this->queued->add(0 - ($events->count() as int64));
+            },
+            .attach($c) => {
+                $this->catalog = $c;
+            },
+            .detach => {
+                $this->catalog?->close();
+                $this->catalog = null;
+            },
+            .flush => {
+                $this->flush();
+            },
+            .release($now) => {
+                $this->release($now);
+            },
+            .prune($now) => {
+                $this->prune($now);
+            },
+        };
+    }
+
+    private function count(int64 $service, const string& $kind, const string& $attr, const array<Event>& $events) : void
+    {
+        foreach ($events as const &$e) {
+            $this->metrics->guardEvents->add(1);
+            string $raw = guard Guard::attr($e, $attr) else {
+                continue;
+            };
+            string $value = guard Actors::normal($kind, $raw) else {
+                $this->metrics->guardUnnamed->add(1);
+                continue;
+            };
+            int64 $t = $e->t / 1000000000;
+            string $key = "{$kind}\n{$value}";
+            if (!$this->actors->has($key)) {
+                $this->actors[$key] = Counted($kind, $value, $t, $t);
+            }
+            Counted& $c = $this->actors->at($key);
+            $c->events = $c->events + 1;
+            if ($t < $c->first) {
+                $c->first = $t;
+            }
+            if ($t > $c->last) {
+                $c->last = $t;
+            }
+            string $day = Clock::day($e->t);
+            string $dkey = "{$key}\n{$day}\n{$service}";
+            if (!$this->days->has($dkey)) {
+                $this->days[$dkey] = DayCounted($kind, $value, $day, $service);
+            }
+            DayCounted& $d = $this->days->at($dkey);
+            $d->events = $d->events + 1;
+            if ($e->severity->value() >= Severity::warn->value()) {
+                $d->warnings = $d->warnings + 1;
+            }
+        }
+    }
+
+    /**
+     * Writes what was counted since the last flush in one transaction. A flush that fails is
+     * logged and its counts are lost, which only makes the statistics low.
+     */
+    private function flush() : void
+    {
+        if ($this->actors->empty() && $this->days->empty()) {
+            return;
+        }
+        Catalog $c = guard $this->catalog else {
+            return;
+        };
+        array<Counted> $actors = [];
+        foreach ($this->actors as $k => const &$a) {
+            $actors[] = $a;
+        }
+        array<DayCounted> $days = [];
+        foreach ($this->days as $k => const &$d) {
+            $days[] = $d;
+        }
+        $this->actors = map<string, Counted>();
+        $this->days = map<string, DayCounted>();
+        guard $c->transaction(function[$c, $actors, $days]() : status<CatalogError> {
+            foreach ($actors as const &$a) {
+                array<sqlite::Value> $args = [.text($a->kind), .text($a->value), .int($a->first), .int($a->last), .int($a->events)];
+                try $c->run('INSERT INTO guard_actors (kind, value, first_seen, last_seen, events) VALUES (?, ?, ?, ?, ?) ON CONFLICT (kind, value) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), last_seen = MAX(last_seen, excluded.last_seen), events = events + excluded.events', $args);
+            }
+            foreach ($days as const &$d) {
+                array<sqlite::Value> $args = [.text($d->day), .int($d->service), .int($d->events), .int($d->warnings), .text($d->kind), .text($d->value)];
+                try $c->run('INSERT INTO guard_daily (actor_id, day, service_id, events, warnings) SELECT id, ?, ?, ?, ? FROM guard_actors WHERE kind = ? AND value = ? ON CONFLICT (actor_id, day, service_id) DO UPDATE SET events = events + excluded.events, warnings = warnings + excluded.warnings', $args);
+            }
+            return .ok;
+        }) else ($e) {
+            nexus::Logger::process()->warn('guard could not write its counts', ['error' => "{$e}"]);
+            return;
+        };
+    }
+
+    private function release(int64 $now) : void
+    {
+        int64 $n = guard $this->bans->due($now) else ($e) {
+            nexus::Logger::process()->warn('guard could not release bans', ['error' => "{$e}"]);
+            return;
+        };
+        if ($n > 0) {
+            nexus::Logger::process()->info('guard released quiet actors', ['bans' => $n]);
+        }
+    }
+
+    private function prune(int64 $now) : void
+    {
+        Catalog $c = guard $this->catalog else {
+            return;
+        };
+        int64 $cutoff = $now - $this->keepDays * 86400;
+        string $day = Clock::day($cutoff * 1000000000);
+        array<sqlite::Value> $byDay = [.text($day)];
+        while (true) {
+            int64 $gone = guard $c->changed('DELETE FROM guard_daily WHERE rowid IN (SELECT rowid FROM guard_daily WHERE day < ? LIMIT 10000)', $byDay) else ($e) {
+                nexus::Logger::process()->warn('guard could not forget old counts', ['error' => "{$e}"]);
+                return;
+            };
+            if ($gone < 10000) {
+                break;
+            }
+        }
+        array<sqlite::Value> $bySeen = [.int($cutoff)];
+        while (true) {
+            int64 $gone = guard $c->changed('DELETE FROM guard_actors WHERE id IN (SELECT a.id FROM guard_actors a WHERE a.last_seen < ? AND a.strikes = 0 AND NOT EXISTS (SELECT 1 FROM guard_bans b WHERE b.kind = a.kind AND b.value = a.value) LIMIT 10000)', $bySeen) else ($e) {
+                nexus::Logger::process()->warn('guard could not forget old actors', ['error' => "{$e}"]);
+                return;
+            };
+            if ($gone < 10000) {
+                break;
+            }
+        }
+    }
+}

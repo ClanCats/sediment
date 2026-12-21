@@ -135,6 +135,15 @@ public class Scrape : nexus::Action
         $out->line('sediment_query_blocks_total', 'result="skipped"', $m->blocksSkipped->load());
         $out->head('sediment_query_partial_total', 'Query pages a budget or the timeout cut short.', 'counter');
         $out->line('sediment_query_partial_total', '', $m->partial->load());
+        $out->head('sediment_guard_events_total', 'Events Guard looked at, by what came of them.', 'counter');
+        $out->line('sediment_guard_events_total', 'result="seen"', $m->guardEvents->load());
+        $out->line('sediment_guard_events_total', 'result="unnamed"', $m->guardUnnamed->load());
+        $out->line('sediment_guard_events_total', 'result="dropped"', $m->guardDropped->load());
+        $out->head('sediment_guard_strikes_total', 'Strikes Guard rules made.', 'counter');
+        $out->line('sediment_guard_strikes_total', '', $m->guardStrikes->load());
+        $out->head('sediment_guard_blocklist_fetches_total', 'Blocklist fetches, by whether the list had changed.', 'counter');
+        $out->line('sediment_guard_blocklist_fetches_total', 'result="changed"', $m->blocklistFetches->load() - $m->blocklistUnchanged->load());
+        $out->line('sediment_guard_blocklist_fetches_total', 'result="unchanged"', $m->blocklistUnchanged->load());
         $out->head('sediment_tail_subscribers', 'Live tails open.', 'gauge');
         $out->line('sediment_tail_subscribers', '', $this->tail->count() as int64);
 

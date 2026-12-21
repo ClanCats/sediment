@@ -1,0 +1,301 @@
+namespace Sediment::Guard;
+
+use std::time;
+use Sediment::Catalog::{Catalog, CatalogError};
+
+/**
+ * One ban of an actor (or, made by hand, of a range of addresses). A ban is never deleted: a
+ * released one stays, so an actor's history says every time it was banned and why.
+ */
+public struct Ban
+{
+    public int64 $id;
+    public string $kind;
+    public string $value;
+
+    /**
+     * `manual`, or `rule` for one a rule made.
+     */
+    public string $source;
+    public int64? $ruleId = null;
+
+    /**
+     * `active` or `released`.
+     */
+    public string $state;
+    public int64 $bannedAt;
+
+    /**
+     * The newest strike that made or extended it; `bannedAt` for a manual ban.
+     */
+    public int64 $lastStrikeAt;
+
+    /**
+     * Seconds without a strike after which it is released; null never releases it on its own.
+     */
+    public int64? $releaseAfter = null;
+    public int64? $releasesAt = null;
+    public int64? $releasedAt = null;
+
+    /**
+     * Why it was released: `quiet` (no strike for `releaseAfter`) or `manual`; empty while active.
+     */
+    public string $releaseReason = '';
+    public int64? $byUser = null;
+    public int64? $releasedBy = null;
+    public string $note = '';
+    public string $releaseNote = '';
+
+    public const function active() : bool
+    {
+        return $this->state == Bans::ACTIVE;
+    }
+
+    public const function toJson() : json::Value
+    {
+        return json::object([
+            'id' => $this->id,
+            'kind' => $this->kind,
+            'value' => $this->value,
+            'source' => $this->source,
+            'rule_id' => Bans::num($this->ruleId),
+            'state' => $this->state,
+            'banned_at' => $this->bannedAt,
+            'last_strike_at' => $this->lastStrikeAt,
+            'release_after' => Bans::num($this->releaseAfter),
+            'releases_at' => Bans::num($this->releasesAt),
+            'released_at' => Bans::num($this->releasedAt),
+            'release_reason' => $this->releaseReason,
+            'by_user' => Bans::num($this->byUser),
+            'released_by' => Bans::num($this->releasedBy),
+            'note' => $this->note,
+            'release_note' => $this->releaseNote,
+        ]);
+    }
+}
+
+/**
+ * Which bans to list: by state (`active`, `released` or `all`), kind, a part of the value, and
+ * older than id `before` for the next page.
+ */
+public struct BanFilter
+{
+    public string $state = 'active';
+    public string $kind = '';
+    public string $q = '';
+    public int64 $before = 0;
+    public int64 $limit = 100;
+}
+
+/**
+ * The bans in the catalog, made by hand or by rules, released by hand or once an actor stayed quiet
+ * long enough. Every change bumps `version`, which tells the blocklist to build itself again.
+ */
+#[atomic]
+public class Bans
+{
+    public const string ACTIVE = 'active';
+    public const string RELEASED = 'released';
+    public const string SELECT = 'SELECT id, kind, value, source, rule_id, state, banned_at, last_strike_at, release_after, releases_at, released_at, release_reason, by_user, released_by, note, release_note FROM guard_bans';
+
+    private Catalog $catalog;
+    private atomic<int64> $version = atomic<int64>(1);
+
+    public constructor(Catalog $catalog)
+    {
+        $this->catalog = $catalog;
+    }
+
+    /**
+     * Grows on every change to the bans, so the blocklist knows to read them again.
+     */
+    public const function version() : int64
+    {
+        return $this->version->load();
+    }
+
+    /**
+     * Says the bans changed outside this class: a flush of Guard's that made or extended bans.
+     */
+    public function bump() : void
+    {
+        $this->version->add(1);
+    }
+
+    /**
+     * Bans `$value` (one actor, or for `ip` a range) of kind `$kind` by hand, released after
+     * `$releaseAfter` seconds or never when that is null. An entry banned already is a conflict.
+     */
+    public function ban(const string& $kind, const string& $value, const string& $note, int64? $releaseAfter, int64? $byUser) : result<Ban, nexus::Problem>
+    {
+        if (!Actors::kind($kind)) {
+            return .error(.invalid([nexus::FieldError('kind', 'kind', Actors::KIND_RULE)]));
+        }
+        string $entry = guard Actors::entry($kind, $value) else {
+            return .error(.invalid([nexus::FieldError('value', 'value', "'{$value}' is no {$kind} actor (or range) Guard can ban")]));
+        };
+        if ($releaseAfter != null && ($releaseAfter ?? 0) <= 0) {
+            return .error(.invalid([nexus::FieldError('release_after', 'range', 'release after a positive span like 14d, or never')]));
+        }
+        Ban? $have = try $this->current($kind, $entry);
+        if ($have != null) {
+            return .error(.conflict("{$kind} {$entry} is banned already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        sqlite::Value $after = Bans::opt($releaseAfter);
+        sqlite::Value $at = .none;
+        if ($releaseAfter != null) {
+            $at = .int($now + ($releaseAfter ?? 0));
+        }
+        array<sqlite::Value> $args = [.text($kind), .text($entry), .int($now), .int($now), $after, $at, Bans::opt($byUser), .text($note)];
+        try $this->catalog->write('INSERT INTO guard_bans (kind, value, source, state, banned_at, last_strike_at, release_after, releases_at, by_user, note) VALUES (?, ?, \'manual\', \'active\', ?, ?, ?, ?, ?, ?)', $args);
+        $this->bump();
+        Ban? $made = try $this->current($kind, $entry);
+        Ban $b = guard $made else {
+            return .error(.server('the ban did not read back'));
+        };
+        return .ok($b);
+    }
+
+    /**
+     * Releases ban `$id` by hand. Its row stays, with who released it and why.
+     */
+    public function release(int64 $id, const string& $note, int64? $byUser) : result<Ban, nexus::Problem>
+    {
+        Ban? $found = try $this->get($id);
+        Ban $b = guard $found else {
+            return .error(.notFound("ban {$id}"));
+        };
+        if (!$b->active()) {
+            return .error(.conflict("ban {$id} is released already"));
+        }
+        int64 $now = time::timestamp::now()->unix_secs();
+        array<sqlite::Value> $args = [.int($now), Bans::opt($byUser), .text($note), .int($id)];
+        try $this->catalog->write('UPDATE guard_bans SET state = \'released\', released_at = ?, release_reason = \'manual\', released_by = ?, release_note = ? WHERE id = ? AND state = \'active\'', $args);
+        $this->bump();
+        Ban? $after = try $this->get($id);
+        Ban $done = guard $after else {
+            return .error(.server('the ban did not read back'));
+        };
+        return .ok($done);
+    }
+
+    /**
+     * Releases every active ban whose quiet period ended by `$now` (unix seconds): the actor had
+     * no strike for its `release_after`. Answers how many.
+     */
+    public function due(int64 $now) : result<int64, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($now), .int($now)];
+        int64 $n = try $this->catalog->changed('UPDATE guard_bans SET state = \'released\', released_at = ?, release_reason = \'quiet\' WHERE state = \'active\' AND releases_at IS NOT NULL AND releases_at <= ?', $args);
+        if ($n > 0) {
+            $this->bump();
+        }
+        return .ok($n);
+    }
+
+    public function get(int64 $id) : result<Ban?, CatalogError>
+    {
+        array<sqlite::Value> $args = [.int($id)];
+        array<Ban> $found = try $this->catalog->rows<Ban>(Bans::SELECT->concat(' WHERE id = ?'), $args, (const sqlite::Statement& $st) => Bans::row($st));
+        if ($found->empty()) {
+            return .ok(null);
+        }
+        return .ok($found[0]);
+    }
+
+    /**
+     * The active ban of `$value` (as `Actors::entry` writes it), if there is one.
+     */
+    public function current(const string& $kind, const string& $value) : result<Ban?, CatalogError>
+    {
+        array<sqlite::Value> $args = [.text($kind), .text($value)];
+        array<Ban> $found = try $this->catalog->rows<Ban>(Bans::SELECT->concat(' WHERE kind = ? AND value = ? AND state = \'active\''), $args, (const sqlite::Statement& $st) => Bans::row($st));
+        if ($found->empty()) {
+            return .ok(null);
+        }
+        return .ok($found[0]);
+    }
+
+    /**
+     * Every ban of `$value`, active or not, newest first: an actor's history.
+     */
+    public function of(const string& $kind, const string& $value) : result<array<Ban>, CatalogError>
+    {
+        array<sqlite::Value> $args = [.text($kind), .text($value)];
+        return $this->catalog->rows<Ban>(Bans::SELECT->concat(' WHERE kind = ? AND value = ? ORDER BY id DESC'), $args, (const sqlite::Statement& $st) => Bans::row($st));
+    }
+
+    /**
+     * The bans `$f` asks for, newest first.
+     */
+    public function list(const BanFilter& $f) : result<array<Ban>, CatalogError>
+    {
+        string $where = '1 = 1';
+        array<sqlite::Value> $args = [];
+        if ($f->state == Bans::ACTIVE || $f->state == Bans::RELEASED) {
+            $where->append(' AND state = ?');
+            $args[] = .text($f->state);
+        }
+        if (!$f->kind->empty()) {
+            $where->append(' AND kind = ?');
+            $args[] = .text($f->kind);
+        }
+        if (!$f->q->empty()) {
+            $where->append(' AND instr(value, ?) > 0');
+            $args[] = .text($f->q);
+        }
+        if ($f->before > 0) {
+            $where->append(' AND id < ?');
+            $args[] = .int($f->before);
+        }
+        $args[] = .int($f->limit);
+        return $this->catalog->rows<Ban>(Bans::SELECT->concat(" WHERE {$where} ORDER BY id DESC LIMIT ?"), $args, (const sqlite::Statement& $st) => Bans::row($st));
+    }
+
+    /**
+     * The values of every active ban of kind `$kind`, sorted: the blocklist.
+     */
+    public function values(const string& $kind) : result<array<string>, CatalogError>
+    {
+        array<sqlite::Value> $args = [.text($kind)];
+        return $this->catalog->rows<string>('SELECT value FROM guard_bans WHERE kind = ? AND state = \'active\' ORDER BY value', $args, (const sqlite::Statement& $st) => $st->text(0) ?? '');
+    }
+
+    /**
+     * How many bans are active, of every kind.
+     */
+    public function count() : int64
+    {
+        array<sqlite::Value> $none = [];
+        int64? $n = $this->catalog->scalar('SELECT COUNT(*) FROM guard_bans WHERE state = \'active\'', $none)->or(null);
+        return $n ?? 0;
+    }
+
+    public static function row(const sqlite::Statement& $st) : Ban
+    {
+        return Ban($st->int(0) ?? 0, $st->text(1) ?? '', $st->text(2) ?? '', $st->text(3) ?? '', $st->int(4), $st->text(5) ?? '', $st->int(6) ?? 0, $st->int(7) ?? 0, $st->int(8), $st->int(9), $st->int(10), $st->text(11) ?? '', $st->int(12), $st->int(13), $st->text(14) ?? '', $st->text(15) ?? '');
+    }
+
+    /**
+     * A nullable integer as JSON: a number, or null.
+     */
+    public static function num(int64? $v) : json::Value
+    {
+        int64 $n = guard $v else {
+            return json::Value::nil();
+        };
+        return json::Value::int($n);
+    }
+
+    /**
+     * A nullable integer as an SQL value.
+     */
+    public static function opt(int64? $v) : sqlite::Value
+    {
+        int64 $n = guard $v else {
+            return .none;
+        };
+        return .int($n);
+    }
+}
