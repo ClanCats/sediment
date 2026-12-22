@@ -1,10 +1,10 @@
 namespace Sediment::Providers;
 
-use Sediment::Actions::Auth::{CreateToken, ListTokens, Login, Me, RevokeToken};
+use Sediment::Actions::Auth::{CloseSession, CreateToken, ListTokens, ListMethods, Login, Me, OpenGoogleSession, OpenSession, RevokeToken};
 use Sediment::Middleware::{AdminToolGate, RequireAdmin, RequireUser};
 use Sediment::Services::{Directory, TokenService, Users};
-use Sediment::Transformers::{IssuedTokenTransformer, TokenTransformer, UserTransformer};
-use Sediment::Types::IssuedToken;
+use Sediment::Transformers::{IssuedTokenTransformer, SessionTransformer, SignInMethodsTransformer, TokenTransformer, UserTransformer};
+use Sediment::Types::{IssuedToken, SignInMethods};
 use container::Container;
 
 /**
@@ -18,6 +18,8 @@ public class AuthProvider : nexus::Provider
         $app->bind<TokenService>(scoped: (Container $c) => TokenService($c->get<carbon::Session>()));
         $app->bindTransformer<nexus::auth::StoredToken, TokenTransformer>(TokenTransformer($app->get<Directory>()));
         $app->bindTransformer<IssuedToken, IssuedTokenTransformer>();
+        $app->bindTransformer<nexus::auth::Opened, SessionTransformer>();
+        $app->bindTransformer<SignInMethods, SignInMethodsTransformer>();
         $app->bindAction<ListTokens>((Container $c) => ListTokens($c->get<Users>(), $c->get<TokenTransformer>()))
             ->route([.get], '/v1/tokens');
         $app->bindAction<CreateToken>((Container $c) => CreateToken($c->get<Users>(), $c->get<IssuedTokenTransformer>()))
@@ -28,6 +30,14 @@ public class AuthProvider : nexus::Provider
         $app->bind<RequireAdmin>(shared: (Container $c) => RequireAdmin());
         $app->bindAction<Login>((Container $c) => Login($c->get<Users>(), $c->get<nexus::auth::Tokens>(), $c->get<IssuedTokenTransformer>()))
             ->route([.post], '/v1/auth/login');
+        $app->bindAction<OpenSession>((Container $c) => OpenSession($c->get<Users>(), $c->get<SessionTransformer>()))
+            ->route([.post], '/v1/auth/session');
+        $app->bindAction<ListMethods>((Container $c) => ListMethods($c->get<nexus::connect::Connectors>(), $c->get<SignInMethodsTransformer>()))
+            ->route([.get], '/v1/auth/methods');
+        $app->bindAction<OpenGoogleSession>((Container $c) => OpenGoogleSession($c->get<nexus::connect::Connect>(), $c->get<nexus::connect::Accounts>(), $c->get<Users>(), $c->get<nexus::auth::Sessions>(), $c->get<SessionTransformer>()))
+            ->route([.post], '/v1/auth/google');
+        $app->bindAction<CloseSession>((Container $c) => CloseSession($c->get<nexus::auth::Sessions>()))
+            ->route([.delete], '/v1/auth/session');
         $app->bindAction<Me>((Container $c) => Me($c->get<UserTransformer>()))
             ->route([.get], '/v1/me');
         // admin tools carry RequireAdmin each; the gate also keeps them out of the tool list of others

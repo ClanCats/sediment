@@ -6,7 +6,7 @@ use Sediment::Auth::{Subject, SubjectKind};
 
 /**
  * Every token sediment issued, as nexus-auth keeps them in the app's database (`auth_tokens`):
- * the browsers signed in (`web`), personal tokens for MCP and scripts, list tokens, and the
+ * sign-ins of scripts (`web`), personal tokens for MCP and scripts, list tokens, and the
  * producers' ingest tokens. Adds to nexus-auth's store what sediment's lists and clean-ups need.
  */
 public class TokenService

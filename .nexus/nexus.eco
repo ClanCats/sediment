@@ -633,6 +633,55 @@ public struct UpdateUserDispatch
 namespace Sediment::Actions::Auth;
 
 /**
+ * Runs Sediment::Actions::Auth::CloseSession.
+ */
+public struct CloseSessionDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Auth::CloseSession::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Auth::CloseSession>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Auth::CloseSession unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`DELETE /v1/auth/session`: signs out, ending the session this request is signed with. A token is refused: a script must not end its own personal token by signing out.';
+    }
+
+    /**
+     * What Sediment::Actions::Auth::CloseSession offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Auth::CloseSessionDispatch::call($payload, $args);
+        };
+        $offer = nexus::mcp::Offer('Sediment::Actions::Auth::CloseSession', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Auth::CloseSessionDispatch::about(), mv $call);
+        $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')];
+        return $offer;
+    }
+
+    /**
+     * Reads what Sediment::Actions::Auth::CloseSession::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Auth::CloseSession>();
+        $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
  * Runs Sediment::Actions::Auth::CreateToken.
  */
 public struct CreateTokenDispatch
@@ -688,6 +737,53 @@ public struct CreateTokenDispatch
         $argIn = nexus::Body<Sediment::Inputs::NewToken>(mv $valueIn);
         $target = $payload->get<Sediment::Actions::Auth::CreateToken>();
         $result = $target->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Auth::ListMethods.
+ */
+public struct ListMethodsDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Auth::ListMethods::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $action = $payload->get<Sediment::Actions::Auth::ListMethods>();
+        $result = $action->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Auth::ListMethods unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`GET /v1/auth/methods`: which ways to sign in the login page offers besides the password. No token needed.';
+    }
+
+    /**
+     * What Sediment::Actions::Auth::ListMethods offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Auth::ListMethodsDispatch::call($payload, $args);
+        };
+        return nexus::mcp::Offer('Sediment::Actions::Auth::ListMethods', nexus::mcp::Schema::of('{"type":"object","properties":{},"additionalProperties":false}'), Sediment::Actions::Auth::ListMethodsDispatch::about(), mv $call);
+    }
+
+    /**
+     * Reads what Sediment::Actions::Auth::ListMethods::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $target = $payload->get<Sediment::Actions::Auth::ListMethods>();
+        $result = $target->handle($payload);
         return nexus::Reply::of($payload, $result);
     }
 }
@@ -769,7 +865,7 @@ public struct LoginDispatch
      */
     public static function about() : string
     {
-        return '`POST /v1/auth/login`: an email and a password for a browser token.';
+        return '`POST /v1/auth/login`: an email and a password for a bearer token that expires, for scripts. The web UI opens a signed session instead (`OpenSession`).';
     }
 
     /**
@@ -844,6 +940,122 @@ public struct MeDispatch
     {
         $target = $payload->get<Sediment::Actions::Auth::Me>();
         $result = $target->handle($payload);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Auth::OpenGoogleSession.
+ */
+public struct OpenGoogleSessionDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Auth::OpenGoogleSession::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::GoogleReturnDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::GoogleReturn>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Auth::OpenGoogleSession>();
+        $result = $action->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Auth::OpenGoogleSession unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/auth/google`: a finished sign in with Google for a signed session, as `OpenSession` answers one. The sign in is claimed once, by the browser that started it and came back; only a user an admin added gets a session, anybody else a 403.';
+    }
+
+    /**
+     * What Sediment::Actions::Auth::OpenGoogleSession offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Auth::OpenGoogleSessionDispatch::call($payload, $args);
+        };
+        return nexus::mcp::Offer('Sediment::Actions::Auth::OpenGoogleSession', nexus::mcp::Schema::of('{"type":"object","properties":{"attempt":{"type":"string","minLength":1,"maxLength":64},"proof":{"type":"string","minLength":1,"maxLength":128},"binding":{"type":"string","minLength":1,"maxLength":128}},"required":["attempt","proof","binding"],"additionalProperties":false}'), Sediment::Actions::Auth::OpenGoogleSessionDispatch::about(), mv $call);
+    }
+
+    /**
+     * Reads what Sediment::Actions::Auth::OpenGoogleSession::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Inputs::GoogleReturnDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::GoogleReturn>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Auth::OpenGoogleSession>();
+        $result = $target->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+}
+
+/**
+ * Runs Sediment::Actions::Auth::OpenSession.
+ */
+public struct OpenSessionDispatch
+{
+    /**
+     * Reads what Sediment::Actions::Auth::OpenSession::handle() asks for, calls it and turns
+     * the result into a response.
+     */
+    internal static function dispatch(nexus::Payload& $payload) : nexus::Response
+    {
+        $fieldsIn = guard nexus::Fields::body($payload) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $valueIn = guard Sediment::Inputs::CredentialsDecoder::decode($payload, $fieldsIn) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::Credentials>(mv $valueIn);
+        $action = $payload->get<Sediment::Actions::Auth::OpenSession>();
+        $result = $action->handle($payload, mv $argIn);
+        return nexus::Reply::of($payload, $result);
+    }
+
+    /**
+     * What MCP clients read of Sediment::Actions::Auth::OpenSession unless the app says more.
+     */
+    public static function about() : string
+    {
+        return '`POST /v1/auth/session`: an email and a password for a signed session, what the web UI signs in with. Its secret is in this answer only; every request after is signed with it.';
+    }
+
+    /**
+     * What Sediment::Actions::Auth::OpenSession offers MCP clients, and how it runs.
+     */
+    public static function offer() : nexus::mcp::Offer
+    {
+        $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
+            return Sediment::Actions::Auth::OpenSessionDispatch::call($payload, $args);
+        };
+        return nexus::mcp::Offer('Sediment::Actions::Auth::OpenSession', nexus::mcp::Schema::of('{"type":"object","properties":{"email":{"type":"string","maxLength":320,"minLength":1},"password":{"type":"string","maxLength":200,"minLength":1}},"required":["email","password"],"additionalProperties":false}'), Sediment::Actions::Auth::OpenSessionDispatch::about(), mv $call);
+    }
+
+    /**
+     * Reads what Sediment::Actions::Auth::OpenSession::handle() asks for from tool arguments,
+     * calls it and turns the result into a response.
+     */
+    public static function call(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response
+    {
+        $valueIn = guard Sediment::Inputs::CredentialsDecoder::decode($payload, $args) else ($p) {
+            return nexus::Reply::problem($payload, $p);
+        };
+        $argIn = nexus::Body<Sediment::Inputs::Credentials>(mv $valueIn);
+        $target = $payload->get<Sediment::Actions::Auth::OpenSession>();
+        $result = $target->handle($payload, mv $argIn);
         return nexus::Reply::of($payload, $result);
     }
 }
@@ -4508,6 +4720,70 @@ public struct CredentialsDecoder
 }
 
 /**
+ * Reads and checks a Sediment::Inputs::GoogleReturn from request fields.
+ */
+public struct GoogleReturnDecoder
+{
+    /**
+     * A Sediment::Inputs::GoogleReturn from `$f`, or the problem holding everything refused.
+     */
+    public static function decode(nexus::Payload& $payload, nexus::Fields& $f) : result<Sediment::Inputs::GoogleReturn, nexus::Problem>
+    {
+        $value = GoogleReturnDecoder::read($payload, $f);
+        try $f->done();
+        $out = guard $value;
+        return .ok(mv $out);
+    }
+
+    /**
+     * A Sediment::Inputs::GoogleReturn from `$f`, or null when anything was refused.
+     */
+    public static function read(nexus::Payload& $payload, nexus::Fields& $f) : Sediment::Inputs::GoogleReturn?
+    {
+        $v = $f->check;
+        $v->input = 'Sediment::Inputs::GoogleReturn';
+        usize $before = $v->count();
+        // attempt
+        $v->at('attempt', 'string', '');
+        string? $vAttempt = null;
+        $rAttempt = $f->string('attempt', required: true);
+        if ($rAttempt != null) {
+            $xAttempt = guard $rAttempt;
+            $v->minLength($xAttempt, 1);
+            $v->maxLength($xAttempt, 64);
+            $vAttempt = mv $xAttempt;
+        }
+        // proof
+        $v->at('proof', 'string', '');
+        string? $vProof = null;
+        $rProof = $f->string('proof', required: true);
+        if ($rProof != null) {
+            $xProof = guard $rProof;
+            $v->minLength($xProof, 1);
+            $v->maxLength($xProof, 128);
+            $vProof = mv $xProof;
+        }
+        // binding
+        $v->at('binding', 'string', '');
+        string? $vBinding = null;
+        $rBinding = $f->string('binding', required: true);
+        if ($rBinding != null) {
+            $xBinding = guard $rBinding;
+            $v->minLength($xBinding, 1);
+            $v->maxLength($xBinding, 128);
+            $vBinding = mv $xBinding;
+        }
+        if ($v->count() != $before) {
+            return null;
+        }
+        $okAttempt = guard $vAttempt;
+        $okProof = guard $vProof;
+        $okBinding = guard $vBinding;
+        return Sediment::Inputs::GoogleReturn($attempt: mv $okAttempt, $proof: mv $okProof, $binding: mv $okBinding);
+    }
+}
+
+/**
  * Reads and checks a Sediment::Inputs::MetricChangeArgs from request fields.
  */
 public struct MetricChangeArgsDecoder
@@ -8113,6 +8389,37 @@ public interface IssuedTokenMapping
 }
 
 /**
+ * How a Sediment::Types::SignInMethods is written in its default shape: conform a
+ * nexus::rest::Transformer<Sediment::Types::SignInMethods> to it as well.
+ */
+public interface SignInMethodsMapping
+{
+    function name() : string
+    {
+        return 'sign_in_methods';
+    }
+
+    function availableIncludes() : array<string>
+    {
+        array<string> $out = [];
+        foreach ($this->extraIncludes() as const &$extra) {
+            $out[] = $extra;
+        }
+        return $out;
+    }
+
+    function defaultIncludes() : array<string>
+    {
+        return array<string>();
+    }
+
+    function map(const Sediment::Types::SignInMethods& $m, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->bool('google', $m->google);
+    }
+}
+
+/**
  * How a Sediment::Types::Training is written in its default shape: conform a
  * nexus::rest::Transformer<Sediment::Types::Training> to it as well.
  */
@@ -8820,10 +9127,17 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Admin::UpdateUserDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Admin::UpdateUser>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')]);
+    $g->action<Sediment::Actions::Auth::CloseSession>('Sediment::Actions::Auth::CloseSession', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Auth::CloseSessionDispatch::dispatch($payload);
+    });
+    $g->through<Sediment::Actions::Auth::CloseSession>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
     $g->action<Sediment::Actions::Auth::CreateToken>('Sediment::Actions::Auth::CreateToken', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Auth::CreateTokenDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Auth::CreateToken>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
+    $g->action<Sediment::Actions::Auth::ListMethods>('Sediment::Actions::Auth::ListMethods', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Auth::ListMethodsDispatch::dispatch($payload);
+    });
     $g->action<Sediment::Actions::Auth::ListTokens>('Sediment::Actions::Auth::ListTokens', [], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Auth::ListTokensDispatch::dispatch($payload);
     });
@@ -8835,6 +9149,12 @@ public function generated(nexus::Generated $g) : void
         return Sediment::Actions::Auth::MeDispatch::dispatch($payload);
     });
     $g->through<Sediment::Actions::Auth::Me>([nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser')]);
+    $g->action<Sediment::Actions::Auth::OpenGoogleSession>('Sediment::Actions::Auth::OpenGoogleSession', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Auth::OpenGoogleSessionDispatch::dispatch($payload);
+    });
+    $g->action<Sediment::Actions::Auth::OpenSession>('Sediment::Actions::Auth::OpenSession', [], function(nexus::Payload& $payload) : nexus::Response {
+        return Sediment::Actions::Auth::OpenSessionDispatch::dispatch($payload);
+    });
     $g->action<Sediment::Actions::Auth::RevokeToken>('Sediment::Actions::Auth::RevokeToken', [nexus::PathParam('id', '', false)], function(nexus::Payload& $payload) : nexus::Response {
         return Sediment::Actions::Auth::RevokeTokenDispatch::dispatch($payload);
     });
@@ -9149,6 +9469,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Inputs::BansArgs>('Sediment::Inputs::BansArgs');
     $g->name<Sediment::Inputs::BenchRun>('Sediment::Inputs::BenchRun');
     $g->name<Sediment::Inputs::Credentials>('Sediment::Inputs::Credentials');
+    $g->name<Sediment::Inputs::GoogleReturn>('Sediment::Inputs::GoogleReturn');
     $g->name<Sediment::Inputs::MetricChangeArgs>('Sediment::Inputs::MetricChangeArgs');
     $g->name<Sediment::Inputs::MetricChanges>('Sediment::Inputs::MetricChanges');
     $g->name<Sediment::Inputs::MetricEventsArgs>('Sediment::Inputs::MetricEventsArgs');
@@ -9367,6 +9688,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Services::BlocklistService>('Sediment::Services::BlocklistService');
     $g->name<Sediment::Services::BlocklistTokens>('Sediment::Services::BlocklistTokens');
     $g->name<Sediment::Services::Directory>('Sediment::Services::Directory');
+    $g->name<Sediment::Services::GoogleUsers>('Sediment::Services::GoogleUsers');
     $g->name<Sediment::Services::Keys>('Sediment::Services::Keys');
     $g->name<Sediment::Services::TrialFound>('Sediment::Services::TrialFound');
     $g->name<Sediment::Services::MetricService>('Sediment::Services::MetricService');
@@ -9423,6 +9745,8 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Transformers::RuleTransformer>('Sediment::Transformers::RuleTransformer');
     $g->name<Sediment::Transformers::SeriesTransformer>('Sediment::Transformers::SeriesTransformer');
     $g->name<Sediment::Transformers::ServiceTransformer>('Sediment::Transformers::ServiceTransformer');
+    $g->name<Sediment::Transformers::SessionTransformer>('Sediment::Transformers::SessionTransformer');
+    $g->name<Sediment::Transformers::SignInMethodsTransformer>('Sediment::Transformers::SignInMethodsTransformer');
     $g->name<Sediment::Transformers::StatusTransformer>('Sediment::Transformers::StatusTransformer');
     $g->name<Sediment::Transformers::StrikeTransformer>('Sediment::Transformers::StrikeTransformer');
     $g->name<Sediment::Transformers::TokenTransformer>('Sediment::Transformers::TokenTransformer');
@@ -9449,6 +9773,7 @@ public function generated(nexus::Generated $g) : void
     $g->name<Sediment::Types::ServerStatus>('Sediment::Types::ServerStatus');
     $g->name<Sediment::Types::ServiceList>('Sediment::Types::ServiceList');
     $g->name<Sediment::Types::ServiceSettings>('Sediment::Types::ServiceSettings');
+    $g->name<Sediment::Types::SignInMethods>('Sediment::Types::SignInMethods');
     $g->name<Sediment::Types::Tally>('Sediment::Types::Tally');
     $g->name<Sediment::Types::Training>('Sediment::Types::Training');
     $g->name<Sediment::Types::TrialResult>('Sediment::Types::TrialResult');
@@ -9856,10 +10181,14 @@ public function tools(nexus::mcp::Offers $o) : void
     $o->add<Sediment::Actions::Admin::Stats>(Sediment::Actions::Admin::StatsDispatch::offer());
     $o->add<Sediment::Actions::Admin::UpdateService>(Sediment::Actions::Admin::UpdateServiceDispatch::offer());
     $o->add<Sediment::Actions::Admin::UpdateUser>(Sediment::Actions::Admin::UpdateUserDispatch::offer());
+    $o->add<Sediment::Actions::Auth::CloseSession>(Sediment::Actions::Auth::CloseSessionDispatch::offer());
     $o->add<Sediment::Actions::Auth::CreateToken>(Sediment::Actions::Auth::CreateTokenDispatch::offer());
+    $o->add<Sediment::Actions::Auth::ListMethods>(Sediment::Actions::Auth::ListMethodsDispatch::offer());
     $o->add<Sediment::Actions::Auth::ListTokens>(Sediment::Actions::Auth::ListTokensDispatch::offer());
     $o->add<Sediment::Actions::Auth::Login>(Sediment::Actions::Auth::LoginDispatch::offer());
     $o->add<Sediment::Actions::Auth::Me>(Sediment::Actions::Auth::MeDispatch::offer());
+    $o->add<Sediment::Actions::Auth::OpenGoogleSession>(Sediment::Actions::Auth::OpenGoogleSessionDispatch::offer());
+    $o->add<Sediment::Actions::Auth::OpenSession>(Sediment::Actions::Auth::OpenSessionDispatch::offer());
     $o->add<Sediment::Actions::Auth::RevokeToken>(Sediment::Actions::Auth::RevokeTokenDispatch::offer());
     $o->add<Sediment::Actions::Guard::CreateAllowed>(Sediment::Actions::Guard::CreateAllowedDispatch::offer());
     $o->add<Sediment::Actions::Guard::CreateBan>(Sediment::Actions::Guard::CreateBanDispatch::offer());

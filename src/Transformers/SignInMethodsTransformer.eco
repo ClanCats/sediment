@@ -1,0 +1,15 @@
+namespace Sediment::Transformers;
+
+use Sediment::Types::{SignInMethods, SignInMethodsMapping};
+
+/**
+ * What `/v1/auth/methods` answers.
+ */
+#[atomic]
+public class SignInMethodsTransformer : nexus::rest::Transformer<SignInMethods>, SignInMethodsMapping
+{
+    public function name() : string
+    {
+        return 'sign_in_methods';
+    }
+}

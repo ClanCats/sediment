@@ -1,0 +1,25 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Transformers::SignInMethodsTransformer;
+use Sediment::Types::SignInMethods;
+
+/**
+ * `GET /v1/auth/methods`: which ways to sign in the login page offers besides the password. No
+ * token needed.
+ */
+public class ListMethods : nexus::Action
+{
+    private nexus::connect::Connectors $connectors;
+    private SignInMethodsTransformer $transformer;
+
+    public constructor(nexus::connect::Connectors $connectors, SignInMethodsTransformer $transformer)
+    {
+        $this->connectors = $connectors;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload) : result<nexus::Response, nexus::Problem>
+    {
+        return $this->transformer->createResponse($payload, SignInMethods($google: $this->connectors->find('google') != null));
+    }
+}

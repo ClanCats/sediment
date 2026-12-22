@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError, token } from '@/lib/api'
+import { ApiError } from '@/lib/api'
+import { RETURN } from '@/lib/google'
+import { session } from '@/lib/session'
 import { MeContext } from '@/lib/me'
 import { keys, useMeQuery } from '@/lib/queries'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -20,7 +22,7 @@ import { Settings } from '@/screens/Settings'
 
 export function App() {
   const qc = useQueryClient()
-  const [signedIn, setSignedIn] = useState(!!token())
+  const [signedIn, setSignedIn] = useState(!!session())
   const me = useMeQuery(signedIn)
 
   useEffect(() => {
@@ -46,6 +48,8 @@ export function App() {
   if (me.isError) return <Failure error={me.error} retry={() => me.refetch()} className="m-6" />
   // an OAuth client sent the browser here to ask (served at that path, outside the hash routes)
   if (location.pathname === '/oauth/consent') return <Consent />
+  // back from Google in a browser that is signed in already: nothing to finish
+  if (location.pathname === RETURN) history.replaceState(null, '', '/')
   if (!me.data) return <Loading what="sediment" className="p-6" />
   const admin = me.data.role === 'admin'
   return (

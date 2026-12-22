@@ -55,9 +55,36 @@ sediment token:create --service billing --name billing-prod-1
 
 The service is created if it does not exist yet. The name is for you, so you know later what to revoke. Ingest tokens never expire; revoke them under **Admin**, then **Ingest tokens**.
 
+### Browser sessions
+
+The web UI holds no token at all. When you sign in, sediment opens a **signed session**: your browser gets a secret once, and from then on signs every request with it instead of sending it. A request caught on its way cannot be changed or turned into another one, and its signature is good for five minutes only.
+
+A session lasts 30 days from its last use (`NEXUS_AUTH_SESSIONS`). **Sign out**, under **Settings**, ends it on the server too, not just in your browser. Other browsers you signed in with stay signed in.
+
+### Sign in with Google
+
+People may also sign in to the web UI with their Google account. This is off until you set it up, and it never creates users: an admin adds the person first, with the email address of their Google account. Anybody else is turned away.
+
+1. In your Google Cloud project, create an OAuth client of type "Web application". Its authorized redirect URI is your sediment's public address (`NEXUS_APP_URL`) plus the callback path:
+
+   ```txt
+   https://logs.example.com/auth/connect/google/callback
+   ```
+
+2. Give sediment the client's id and secret, in `/etc/sediment/sediment.env`, and restart it:
+
+   ```bash
+   NEXUS_CONNECT_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+   NEXUS_CONNECT_GOOGLE_CLIENT_SECRET=...
+   ```
+
+The login page now has a **Sign in with Google** button beside the password, which keeps working. To turn it off again, remove both settings.
+
+The first sign-in links the Google account to the user with its email address, which Google must have verified. From then on the link counts, even if the address changes at Google. Changing a user's password ends their sessions but keeps the link, so to shut somebody out, remove the user.
+
 ### Login tokens
 
-When you sign in, in the web UI or with `POST /v1/auth/login`, you get a token that lasts 30 days (`NEXUS_AUTH_TOKENS`):
+A script that has an email and a password can trade them for a token that lasts 30 days (`NEXUS_AUTH_TOKENS`):
 
 ```bash
 curl -X POST https://logs.example.com/v1/auth/login \
@@ -104,8 +131,9 @@ Admins also make and revoke them in the web UI under **Guard**, then **List toke
 
 ### When tokens end
 
-- **Changing a password** ends every token that user has, including assistants' connections.
-- **Removing a user** removes their tokens and connections with them.
+- **Signing out** of the web UI ends that browser's session.
+- **Changing a password** ends every session and token that user has, including assistants' connections.
+- **Removing a user** removes their sessions, tokens, connections and linked Google accounts with them.
 - **Revoking a list token** stops whatever fetches the blocklist with it, with `401`.
 - **Revoking an ingest token** stops that sender at its next batch. It gets `401` and keeps its batches for when it has a new token, if it spools.
 

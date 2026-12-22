@@ -1,0 +1,13 @@
+namespace Sediment::Types;
+
+/**
+ * The ways to sign in besides an email and a password.
+ */
+public struct SignInMethods
+{
+    /**
+     * Whether Google is set up (`NEXUS_CONNECT_GOOGLE_CLIENT_ID`).
+     */
+    #[nexus::expose]
+    public bool $google = false;
+}

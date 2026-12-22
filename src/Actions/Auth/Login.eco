@@ -6,7 +6,8 @@ use Sediment::Transformers::IssuedTokenTransformer;
 use Sediment::Types::IssuedToken;
 
 /**
- * `POST /v1/auth/login`: an email and a password for a browser token.
+ * `POST /v1/auth/login`: an email and a password for a bearer token that expires, for
+ * scripts. The web UI opens a signed session instead (`OpenSession`).
  */
 public class Login : nexus::Action
 {

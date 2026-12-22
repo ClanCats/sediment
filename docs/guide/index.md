@@ -102,7 +102,7 @@ Open <http://127.0.0.1:3290/> and sign in as `you@example.com`. **Explore** list
 
 ### With the search API
 
-The same search is one request away. First, sign in to get a token for yourself (the web UI does exactly this behind the scenes):
+The same search is one request away. First, sign in to get a token for yourself:
 
 ```bash
 curl -X POST localhost:3290/v1/auth/login \

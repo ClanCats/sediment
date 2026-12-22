@@ -29,6 +29,9 @@
 // tokens, sessions, OAuth clients and grants kept in the app's database
 #[requires: "echopack/nexus/modules/auth/carbon" { version: "^0.1.4" }]
 #[requires: "echopack/nexus/modules/oauth/carbon" { version: "^0.1.4" }]
+// sign in with Google, for users an admin added; off until its client id is set
+#[requires: "echopack/nexus/modules/connect" { version: "^0.1.4" }]
+#[requires: "echopack/nexus/modules/connect/carbon" { version: "^0.1.4" }]
 // the app's records (users, services, tokens, OAuth, Guard) in a carbon database beside the catalog
 #[requires: "echopack/nexus/modules/carbon" { version: "^0.1.4" }]
 // every record leaves the app through a transformer

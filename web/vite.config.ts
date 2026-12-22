@@ -22,6 +22,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/v1': { target: app, changeOrigin: false },
+      '/auth/connect': { target: app, changeOrigin: false },
       '/oauth/requests': { target: app, changeOrigin: false },
       '/oauth/grants': { target: app, changeOrigin: false },
     },

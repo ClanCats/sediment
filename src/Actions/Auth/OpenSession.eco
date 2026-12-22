@@ -1,0 +1,27 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Inputs::Credentials;
+use Sediment::Services::Users;
+use Sediment::Transformers::SessionTransformer;
+
+/**
+ * `POST /v1/auth/session`: an email and a password for a signed session, what the web UI signs in
+ * with. Its secret is in this answer only; every request after is signed with it.
+ */
+public class OpenSession : nexus::Action
+{
+    private Users $users;
+    private SessionTransformer $transformer;
+
+    public constructor(Users $users, SessionTransformer $transformer)
+    {
+        $this->users = $users;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<Credentials> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $opened = try $this->users->open($in->value->email, $in->value->password);
+        return $this->transformer->createResponse($payload, $opened, status: 201);
+    }
+}

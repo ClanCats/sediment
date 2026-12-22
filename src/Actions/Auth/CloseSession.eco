@@ -1,0 +1,27 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Types::Caller;
+
+/**
+ * `DELETE /v1/auth/session`: signs out, ending the session this request is signed with. A token is
+ * refused: a script must not end its own personal token by signing out.
+ */
+#[nexus::through: ["Sediment::Middleware::RequireUser"]]
+public class CloseSession : nexus::Action
+{
+    private nexus::auth::Sessions $sessions;
+
+    public constructor(nexus::auth::Sessions $sessions)
+    {
+        $this->sessions = $sessions;
+    }
+
+    public function handle(nexus::Payload& $payload) : status<nexus::Problem>
+    {
+        $c = try $payload->state<Caller>();
+        if ($c->identity->via != nexus::auth::SignedGuard::NAME) {
+            return .error(.conflict('this is a token, not a session; revoke it instead'));
+        }
+        return $this->sessions->close($c->identity->credential);
+    }
+}

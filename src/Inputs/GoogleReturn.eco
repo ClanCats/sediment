@@ -1,0 +1,18 @@
+namespace Sediment::Inputs;
+
+/**
+ * What the web UI posts once Google sent the browser back: the attempt and its proof from the
+ * page's address, and the binding it kept when the sign in started.
+ */
+#[nexus::input]
+public struct GoogleReturn
+{
+    #[nexus::rule: { min: 1, max: 64 }]
+    public string $attempt;
+
+    #[nexus::rule: { min: 1, max: 128 }]
+    public string $proof;
+
+    #[nexus::rule: { min: 1, max: 128 }]
+    public string $binding;
+}

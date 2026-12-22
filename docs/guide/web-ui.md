@@ -6,7 +6,7 @@ description: A tour of sediment's built-in web UI. Explore and Live, Services, G
 
 ## Introduction
 
-sediment ships with a web UI inside its binary, so there is nothing extra to install or host. Open your server's address (`https://logs.example.com`, or `http://127.0.0.1:3290` on your machine), sign in with your email and password, and you land in **Explore**.
+sediment ships with a web UI inside its binary, so there is nothing extra to install or host. Open your server's address (`https://logs.example.com`, or `http://127.0.0.1:3290` on your machine), sign in with your email and password (or [with Google](./access.md#sign-in-with-google), if it is set up), and you land in **Explore**.
 
 There are five pages in the sidebar: **Explore**, **Services**, **Guard** and **Admin** (both for admins), and **Settings**. Let's walk through them.
 

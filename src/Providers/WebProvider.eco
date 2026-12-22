@@ -9,10 +9,12 @@ public class WebProvider : nexus::Provider
 {
     public function register(nexus::App $app) : void
     {
-        // `/oauth/consent` is where OAuth clients send the browser to be asked: the UI reads the path
+        // `/oauth/consent` is where OAuth clients send the browser to be asked, `/signed-in` where it
+        // comes back from Google: the UI reads the path
         $app->bindAction<Home>(() => Home())
             ->route([.get], '/')
-            ->route([.get], '/oauth/consent');
+            ->route([.get], '/oauth/consent')
+            ->route([.get], '/signed-in');
         $app->bindAction<ServeAsset>(() => ServeAsset())
             ->route([.get], '/assets/{rest*}');
         $app->bindAction<Favicon>(() => Favicon())

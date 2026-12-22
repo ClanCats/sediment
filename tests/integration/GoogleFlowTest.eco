@@ -1,0 +1,157 @@
+/**
+ * Signing in with Google, end to end in process: off until it is set up, only for users an admin
+ * added, claimed once and only by the browser that started it. Google's token endpoint is scripted.
+ */
+
+use ecotest::expect;
+use ecotest::http::Reply;
+use std::fs;
+
+internal struct GoogleTrip
+{
+    public static function world() : World
+    {
+        map<string, string> $on = ['NEXUS_CONNECT_GOOGLE_CLIENT_ID' => 'test-client', 'NEXUS_CONNECT_GOOGLE_CLIENT_SECRET' => 'test-secret'];
+        return World($on);
+    }
+
+    /**
+     * What Google says of person `$sub` with `$email`.
+     */
+    public static function person(const string& $sub, const string& $email, bool $verified = true) : json::Value
+    {
+        json::Value $claims = json::object(['iss' => 'https://accounts.google.com', 'sub' => $sub, 'email' => $email]);
+        $claims['email_verified'] = json::bool($verified);
+        return $claims;
+    }
+
+    /**
+     * To Google and back as `$claims`: what the web UI then posts.
+     */
+    public static function back(World $w, json::Value $claims) : json::Value
+    {
+        $started = $w->app->api()->post('/auth/connect/google', json: '{}')->status(201);
+        string $url = $started->capture('$.url');
+        string $attempt = $started->capture('$.attempt');
+        expect(nexus::connect::ScriptedFetch::param($url, 'redirect_uri'))->is('http://app/auth/connect/google/callback');
+        $w->google->signedIn(nexus::connect::Google::TOKEN, $url, mv $claims);
+        string $page = $w->app->api()->get('/auth/connect/google/callback', query: ['state' => nexus::connect::ScriptedFetch::param($url, 'state'), 'code' => 'from-google'])
+            ->status(302)
+            ->header('Location', starts: "http://app/signed-in?attempt={$attempt}&proof=")
+            ->capture(header: 'Location');
+        return json::object(['attempt' => $attempt, 'proof' => nexus::connect::ScriptedFetch::param($page, 'proof'), 'binding' => $started->capture('$.binding')]);
+    }
+
+    public static function signIn(World $w, json::Value $claims) : Reply
+    {
+        return $w->app->api()->post('/v1/auth/google', json: GoogleTrip::back($w, mv $claims));
+    }
+
+    /**
+     * Who the session `$r` opened belongs to.
+     */
+    public static function me(World $w, Reply $r) : Reply
+    {
+        return $w->signed(nexus::auth::Signer($r->capture('$.data.id'), $r->capture('$.data.secret')))->get('/v1/me')->status(200);
+    }
+
+    public static function links(World $w, const string& $subject) : usize
+    {
+        $all = guard $w->scope()->get<nexus::connect::LinkStore>()->of($subject) else ($p) {
+            die($p->detail(.dev));
+        };
+        return $all->count();
+    }
+}
+
+#[group: "integration"]
+test google_is_off_until_it_is_set_up
+{
+    $w = World();
+    $w->app->api()->get('/v1/auth/methods')->status(200)->json('$.data.google', false);
+    $w->app->api()->post('/auth/connect/google', json: '{}')->status(404);
+    $w->session('admin@example.com', 'test-password-1');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_client_id_without_its_secret_does_not_boot
+{
+    fs::path $tmp = guard fs::tempdir() else {
+        die('no temp folder');
+    };
+    map<string, string> $half = ['NEXUS_CONNECT_GOOGLE_CLIENT_ID' => 'test-client'];
+    guard nexus::testing::TestApp::attempt(Sediment::extensions(), World::settings($tmp / 'data', $half)) else ($e) {
+        expect(str::join($e->lines(), ' ')->contains('NEXUS_CONNECT_GOOGLE_CLIENT_SECRET'))->yes();
+        return;
+    };
+    die('it booted without the secret');
+}
+
+#[group: "integration"]
+test a_user_signs_in_with_google_and_stays_linked
+{
+    $w = GoogleTrip::world();
+    $w->app->api()->get('/v1/auth/methods')->status(200)->json('$.data.google', true);
+    $w->app->api()->get('/signed-in')->status(200);
+    $in = GoogleTrip::signIn($w, GoogleTrip::person('g-1', 'Admin@Example.com'))->status(201);
+    GoogleTrip::me($w, $in)->json('$.data.email', 'admin@example.com')->json('$.data.role', 'admin');
+    expect(GoogleTrip::links($w, 'u:1'))->is(1 as usize);
+    // the same person, with another address at Google by now
+    $again = GoogleTrip::signIn($w, GoogleTrip::person('g-1', 'renamed@example.com'))->status(201);
+    GoogleTrip::me($w, $again)->json('$.data.email', 'admin@example.com');
+    // the password still works
+    $w->session('admin@example.com', 'test-password-1');
+    $w->stop();
+}
+
+#[group: "integration"]
+test google_makes_no_users
+{
+    $w = GoogleTrip::world();
+    GoogleTrip::signIn($w, GoogleTrip::person('g-2', 'stranger@example.com'))->status(403)->has('ask an admin');
+    $w->api->get('/v1/admin/users')->status(200)->count('$.data', 1 as usize);
+    // nothing was linked: added later, they get in
+    $w->api->post('/v1/admin/users', json: '{"email":"stranger@example.com","password":"a long password","role":"reader"}')->status(201);
+    $in = GoogleTrip::signIn($w, GoogleTrip::person('g-2', 'stranger@example.com'))->status(201);
+    GoogleTrip::me($w, $in)->json('$.data.role', 'reader');
+    $w->stop();
+}
+
+#[group: "integration"]
+test an_email_google_did_not_verify_opens_nothing
+{
+    $w = GoogleTrip::world();
+    GoogleTrip::signIn($w, GoogleTrip::person('g-3', 'admin@example.com', false))->status(403);
+    expect(GoogleTrip::links($w, 'u:1'))->is(0 as usize);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_google_sign_in_is_claimed_once_by_its_own_browser
+{
+    $w = GoogleTrip::world();
+    json::Value $claim = GoogleTrip::back($w, GoogleTrip::person('g-1', 'admin@example.com'));
+    string $attempt = $claim->get('attempt')?->asStr() ?? '';
+    json::Value $noBinding = json::object(['attempt' => $attempt, 'proof' => $claim->get('proof')?->asStr() ?? '', 'binding' => 'guessed']);
+    $w->app->api()->post('/v1/auth/google', json: $noBinding)->status(401);
+    json::Value $noProof = json::object(['attempt' => $attempt, 'proof' => 'guessed', 'binding' => $claim->get('binding')?->asStr() ?? '']);
+    $w->app->api()->post('/v1/auth/google', json: $noProof)->status(401);
+    $w->app->api()->post('/v1/auth/google', json: $claim)->status(201);
+    $w->app->api()->post('/v1/auth/google', json: $claim)->status(404);
+    $w->app->api()->post('/v1/auth/google', json: '{"attempt":"","proof":"","binding":""}')->status(422);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_removed_user_is_refused_and_unlinked
+{
+    $w = GoogleTrip::world();
+    int64 $id = Access::reader($w, 'reader@example.com');
+    GoogleTrip::signIn($w, GoogleTrip::person('g-4', 'reader@example.com'))->status(201);
+    expect(GoogleTrip::links($w, "u:{$id}"))->is(1 as usize);
+    $w->api->delete("/v1/admin/users/{$id}")->status(204);
+    expect(GoogleTrip::links($w, "u:{$id}"))->is(0 as usize);
+    GoogleTrip::signIn($w, GoogleTrip::person('g-4', 'reader@example.com'))->status(403);
+    $w->stop();
+}

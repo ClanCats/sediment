@@ -8,6 +8,7 @@ use Sediment::DB::Repository::BanRepository;
 /**
  * The app's database: everything sediment keeps that is not the log store itself. Users and the
  * services they may read, every token (nexus-auth's), OAuth clients and grants (nexus-oauth's),
+ * the Google accounts linked to users (nexus-connect's),
  * Guard's rules, actors, bans, strikes and allow list, and the metrics with their counts, learned
  * rates and episodes. An SQLite file, `app.sqlite` in the data folder unless
  * `NEXUS_DATABASE_URL` (`sqlite:/path/to/file.sqlite`) says otherwise. It lives beside the
@@ -64,6 +65,7 @@ public function wire(carbon::DB $db) : status<carbon::Error>
 {
     try nexus::auth::carbon::Tables::wire($db);
     try nexus::oauth::carbon::Tables::wire($db);
+    try nexus::connect::carbon::Tables::wire($db);
     try $db->register<UserRepository>();
     try $db->register<UserServiceRepository>();
     try $db->register<RuleRepository>();
@@ -86,6 +88,7 @@ public function migrations() : array<carbon::migrate::Step>
 {
     array<carbon::migrate::Step> $all = nexus::auth::carbon::Tables::migrations();
     $all->extend(nexus::oauth::carbon::Tables::migrations());
+    $all->extend(nexus::connect::carbon::Tables::migrations());
     $all->extend(Sediment::DB::Migration::Carbon::migrations());
     return $all;
 }
