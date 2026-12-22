@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router'
+import { createHashRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError, token } from '@/lib/api'
-import { MeContext } from '@/lib/me'
+import { ApiError } from '@/lib/api'
+import { RETURN } from '@/lib/google'
+import { session } from '@/lib/session'
+import { MeContext, useMe } from '@/lib/me'
 import { keys, useMeQuery } from '@/lib/queries'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Failure, Loading } from '@/components/kit/frame'
@@ -13,14 +15,17 @@ import { Consent } from '@/screens/Consent'
 import { Explore } from '@/screens/Explore'
 import { Services } from '@/screens/Services'
 import { Metrics } from '@/screens/Metrics'
-import { Admin } from '@/screens/Admin'
-import { Guard } from '@/screens/Guard'
-import { GuardActor } from '@/screens/GuardActor'
+import { MetricEditor } from '@/screens/MetricEditor'
+import { Admin } from '@/screens/admin/Admin'
+import { ServiceSettings } from '@/screens/admin/ServiceSettings'
+import { Guard } from '@/screens/guard/Guard'
+import { GuardActor } from '@/screens/guard/GuardActor'
+import { RuleEditor } from '@/screens/guard/RuleEditor'
 import { Settings } from '@/screens/Settings'
 
 export function App() {
   const qc = useQueryClient()
-  const [signedIn, setSignedIn] = useState(!!token())
+  const [signedIn, setSignedIn] = useState(!!session())
   const me = useMeQuery(signedIn)
 
   useEffect(() => {
@@ -46,30 +51,46 @@ export function App() {
   if (me.isError) return <Failure error={me.error} retry={() => me.refetch()} className="m-6" />
   // an OAuth client sent the browser here to ask (served at that path, outside the hash routes)
   if (location.pathname === '/oauth/consent') return <Consent />
+  // back from Google in a browser that is signed in already: nothing to finish
+  if (location.pathname === RETURN) history.replaceState(null, '', '/')
   if (!me.data) return <Loading what="sediment" className="p-6" />
-  const admin = me.data.role === 'admin'
   return (
     <MeContext.Provider value={me.data}>
       <TooltipProvider delayDuration={300}>
-        <HashRouter>
-          <Shell>
-            <Screens>
-              <Routes>
-                <Route path="/" element={<Navigate to="/explore" replace />} />
-                <Route path="/explore" element={<Explore />} />
-                <Route path="/services" element={<Services />} />
-                <Route path="/metrics/:id?" element={<Metrics />} />
-                {admin && <Route path="/admin/:section?" element={<Admin />} />}
-                {admin && <Route path="/guard/actors/:id" element={<GuardActor />} />}
-                {admin && <Route path="/guard/:section?" element={<Guard />} />}
-                <Route path="/settings" element={<Settings />} />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Screens>
-          </Shell>
-        </HashRouter>
+        <RouterProvider router={router()} />
       </TooltipProvider>
     </MeContext.Provider>
+  )
+}
+
+// a data router, so an editor can ask before its page is left (useUnsaved); made once, when the
+// first signed-in screen shows, and kept over signing out and in
+let made: ReturnType<typeof createHashRouter> | undefined
+const router = () => (made ??= createHashRouter([{ path: '*', element: <SignedIn /> }]))
+
+function SignedIn() {
+  const admin = useMe().role === 'admin'
+  return (
+    <Shell>
+      <Screens>
+        <Routes>
+          <Route path="/" element={<Navigate to="/explore" replace />} />
+          <Route path="/explore" element={<Explore />} />
+          <Route path="/services" element={<Services />} />
+          <Route path="/metrics/:id?" element={<Metrics />} />
+          {admin && <Route path="/metrics/new" element={<MetricEditor />} />}
+          {admin && <Route path="/metrics/:id/edit" element={<MetricEditor />} />}
+          {admin && <Route path="/admin/:section?" element={<Admin />} />}
+          {admin && <Route path="/admin/services/:name" element={<ServiceSettings />} />}
+          {admin && <Route path="/guard/actors/:id" element={<GuardActor />} />}
+          {admin && <Route path="/guard/rules/new" element={<RuleEditor />} />}
+          {admin && <Route path="/guard/rules/:id" element={<RuleEditor />} />}
+          {admin && <Route path="/guard/:section?" element={<Guard />} />}
+          <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Screens>
+    </Shell>
   )
 }
 

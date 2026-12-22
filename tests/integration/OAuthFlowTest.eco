@@ -5,7 +5,7 @@
  */
 
 use ecotest::expect;
-use ecotest::http::Reply;
+use ecotest::http::{Api, Reply};
 use nexus::oauth::Pkce;
 
 internal const VERIFIER = 'a-verifier-of-at-least-forty-three-characters-0123456789';
@@ -153,7 +153,7 @@ test an_assistant_of_a_deleted_user_reads_nothing
 {
     $w = World();
     $w->api->post('/v1/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"admin"}')->status(201);
-    string $login = $w->app->api()->post('/v1/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.data.token');
+    Api $browser = $w->signed($w->session('r@example.com', 'reader password 1'));
     // the second admin connects an assistant
     string $client = Connect::register($w);
     string $challenge = Pkce::challenge(VERIFIER);
@@ -162,11 +162,11 @@ test an_assistant_of_a_deleted_user_reads_nothing
     string $id = Connect::param($consent, 'request');
     json::Value $yes = json::object();
     $yes['allow'] = json::bool(true);
-    string $back = $w->app->api()->bearer($login)->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
+    string $back = $browser->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
     Reply $pair = Connect::trade($w, $client, $back)->status(200);
     string $access = $pair->capture('$.access_token');
     Connect::services($w, $access)->status(200)->json('$.result.isError', false);
-    string $who = $w->app->api()->bearer($login)->get('/v1/me')->status(200)->capture('$.data.id');
+    string $who = $browser->get('/v1/me')->status(200)->capture('$.data.id');
     $w->api->delete("/v1/admin/users/{$who}")->status(204);
     // the grant went with the user: its access token is refused, its refresh token mints nothing
     Connect::services($w, $access)->status(401);
@@ -179,7 +179,7 @@ test an_assistant_of_a_user_whose_password_changed_reads_nothing
 {
     $w = World();
     $w->api->post('/v1/admin/users', json: '{"email":"r@example.com","password":"reader password 1","role":"reader"}')->status(201);
-    string $login = $w->app->api()->post('/v1/auth/login', json: '{"email":"r@example.com","password":"reader password 1"}')->status(200)->capture('$.data.token');
+    Api $browser = $w->signed($w->session('r@example.com', 'reader password 1'));
     string $client = Connect::register($w);
     string $challenge = Pkce::challenge(VERIFIER);
     string $redirect = nexus::Percent::encode(REDIRECT);
@@ -187,14 +187,14 @@ test an_assistant_of_a_user_whose_password_changed_reads_nothing
     string $id = Connect::param($consent, 'request');
     json::Value $yes = json::object();
     $yes['allow'] = json::bool(true);
-    string $back = $w->app->api()->bearer($login)->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
+    string $back = $browser->post("/oauth/requests/{$id}", json: $yes)->status(200)->capture('$.redirect');
     Reply $pair = Connect::trade($w, $client, $back)->status(200);
     string $access = $pair->capture('$.access_token');
     Connect::services($w, $access)->status(200)->json('$.result.isError', false);
-    string $who = $w->app->api()->bearer($login)->get('/v1/me')->status(200)->capture('$.data.id');
+    string $who = $browser->get('/v1/me')->status(200)->capture('$.data.id');
     $w->api->patch("/v1/admin/users/{$who}", json: '{"password":"another password 2"}')->status(200);
     // a new password signs the user out everywhere: the browser, and the assistant's grant
-    $w->app->api()->bearer($login)->get('/v1/me')->status(401);
+    $browser->get('/v1/me')->status(401);
     Connect::services($w, $access)->status(401);
     Connect::refresh($w, $client, $pair->capture('$.refresh_token'))->status(400);
     $w->stop();

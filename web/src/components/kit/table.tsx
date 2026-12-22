@@ -33,3 +33,8 @@ export function Tag({ tone, children }: { tone: 'negative' | 'warning' | 'positi
     </span>
   )
 }
+
+/** A click anywhere on a row that is not on one of its own controls. The row still needs a link or button for the keyboard. */
+export const rowClick = (go: () => void) => (e: React.MouseEvent) => {
+  if (!(e.target as Element).closest('a, button, input, label')) go()
+}

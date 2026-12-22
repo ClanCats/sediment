@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::thread;
+use std::time;
 use ecotest::http::Api;
 use Sediment::Catalog::Catalog;
 use Sediment::Pipeline::Engine;
@@ -23,6 +24,11 @@ internal class World
     public string $ingestToken;
     public map<string, string> $vars;
 
+    /**
+     * What stands in for Google's servers; one nobody scripted answers nothing.
+     */
+    public nexus::connect::ScriptedFetch $google;
+
     public constructor(const map<string, string>& $extra = map<string, string>())
     {
         fs::path $tmp = guard fs::tempdir() else {
@@ -30,7 +36,8 @@ internal class World
         };
         $this->data = $tmp / 'data';
         $this->vars = World::settings($this->data, $extra);
-        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars);
+        $this->google = nexus::connect::ScriptedFetch();
+        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars, replace: $this->google->replacing());
         Users $users = $this->scope()->get<Users>();
         array<int64> $none = [];
         $admin = guard $users->create('admin@example.com', 'test-password-1', Role::admin, $none);
@@ -55,7 +62,8 @@ internal class World
     {
         $this->data = $old->data;
         $this->vars = World::settings($this->data, $extra);
-        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars);
+        $this->google = nexus::connect::ScriptedFetch();
+        $this->app = nexus::testing::TestApp(Sediment::extensions(console: Sediment::Dev::console()), $this->vars, replace: $this->google->replacing());
         $this->userToken = $old->userToken;
         $this->ingestToken = $old->ingestToken;
         $this->api = $this->app->api()->bearer($this->userToken);
@@ -63,7 +71,7 @@ internal class World
         $this->start();
     }
 
-    private static function settings(const fs::path& $data, const map<string, string>& $extra) : map<string, string>
+    public static function settings(const fs::path& $data, const map<string, string>& $extra) : map<string, string>
     {
         map<string, string> $vars = [
             'SEDIMENT_DATA' => $data->string(),
@@ -90,6 +98,36 @@ internal class World
     public function scope() : nexus::Payload
     {
         return $this->app->kernel->background('test', nexus::Kernel::id());
+    }
+
+    /**
+     * Signs in as `$email` the way the web UI does; the signer of the session it opened.
+     */
+    public function session(const string& $email, const string& $password) : nexus::auth::Signer
+    {
+        json::Value $in = json::object();
+        $in['email'] = json::str($email);
+        $in['password'] = json::str($password);
+        json::Value $s = $this->app->api()->post('/v1/auth/session', json: $in)->status(201)->document()->get('data') ?? json::object();
+        return nexus::auth::Signer($s->get('id')?->asStr() ?? '', $s->get('secret')?->asStr() ?? '');
+    }
+
+    /**
+     * What signs a request with `$s` as of now.
+     */
+    public static function signing(nexus::auth::Signer $s) : function<string(string, string, string)>
+    {
+        return function[$s](string $method, string $target, string $body) : string {
+            return $s->header($method, $target, time::timestamp::now()->unix_secs(), $body);
+        };
+    }
+
+    /**
+     * The API with every request signed with `$s`.
+     */
+    public function signed(const nexus::auth::Signer& $s) : Api
+    {
+        return $this->app->api(signed: World::signing($s));
     }
 
     public function engine() : Engine

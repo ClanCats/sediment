@@ -5,7 +5,7 @@ use Sediment::DB::Model::User;
 use Sediment::Types::Caller;
 
 /**
- * Lets through only users' tokens (a browser's, a personal one, or an OAuth client's), and leaves
+ * Lets through only users' credentials (a browser's session, a token, or an OAuth client's), and leaves
  * a `Caller`. Ingest tokens are refused: a producer sends logs and reads none.
  */
 public class RequireUser : nexus::Middleware

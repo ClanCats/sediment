@@ -7,7 +7,7 @@ import type { GuardActorDetail, GuardBan, GuardSample, GuardStrike } from '@/lib
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Empty, Failure, Loading, Page, SettingRow, Toolbar } from '@/components/kit/frame'
-import { BanDialog, ReleaseDialog, until } from './Guard'
+import { BanDialog, ReleaseDialog, until } from './BanDialogs'
 import { Tag } from '@/components/kit/table'
 
 /**
@@ -203,12 +203,12 @@ export function Evidence({ evidence, className }: { evidence: GuardStrike['evide
 
 function Samples({ samples }: { samples: GuardSample[] }) {
   return (
-    <ul className="space-y-px">
+    <ul className="@container space-y-px">
       {samples.map((e, i) => (
-        <li key={i} className="grid grid-cols-[150px_90px_minmax(0,1fr)] gap-2 rounded-[2px] bg-code px-2 py-1 font-mono text-[11.5px]">
+        <li key={i} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 @xl:grid-cols-[150px_90px_minmax(0,1fr)] rounded-[2px] bg-code px-2 py-1 font-mono text-[11.5px]">
           <span className="text-faint">{eventTime(e.time)}</span>
           <span className="truncate text-muted-foreground">{e.service}</span>
-          <span className="min-w-0">
+          <span className="min-w-0 max-@xl:col-span-2">
             <span className="block truncate text-foreground" title={e.message}>
               {e.message}
             </span>

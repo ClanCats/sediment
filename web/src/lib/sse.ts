@@ -1,8 +1,8 @@
-// Server-sent events over fetch, so the bearer token rides along (EventSource cannot send it).
+// Server-sent events over fetch, so each connection is signed (EventSource sends no headers).
 // Reconnects with Last-Event-ID after a drop, backing off up to 10 seconds. A stream the server
 // will never give (403, 404, 410: gone, or no longer yours) ends for good and says so in `onEnd`.
 
-import { authHeaders, signOut } from './api'
+import { send } from './api'
 
 export type SseMessage = { event: string; data: string; id?: string }
 
@@ -16,12 +16,11 @@ export function stream(url: string, on: (m: SseMessage) => void, onState?: (live
     while (!stopped) {
       ctrl = new AbortController()
       try {
-        const headers = authHeaders('text/event-stream')
-        if (lastId) headers['Last-Event-ID'] = lastId
-        const res = await fetch(url, { headers, signal: ctrl.signal })
-        if (res.status === 401 && headers.Authorization) {
+        const headers: Record<string, string> = lastId ? { 'Last-Event-ID': lastId } : {}
+        const res = await send(url, { accept: 'text/event-stream', headers, signal: ctrl.signal })
+        if (res.status === 401) {
+          // `send` signed out
           onState?.(false)
-          signOut()
           return
         }
         if (res.status === 403 || res.status === 404 || res.status === 410) {

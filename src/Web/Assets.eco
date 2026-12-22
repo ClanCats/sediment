@@ -84,17 +84,17 @@ public struct Assets
         if ($path == 'assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2') {
             return Asset('assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2', 'font/woff2', std::embed::bytes('../../web/dist/assets/ibm-plex-mono-vietnamese-500-normal-Cz4OjMys.woff2'), '', '"c634bd5a48b1b289"');
         }
-        if ($path == 'assets/index-DsFaDHK8.css') {
-            return Asset('assets/index-DsFaDHK8.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-DsFaDHK8.css'), std::embed::bytes('../../web/dist/assets/index-DsFaDHK8.css.gz'), '"d5d9197eb89e1f91"');
+        if ($path == 'assets/index-D6DRJJv6.css') {
+            return Asset('assets/index-D6DRJJv6.css', 'text/css; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-D6DRJJv6.css'), std::embed::bytes('../../web/dist/assets/index-D6DRJJv6.css.gz'), '"eff8de3fe98f4bbb"');
         }
-        if ($path == 'assets/index-ThwSTDHL.js') {
-            return Asset('assets/index-ThwSTDHL.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-ThwSTDHL.js'), std::embed::bytes('../../web/dist/assets/index-ThwSTDHL.js.gz'), '"d0983c194cf8f4ad"');
+        if ($path == 'assets/index-DJI_gZBS.js') {
+            return Asset('assets/index-DJI_gZBS.js', 'text/javascript; charset=utf-8', std::embed::bytes('../../web/dist/assets/index-DJI_gZBS.js'), std::embed::bytes('../../web/dist/assets/index-DJI_gZBS.js.gz'), '"22d46d5d146aee02"');
         }
         if ($path == 'favicon.svg') {
             return Asset('favicon.svg', 'image/svg+xml', std::embed::bytes('../../web/dist/favicon.svg'), std::embed::bytes('../../web/dist/favicon.svg.gz'), '"27b86d66fd1f1588"');
         }
         if ($path == 'index.html') {
-            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"bd1ab0b6f92a1731"');
+            return Asset('index.html', 'text/html; charset=utf-8', std::embed::bytes('../../web/dist/index.html'), '', '"bd8b2164c7b066d6"');
         }
         return null;
     }

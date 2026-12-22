@@ -1,9 +1,10 @@
 /**
- * Signing in and access: login, `/v1/me`, personal tokens, and every admin route's answers to
+ * Signing in and access: login, signed sessions, `/v1/me`, personal tokens, and every admin route's answers to
  * what it refuses (unknown names and ids, out-of-range settings, taking away your own access).
  */
 
 use ecotest::expect;
+use std::time;
 use Sediment::Catalog::Catalog;
 
 internal struct Access
@@ -209,5 +210,94 @@ test ingest_keys_are_revoked_by_id_and_personal_tokens_are_not_keys
     $w->api->delete("/v1/admin/keys/{$key}")->status(404);
     // admin routes need a signed-in user at all
     $w->app->api()->get('/v1/admin/users')->status(401);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_browser_signs_in_with_a_session_and_out_again
+{
+    $w = World();
+    $s = $w->session(' Admin@Example.COM ', 'test-password-1');
+    ecotest::http::Api $browser = $w->signed($s);
+    $browser->get('/v1/me')->status(200)->json('data.email', 'admin@example.com');
+    // a query and a body are signed too, on an admin route as well
+    $browser->get('/v1/events?service=billing&q=a%20b')->status(200);
+    $browser->post('/v1/admin/services', json: '{"name":"search"}')->status(201);
+    // a person's session sends no logs
+    $browser->post('/v1/ingest', json: '{"events":[{"msg":"hi"}]}')->status(403);
+    // another browser of the same user stays signed in when this one signs out
+    ecotest::http::Api $other = $w->signed($w->session('admin@example.com', 'test-password-1'));
+    $browser->delete('/v1/auth/session')->status(204);
+    $browser->get('/v1/me')->status(401)->json('$.reason', 'session_ended');
+    $other->get('/v1/me')->status(200);
+    // a wrong password and an unknown email are answered alike
+    $w->app->api()->post('/v1/auth/session', json: '{"email":"admin@example.com","password":"wrong password"}')->status(401)->has('bad_login');
+    $w->app->api()->post('/v1/auth/session', json: '{"email":"nobody@example.com","password":"test-password-1"}')->status(401)->has('bad_login');
+    $w->app->api()->post('/v1/auth/session', json: '{"email":"","password":""}')->status(422);
+    $w->stop();
+}
+
+#[group: "integration"]
+test signing_out_is_for_sessions_and_leaves_tokens_alone
+{
+    $w = World();
+    $w->app->api()->delete('/v1/auth/session')->status(401);
+    $w->api->delete('/v1/auth/session')->status(409);
+    $w->api->get('/v1/me')->status(200);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_signature_fits_one_request_and_only_for_a_while
+{
+    $w = World();
+    $s = $w->session('admin@example.com', 'test-password-1');
+    int64 $now = time::timestamp::now()->unix_secs();
+    ecotest::http::Api $bare = $w->app->api();
+    $bare->with('Authorization', $s->header('GET', '/v1/me', $now, ''))->get('/v1/me')->status(200);
+    // another path, another body, another secret
+    $bare->with('Authorization', $s->header('GET', '/v1/me', $now, ''))->get('/v1/services')->status(401)->json('$.reason', 'signature_invalid');
+    $bare->with('Authorization', $s->header('POST', '/v1/tokens', $now, '{"name":"a"}'))->post('/v1/tokens', json: '{"name":"b"}')->status(401);
+    $forged = nexus::auth::Signer($s->id, 'guess');
+    $bare->with('Authorization', $forged->header('GET', '/v1/me', $now, ''))->get('/v1/me')->status(401);
+    // the UI reads this reason to set its clock
+    $bare->with('Authorization', $s->header('GET', '/v1/me', $now - 600, ''))->get('/v1/me')->status(401)->json('$.reason', 'signature_stale');
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_new_password_or_a_deleted_user_ends_their_sessions
+{
+    $w = World();
+    int64 $id = Access::reader($w, 'reader@example.com');
+    ecotest::http::Api $before = $w->signed($w->session('reader@example.com', 'reader password 1'));
+    $before->get('/v1/me')->status(200);
+    $w->api->patch("/v1/admin/users/{$id}", json: '{"password":"a brand new password"}')->status(200);
+    $before->get('/v1/me')->status(401);
+    ecotest::http::Api $after = $w->signed($w->session('reader@example.com', 'a brand new password'));
+    $after->get('/v1/me')->status(200);
+    $w->api->delete("/v1/admin/users/{$id}")->status(204);
+    $after->get('/v1/me')->status(401);
+    $w->stop();
+}
+
+#[group: "integration"]
+test a_session_outlives_a_restart
+{
+    $old = World();
+    $s = $old->session('admin@example.com', 'test-password-1');
+    $old->shut();
+    $w = World(reboot: $old);
+    $w->signed($s)->get('/v1/me')->status(200);
+    $w->stop();
+}
+
+#[group: "integration"]
+test the_live_tail_opens_with_a_session
+{
+    $w = World();
+    $s = $w->session('admin@example.com', 'test-password-1');
+    expect($w->app->events('/v1/tail?backlog=10', signed: World::signing($s))->opened())->yes();
+    expect($w->app->events('/v1/tail?backlog=10')->opened())->no();
     $w->stop();
 }

@@ -1,35 +1,40 @@
-// The sediment API: a bearer token kept in this browser after signing in, JSON in and out (or a
-// multipart form for uploads), problems (RFC 9457) turned into ApiError with the field errors kept.
+// The sediment API: every request signed with this browser's session, JSON in and out, problems
+// (RFC 9457) turned into ApiError with the field errors kept.
 
-import { read, write } from './prefs'
+import { session, setSession, sign, syncClock } from './session'
 
-const KEY = 'sediment.token'
+export type Send = { method?: string; accept?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }
 
-export function token(): string | null {
-  return read(KEY)
+/**
+ * Sends one request, signed when somebody is signed in. A signature refused for its time is made
+ * again, once, on the server's clock; any other 401 on a signed request signs out.
+ */
+export async function send(path: string, init: Send = {}): Promise<Response> {
+  const { method = 'GET', accept = 'application/json', body, signal } = init
+  const s = session()
+  const once = () => {
+    const headers: Record<string, string> = { Accept: accept, ...init.headers }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (s) headers.Authorization = sign(s, method, path, body)
+    return fetch(path, { method, headers, body, signal })
+  }
+  let res = await once()
+  if (s && res.status === 401 && parse(await res.clone().text())?.reason === 'signature_stale' && syncClock(res.headers.get('Date'))) {
+    res = await once()
+  }
+  // a late answer to an older session leaves the one signed in since alone
+  if (s && res.status === 401 && session()?.id === s.id) forget()
+  return res
 }
 
-export function setToken(t: string | null) {
-  write(KEY, t || null)
-  // without storage (private mode) the session lasts as long as the page
-  memory = t
-}
-
-let memory: string | null = null
-
-export function bearer(): string | null {
-  return token() ?? memory
-}
-
-export function authHeaders(accept: string): Record<string, string> {
-  const headers: Record<string, string> = { Accept: accept }
-  const t = bearer()
-  if (t) headers.Authorization = `Bearer ${t}`
-  return headers
-}
-
+/** Ends the session on the server, and forgets it here whether or not that worked. */
 export function signOut() {
-  setToken(null)
+  if (session()) send('/v1/auth/session', { method: 'DELETE' }).catch(() => {})
+  forget()
+}
+
+function forget() {
+  setSession(null)
   window.dispatchEvent(new Event('sediment:signed-out'))
 }
 
@@ -46,27 +51,18 @@ export class ApiError extends Error {
 }
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const headers = authHeaders('application/json')
-  let body: string | FormData | undefined
-  if (init.body instanceof FormData) {
-    // the browser sets the multipart boundary itself
-    body = init.body
-  } else if (init.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(init.body)
-  }
-  const res = await fetch(path, { method: init.method ?? 'GET', headers, body })
+  const body = init.body === undefined ? undefined : JSON.stringify(init.body)
+  const res = await send(path, { method: init.method, body })
   if (res.status === 204) return undefined as T
   const doc = parse(await res.text())
-  if (!res.ok) throw failure(res, headers, doc)
+  if (!res.ok) throw failure(res, doc)
   return doc as T
 }
 
 // a file to save, such as an export; fails the way `api` does
 export async function download(path: string): Promise<Blob> {
-  const headers = authHeaders('*/*')
-  const res = await fetch(path, { headers })
-  if (!res.ok) throw failure(res, headers, parse(await res.text()))
+  const res = await send(path, { accept: '*/*' })
+  if (!res.ok) throw failure(res, parse(await res.text()))
   return res.blob()
 }
 
@@ -78,10 +74,8 @@ function parse(text: string): any {
   }
 }
 
-// a refused request as an ApiError, with the problem's detail and field errors; a 401 on a
-// request that carried a token signs out
-function failure(res: Response, headers: Record<string, string>, doc: any): ApiError {
-  if (res.status === 401 && headers.Authorization) signOut()
+// a refused request as an ApiError, with the problem's detail and field errors
+function failure(res: Response, doc: any): ApiError {
   const fields: FieldError[] = (doc?.errors ?? doc?.fields ?? []).map((e: any) => ({
     field: e.field ?? e.name ?? '',
     code: e.code ?? '',

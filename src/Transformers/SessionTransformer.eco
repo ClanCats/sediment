@@ -1,0 +1,33 @@
+namespace Sediment::Transformers;
+
+/**
+ * A signed session just opened: its id, the secret requests are signed with, shown this once, and
+ * when it ends unless it is used (unix seconds).
+ */
+#[atomic]
+public class SessionTransformer : nexus::rest::Transformer<nexus::auth::Opened>
+{
+    public function name() : string
+    {
+        return 'session';
+    }
+
+    public function availableIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function defaultIncludes() : array<string>
+    {
+        array<string> $none = [];
+        return $none;
+    }
+
+    public function map(const nexus::auth::Opened& $o, nexus::rest::Item& $item, const nexus::rest::TransformerContext& $ctx) : void
+    {
+        $item->text('id', $o->stored->id);
+        $item->text('secret', $o->secret);
+        $item->int('expires_at', $o->stored->expiresAt->unix_secs());
+    }
+}

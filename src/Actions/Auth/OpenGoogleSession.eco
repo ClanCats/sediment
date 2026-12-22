@@ -1,0 +1,36 @@
+namespace Sediment::Actions::Auth;
+
+use Sediment::Inputs::GoogleReturn;
+use Sediment::Services::{GoogleUsers, Users};
+use Sediment::Transformers::SessionTransformer;
+
+/**
+ * `POST /v1/auth/google`: a finished sign in with Google for a signed session, as `OpenSession`
+ * answers one. The sign in is claimed once, by the browser that started it and came back; only a
+ * user an admin added gets a session, anybody else a 403.
+ */
+public class OpenGoogleSession : nexus::Action
+{
+    private nexus::connect::Connect $connect;
+    private nexus::connect::Accounts $accounts;
+    private Users $users;
+    private nexus::auth::Sessions $sessions;
+    private SessionTransformer $transformer;
+
+    public constructor(nexus::connect::Connect $connect, nexus::connect::Accounts $accounts, Users $users, nexus::auth::Sessions $sessions, SessionTransformer $transformer)
+    {
+        $this->connect = $connect;
+        $this->accounts = $accounts;
+        $this->users = $users;
+        $this->sessions = $sessions;
+        $this->transformer = $transformer;
+    }
+
+    public function handle(nexus::Payload& $payload, nexus::Body<GoogleReturn> $in) : result<nexus::Response, nexus::Problem>
+    {
+        $who = try $this->connect->claim($in->value->attempt, $in->value->binding, $in->value->proof);
+        string $subject = try $this->accounts->of($who, GoogleUsers($this->users));
+        $opened = try $this->sessions->open($subject);
+        return $this->transformer->createResponse($payload, $opened, status: 201);
+    }
+}

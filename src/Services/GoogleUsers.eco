@@ -1,0 +1,41 @@
+namespace Sediment::Services;
+
+use Sediment::Auth::Subject;
+use Sediment::DB::Model::User;
+
+/**
+ * sediment's users as nexus-connect finds them for a sign in with Google. It only ever finds:
+ * users are added by admins, so somebody Google knows and sediment does not is refused.
+ */
+public class GoogleUsers : nexus::connect::Users
+{
+    private Users $users;
+
+    public constructor(Users $users)
+    {
+        $this->users = $users;
+    }
+
+    public function exists(const string& $subject) : result<bool, nexus::Problem>
+    {
+        User? $u = try $this->users->bySubject($subject);
+        return .ok($u != null);
+    }
+
+    public function withEmail(const string& $email) : result<string?, nexus::Problem>
+    {
+        User? $found = try $this->users->byEmail($email);
+        User $u = guard $found else {
+            return .ok(null);
+        };
+        return .ok(Subject::ofUser($u->id));
+    }
+
+    /**
+     * Never makes a user: a 403 for whoever has none.
+     */
+    public function create(const nexus::connect::ExternalIdentity& $who) : result<string, nexus::Problem>
+    {
+        return .error(.forbidden("there is no user {$who->email} here; ask an admin to add you"));
+    }
+}

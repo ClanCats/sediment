@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SseParser, stream, type SseMessage } from './sse'
-import { setToken } from './api'
+import { setSession } from './session'
 
 describe('SseParser', () => {
   it('reads messages across any chunk boundaries', () => {
@@ -54,7 +54,7 @@ describe('stream', () => {
     vi.useFakeTimers()
     calls = []
     answers = []
-    setToken('sed_test')
+    setSession({ id: 'ab12', secret: 'cd34' })
     vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
       calls.push({ url, headers: { ...init.headers } })
       return answers.shift() ?? new Promise(() => {})
@@ -64,7 +64,7 @@ describe('stream', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
-    setToken(null)
+    setSession(null)
   })
 
   it('reconnects with the last event id, backing off from 500 ms and resetting after an answer', async () => {
@@ -73,7 +73,7 @@ describe('stream', () => {
     const stop = stream('/v1/tail', (m) => got.push(m))
     await vi.advanceTimersByTimeAsync(0)
     expect(calls).toHaveLength(1)
-    expect(calls[0].headers.Authorization).toBe('Bearer sed_test')
+    expect(calls[0].headers.Authorization).toMatch(/^Nexus-Sig id=ab12,/)
     expect(calls[0].headers['Last-Event-ID']).toBeUndefined()
     // the stream ended: 500 ms, then a 503 and 1 s, then a 503 and 2 s
     await vi.advanceTimersByTimeAsync(499)
@@ -92,6 +92,8 @@ describe('stream', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(calls).toHaveLength(5)
     expect(calls[4].headers['Last-Event-ID']).toBe('8')
+    // each connection has a signature of its own time
+    expect(calls[4].headers.Authorization).not.toBe(calls[0].headers.Authorization)
     stop()
   })
 
@@ -119,7 +121,7 @@ describe('stream', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('signs out on 401 when it sent a token', async () => {
+  it('signs out on 401 when it was signed', async () => {
     const out = vi.fn()
     window.addEventListener('sediment:signed-out', out)
     answers = [answer(401)]

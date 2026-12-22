@@ -8,7 +8,7 @@ use Sediment::Types::Role;
 
 /**
  * The people who read logs, with their roles, and what they sign in with: an email and a password
- * for a browser token, personal tokens for MCP clients and scripts.
+ * for a browser's signed session or a token that expires, personal tokens for MCP clients and scripts.
  */
 public class Users
 {
@@ -20,6 +20,7 @@ public class Users
     private UserRepository $users;
     private UserServiceRepository $access;
     private TokenService $tokens;
+    private nexus::auth::Sessions $sessions;
     private Directory $directory;
     private nexus::auth::Passwords $passwords;
 
@@ -33,13 +34,20 @@ public class Users
      */
     private nexus::oauth::OAuthStore $oauth;
 
-    public constructor(UserRepository $users, UserServiceRepository $access, TokenService $tokens, Directory $directory, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings, nexus::oauth::OAuthStore $oauth)
+    /**
+     * Where the Google accounts users sign in with are linked to them.
+     */
+    private nexus::connect::LinkStore $links;
+
+    public constructor(UserRepository $users, UserServiceRepository $access, TokenService $tokens, nexus::auth::Sessions $sessions, Directory $directory, nexus::auth::Passwords $passwords, nexus::auth::Endings $endings, nexus::oauth::OAuthStore $oauth, nexus::connect::LinkStore $links)
     {
         $this->directory = $directory;
         $this->oauth = $oauth;
+        $this->links = $links;
         $this->users = $users;
         $this->access = $access;
         $this->tokens = $tokens;
+        $this->sessions = $sessions;
         $this->passwords = $passwords;
         $this->endings = $endings;
     }
@@ -188,10 +196,29 @@ public class Users
     }
 
     /**
-     * A browser token for the right email and password; the same 401 for an unknown email as for
-     * a wrong password, after the same time.
+     * A token that expires for the right email and password (`checked`).
      */
     public function login(const string& $email, const string& $password, nexus::auth::Tokens $tokens) : result<string, nexus::Problem>
+    {
+        User $u = try $this->checked($email, $password);
+        $issued = try $tokens->issue(Subject::ofUser($u->id), 'web');
+        return .ok($issued->token);
+    }
+
+    /**
+     * A signed session for the right email and password (`checked`), for a browser.
+     */
+    public function open(const string& $email, const string& $password) : result<nexus::auth::Opened, nexus::Problem>
+    {
+        User $u = try $this->checked($email, $password);
+        return $this->sessions->open(Subject::ofUser($u->id));
+    }
+
+    /**
+     * The user with this email and password; the same 401 for an unknown email as for a wrong
+     * password, after the same time.
+     */
+    private function checked(const string& $email, const string& $password) : result<User, nexus::Problem>
     {
         User? $found = try $this->users->find()->readonly()->where(UserTable::$email == Users::normal($email))->first();
         User $u = guard $found else {
@@ -201,8 +228,7 @@ public class Users
         if (!$this->passwords->verify($password, $u->pwHash)) {
             return .error(.unauthorized('the email or the password is wrong', $reason: 'bad_login'));
         }
-        $issued = try $tokens->issue(Subject::ofUser($u->id), 'web');
-        return .ok($issued->token);
+        return .ok($u);
     }
 
     public function setPassword(int64 $id, const string& $password) : status<nexus::Problem>
@@ -238,13 +264,17 @@ public class Users
     }
 
     /**
-     * Removes user `$id`, every token they had, and the assistants they connected: a refresh
-     * token would still mint access tokens.
+     * Removes user `$id`, every token they had, the assistants they connected (a refresh token
+     * would still mint access tokens) and the Google accounts linked to them.
      */
     public function remove(int64 $id) : status<nexus::Problem>
     {
         try $this->endAll($id);
         try $this->oauth->dropAll(Subject::ofUser($id));
+        array<nexus::connect::Link> $linked = try $this->links->of(Subject::ofUser($id));
+        foreach ($linked as const &$l) {
+            try $this->links->unlink($l->provider, $l->external);
+        }
         UserRepository $users = $this->users;
         UserServiceRepository $access = $this->access;
         try $this->users->connection()->transaction<bool>(function[$users, $access, $id]() : result<bool, carbon::Error> {
@@ -300,12 +330,14 @@ public class Users
     }
 
     /**
-     * Removes every token of user `$id` and says so on `Endings`, as `nexus::auth::Tokens::revokeAll`
-     * does: nexus-oauth listens and drops the user's grants, which a bare token delete would leave.
+     * Ends every session of user `$id`, removes every token of theirs and says so on `Endings`, as
+     * `nexus::auth::Tokens::revokeAll` does: nexus-oauth listens and drops the user's grants, which
+     * a bare token delete would leave.
      */
     private function endAll(int64 $id) : status<nexus::Problem>
     {
         string $subject = Subject::ofUser($id);
+        try $this->sessions->closeAll($subject);
         try $this->tokens->removeAll($subject);
         $this->endings->ended(nexus::auth::Ending::subject(nexus::auth::BearerGuard::NAME, $subject));
         return .ok;

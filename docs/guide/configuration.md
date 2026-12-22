@@ -40,7 +40,15 @@ Where the app's database is: everything sediment keeps beside the log store itse
 
 #### NEXUS_AUTH_TOKENS
 
-How long a login token lives. Default `720h` (30 days). Personal and ingest tokens never expire.
+How long a token from `POST /v1/auth/login` lives. Default `720h` (30 days). Personal and ingest tokens never expire.
+
+#### NEXUS_AUTH_SESSIONS
+
+How long a browser stays signed in to the web UI after its last request. Default `720h` (30 days).
+
+#### NEXUS_CONNECT_GOOGLE_CLIENT_ID and NEXUS_CONNECT_GOOGLE_CLIENT_SECRET
+
+The OAuth client for [signing in with Google](./access.md#sign-in-with-google). Default empty, which leaves Google off. With an id and no secret, sediment does not start.
 
 #### NEXUS_HTTP_TRUSTED_PROXIES
 

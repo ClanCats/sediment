@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, getData, patchData, postData } from './api'
+import { fieldsOf } from './fields'
 import type { EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, Metric, MetricEpisode, MetricSeries, MetricTraining, MetricTrial, RedactRule, Resolution, ServerStats, Service, Token, User } from './types'
 
 export const keys = {
@@ -9,6 +10,7 @@ export const keys = {
   services: ['services'] as const,
   instances: (services: string[]) => ['instances', ...services] as const,
   events: (q: string) => ['events', q] as const,
+  fields: (services: string[]) => ['fields', ...services] as const,
   users: ['admin', 'users'] as const,
   keys: ['admin', 'keys'] as const,
   stats: ['admin', 'stats'] as const,
@@ -70,6 +72,23 @@ export function useEvents(q: string, enabled = true) {
   })
 }
 
+/**
+ * The fields a condition can read on the events of `services` (every service when empty), with a
+ * few values each, from the newest events: something to pick from, not all there is.
+ */
+export function useFields(services: string[]) {
+  return useQuery({
+    queryKey: keys.fields(services),
+    queryFn: () => {
+      const p = new URLSearchParams({ limit: '200', from: '24h' })
+      if (services.length) p.set('service', services.join(','))
+      return get<EventPage>(`/v1/events?${p}`).then((r) => fieldsOf(r.data))
+    },
+    staleTime: 300_000,
+    retry: false,
+  })
+}
+
 export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: () => getData<User[]>('/v1/admin/users') })
 export const useKeys = () => useQuery({ queryKey: keys.keys, queryFn: () => getData<Key[]>('/v1/admin/keys') })
 export const useStats = () => useQuery({ queryKey: keys.stats, queryFn: () => getData<ServerStats>('/v1/admin/stats'), refetchInterval: 5000 })
@@ -83,15 +102,18 @@ function useInvalidate(...ks: readonly (readonly string[])[]) {
 
 export function useCreateService() {
   const done = useInvalidate(keys.services)
-  return useMutation({ mutationFn: (name: string) => postData<Service>('/v1/admin/services', { name }), onSuccess: done })
+  return useMutation({ mutationFn: (name: string) => postData<Service>('/v1/admin/services', { name }), onSuccess: done, meta: { quiet: true } })
 }
+
+/** Changes to a service: only what is given changes. */
+export type ServiceChange = { retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel; actor_attr?: string; actor_kind?: string }
 
 export function useUpdateService() {
   const done = useInvalidate(keys.services)
   return useMutation({
-    mutationFn: ({ name, ...body }: { name: string; retention_days?: number; quota_bytes_day?: number; redact?: RedactRule[]; filter?: FilterLevel; actor_attr?: string; actor_kind?: string }) => patchData<Service>(`/v1/admin/services/${encodeURIComponent(name)}`, body),
+    mutationFn: ({ name, ...body }: ServiceChange & { name: string }) => patchData<Service>(`/v1/admin/services/${encodeURIComponent(name)}`, body),
     onSuccess: done,
-    // the dialog shows the error itself
+    // the page shows the error itself
     meta: { quiet: true },
   })
 }

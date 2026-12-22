@@ -41,7 +41,7 @@ curl -X POST https://logs.example.com/v1/admin/metrics \
 | `keep_hits` | Whether it keeps which events it counted, to list them. Default `true`; the counts are kept either way. |
 | `title`, `note`, `enabled` | For you, and an off switch that keeps everything. |
 
-Before you keep one, try the condition on the stored logs: the **Try** button in the form, `POST /v1/admin/metrics/trials` with `{"when": "...", "from": "24h"}`, or the `test_metric` tool. It says how many events it matched of how many it read, and shows the newest few. Nothing is kept.
+Before you keep one, try the condition on the stored logs: the **Try** button beside the form, `POST /v1/admin/metrics/trials` with `{"when": "...", "from": "24h"}`, or the `test_metric` tool. It says how many events it matched of how many it read, and shows the newest few. Nothing is kept.
 
 ### Writing the condition
 

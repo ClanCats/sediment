@@ -2,19 +2,20 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { errorText, setToken } from '@/lib/api'
+import { errorText } from '@/lib/api'
+import { parseSession, setSession } from '@/lib/session'
 import { applyTheme } from '@/lib/prefs'
 import { Toaster } from '@/components/ui/sonner'
 import { App } from './App'
 import './index.css'
 
-// dev only: `?token=…` signs this browser in, for screenshot tools that start with empty storage
+// dev only: `?session=<id>:<secret>` signs this browser in, for screenshot tools that start with empty storage
 if (import.meta.env.DEV) {
   const q = new URLSearchParams(location.search)
-  const t = q.get('token')
-  if (t) {
-    setToken(t)
-    q.delete('token')
+  const s = parseSession(q.get('session'))
+  if (s) {
+    setSession(s)
+    q.delete('session')
     const rest = q.toString()
     history.replaceState(null, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`)
   }
