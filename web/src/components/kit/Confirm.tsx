@@ -1,7 +1,7 @@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
-/** A destructive step asked once more; Keep backs out. */
-export function Confirm({ open, onClose, title, description, action, onConfirm }: { open: boolean; onClose: () => void; title: string; description: string; action: string; onConfirm: () => void }) {
+/** A destructive step asked once more; `keep` backs out. */
+export function Confirm({ open, onClose, title, description, action, keep = 'Keep', onConfirm }: { open: boolean; onClose: () => void; title: string; description: string; action: string; keep?: string; onConfirm: () => void }) {
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
@@ -10,7 +10,7 @@ export function Confirm({ open, onClose, title, description, action, onConfirm }
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep</AlertDialogCancel>
+          <AlertDialogCancel>{keep}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={onConfirm}>
             {action}
           </AlertDialogAction>

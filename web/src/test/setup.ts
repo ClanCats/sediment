@@ -13,3 +13,6 @@ class NoResize {
   disconnect() {}
 }
 vi.stubGlobal('ResizeObserver', window.ResizeObserver ?? NoResize)
+
+// jsdom lays nothing out, so it has no scrolling either
+Element.prototype.scrollIntoView ??= () => {}

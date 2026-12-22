@@ -58,7 +58,7 @@ export function Field({ label, hint, error, children, className }: { label: Reac
     <label className={cn('block', className)}>
       <span className="mb-1.5 block text-[12px] font-medium text-foreground">{label}</span>
       {children}
-      {error ? <span className="mt-1 block text-[12px] text-negative">{error}</span> : hint ? <span className="mt-1 block text-[12px] text-muted-foreground">{hint}</span> : null}
+      {error ? <span role="alert" className="mt-1 block text-[12px] text-negative">{error}</span> : hint ? <span className="mt-1 block text-[12px] text-muted-foreground">{hint}</span> : null}
     </label>
   )
 }

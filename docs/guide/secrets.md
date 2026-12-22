@@ -87,7 +87,7 @@ echo 'GET /callback?code=4/0AY0e&page=2' | sediment-ingest pipe --filter heavy -
 
 The built-in rules know about secrets in general. They cannot know that your app logs IBANs, or customer numbers you would rather not keep. For that, each service may have **redaction rules**: POSIX extended regular expressions, each with a replacement. Every match in the message, in every text attribute and in every JSON attribute is replaced.
 
-You may manage them in **Admin**, then **Services**, then **Redaction**, or send them with the admin API:
+You may manage them in **Admin**, then **Services**, under **Secrets** in the settings of a service, or send them with the admin API:
 
 ```bash
 curl -X PATCH https://logs.example.com/v1/admin/services/billing \

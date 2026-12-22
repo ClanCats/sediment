@@ -30,7 +30,7 @@ For the `ip` kind, values are written one way, so the same address is always the
 
 ### Naming the actor attribute
 
-In the web UI, open **Admin**, then **Services**, edit the service, and fill in **Actor attribute** (and **Kind**, if it is not `ip`). Or with the admin API:
+In the web UI, open **Admin**, then **Services**, click the service, switch **Guard** on, and name the attribute (and the **Kind**, if it is not `ip`). Or with the admin API:
 
 ```bash
 curl -X PATCH https://logs.example.com/v1/admin/services/nginx \
@@ -138,7 +138,7 @@ A rule looks at actors of one kind (`ip` unless you say otherwise), and by defau
 
 ### Saving a rule
 
-In the web UI, **New rule** offers the three rules above as starting points. With the API:
+In the web UI, **New rule** offers the three rules above as starting points. You can put the condition together from rows, or switch to **Text** and write it as above. With the API:
 
 ```bash
 curl -X POST https://logs.example.com/v1/admin/guard/rules \
@@ -156,7 +156,7 @@ Changing a rule takes effect from its next strike. The bans it made keep the rel
 
 A rule that is too eager bans your customers, so it is worth seeing what it would do before it does it. There are two ways.
 
-**Try it on stored logs.** In the rule dialog, **Try** replays the rule over the events of the last hour, day or week, exactly as Guard would have seen them, and lists the actors it would have struck, when, and on which events. Nothing is kept and nobody is banned. The API does the same:
+**Try it on stored logs.** Beside the rule you are editing, **Try** replays the rule over the events of the last hour, day or week, exactly as Guard would have seen them, and lists the actors it would have struck, when, and on which events. Nothing is kept and nobody is banned. The API does the same:
 
 ```bash
 curl -X POST https://logs.example.com/v1/admin/guard/rules/trials \
