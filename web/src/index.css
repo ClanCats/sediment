@@ -5,6 +5,8 @@
 @import './motion.css';
 /* no blur in this UI, not even an unused utility (motion.css says why) */
 @source not inline('blur');
+/* nor the classes of the last build, which a removed one would live on in: CI builds without it */
+@source not '../dist';
 
 /* opera: a tight macOS app with a HUD edge. Dark is designed first; light is a full theme. The
    shadcn names (background, foreground, primary, muted, accent…) keep shadcn's meaning: `primary`
