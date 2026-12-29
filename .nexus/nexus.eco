@@ -1713,7 +1713,7 @@ public struct ListBansDispatch
      */
     public static function about() : string
     {
-        return '`GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`: bans, newest first. `next` is the `before` of the next page, null on the last.';
+        return '`GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&since=<unix>&before=<id>&limit=100`: bans, newest first. `next` is the `before` of the next page, null on the last; `total` is how many bans match on all pages.';
     }
 
     /**
@@ -1724,7 +1724,7 @@ public struct ListBansDispatch
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Actions::Guard::ListBansDispatch::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListBans', nexus::mcp::Schema::of('{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false}'), Sediment::Actions::Guard::ListBansDispatch::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Actions::Guard::ListBans', nexus::mcp::Schema::of('{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"since":{"type":"integer","minimum":0,"description":"Only bans made at or after this time (unix seconds); of any time when 0."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false}'), Sediment::Actions::Guard::ListBansDispatch::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }
@@ -4452,6 +4452,15 @@ public struct BanListingDecoder
             $v->maxLength($xQ, 200);
             $okQ = mv $xQ;
         }
+        // since
+        $v->at('since', 'integer', '');
+        int64 $okSince = 0;
+        int64? $rSince = $f->int64('since', required: false);
+        if ($rSince != null) {
+            int64 $xSince = guard $rSince;
+            $v->min($xSince as int64, 0 as int64);
+            $okSince = $xSince;
+        }
         // before
         $v->at('before', 'integer', '');
         int64 $okBefore = 0;
@@ -4474,7 +4483,7 @@ public struct BanListingDecoder
         if ($v->count() != $before) {
             return null;
         }
-        return Sediment::Inputs::BanListing($state: mv $okState, $kind: mv $okKind, $q: mv $okQ, $before: $okBefore, $limit: $okLimit);
+        return Sediment::Inputs::BanListing($state: mv $okState, $kind: mv $okKind, $q: mv $okQ, $since: $okSince, $before: $okBefore, $limit: $okLimit);
     }
 }
 
@@ -7655,7 +7664,7 @@ public struct ListBansToolMcp
         $call = function(nexus::Payload& $payload, nexus::Fields& $args) : nexus::Response {
             return Sediment::Tools::ListBansToolMcp::call($payload, $args);
         };
-        $offer = nexus::mcp::Offer('Sediment::Tools::ListBansTool', nexus::mcp::Schema::of('{"type":"object","properties":{"filter":{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false,"description":"Which bans: `state`, `kind`, `q`, `before` (the `next: filter.before=` of the page before) and `limit`; the active ones, newest first, when left out."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are."},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListBansToolMcp::about(), mv $call);
+        $offer = nexus::mcp::Offer('Sediment::Tools::ListBansTool', nexus::mcp::Schema::of('{"type":"object","properties":{"filter":{"type":"object","properties":{"state":{"type":"string","enum":["active","released","all"],"description":"`active` (the default: in force now), `released` or `all`."},"kind":{"type":"string","maxLength":32,"description":"Only this kind of actor, like `ip`; every kind when empty."},"q":{"type":"string","maxLength":200,"description":"Only values holding this text, like `203.0.113`."},"since":{"type":"integer","minimum":0,"description":"Only bans made at or after this time (unix seconds); of any time when 0."},"before":{"type":"integer","minimum":0,"description":"Only bans older than this id: the `next` of the page before."},"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"The most bans to list, 1 to 1000."}},"additionalProperties":false,"description":"Which bans: `state`, `kind`, `q`, `before` (the `next: filter.before=` of the page before) and `limit`; the active ones, newest first, when left out."},"fields":{"type":"string","maxLength":500,"description":"Fields to show: `value,note` (only these), `+by_user,-note`, `all`, or `?` for the names there are."},"format":{"type":"string","enum":["text","json"]}},"additionalProperties":false}'), Sediment::Tools::ListBansToolMcp::about(), mv $call);
         $offer->through = [nexus::MiddlewareRef::of<Sediment::Middleware::RequireUser>('Sediment::Middleware::RequireUser'), nexus::MiddlewareRef::of<Sediment::Middleware::RequireAdmin>('Sediment::Middleware::RequireAdmin')];
         return $offer;
     }

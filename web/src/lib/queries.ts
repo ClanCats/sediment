@@ -3,7 +3,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, getData, patchData, postData } from './api'
 import { fieldsOf } from './fields'
-import type { EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, Metric, MetricEpisode, MetricSeries, MetricTraining, MetricTrial, RedactRule, Resolution, ServerStats, Service, Token, User } from './types'
+import type { BanPage, EventPage, FilterLevel, Grant, GuardActor, GuardActorDetail, GuardAllowed, GuardBan, GuardRule, GuardTrial, Instance, Key, Me, Metric, MetricEpisode, MetricSeries, MetricTraining, MetricTrial, RedactRule, Resolution, ServerStats, Service, Token, User } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -18,6 +18,7 @@ export const keys = {
   grants: ['grants'] as const,
   guard: ['guard'] as const,
   bans: (q: string) => ['guard', 'bans', q] as const,
+  banCounts: ['guard', 'ban-counts'] as const,
   actors: (q: string) => ['guard', 'actors', q] as const,
   actor: (id: number) => ['guard', 'actor', id] as const,
   rules: ['guard', 'rules'] as const,
@@ -160,16 +161,28 @@ export function useDropGrant() {
 
 // ---- guard --------------------------------------------------------------------------------------
 
-/** Bans by `state` (active, released, all) and a part of the value, newest first. */
+const banPage = (query: Record<string, string>) => get<BanPage>(`/v1/admin/guard/bans?${new URLSearchParams(query)}`)
+
+/** Pages of bans by `state` (active, released, all) and a part of the value, newest first. */
 export const useBans = (state: string, q: string) =>
-  useQuery({
+  useInfiniteQuery({
     queryKey: keys.bans(`${state}:${q}`),
-    queryFn: () => {
-      const p = new URLSearchParams({ state, limit: '500' })
-      if (q) p.set('q', q)
-      return getData<GuardBan[]>(`/v1/admin/guard/bans?${p}`)
-    },
+    queryFn: ({ pageParam }) => banPage({ state, limit: '200', ...(q && { q }), ...(pageParam && { before: String(pageParam) }) }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next ?? undefined,
     placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  })
+
+/** How many bans are in force, and how many of them are from the last 24 hours. */
+export const useBanCounts = () =>
+  useQuery({
+    queryKey: keys.banCounts,
+    queryFn: async () => {
+      const since = String(Math.floor(Date.now() / 1000) - 86400)
+      const [active, recent] = await Promise.all([banPage({ state: 'active', limit: '1' }), banPage({ state: 'active', limit: '1', since })])
+      return { active: active.total, recent: recent.total }
+    },
     refetchInterval: 15_000,
   })
 

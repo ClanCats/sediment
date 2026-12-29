@@ -32,7 +32,7 @@ public class ListBansTool : nexus::mcp::Tool
         BanList $found = try $this->actors->bans($in->filter);
         json::Value $rows = Documents::many<Ban>($this->transformer, $found->bans, $this->network, BanTransformer::listed($found));
         if (Shaped::wantsJson($in->format, $in->fields)) {
-            return .ok(Shaped::json(json::object(['bans' => $rows, 'next' => $found->nextValue()])));
+            return .ok(Shaped::json(json::object(['bans' => $rows, 'next' => $found->nextValue(), 'total' => json::Value::int($found->total)])));
         }
         string $notes = '';
         if ($rows->count() == 0) {

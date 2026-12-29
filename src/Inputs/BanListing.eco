@@ -26,6 +26,12 @@ public struct BanListing
     public string $q = '';
 
     /**
+     * Only bans made at or after this time (unix seconds); of any time when 0.
+     */
+    #[nexus::rule: { min: 0 }]
+    public int64 $since = 0;
+
+    /**
      * Only bans older than this id: the `next` of the page before.
      */
     #[nexus::rule: { min: 0 }]

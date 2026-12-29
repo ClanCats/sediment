@@ -140,6 +140,9 @@ export type GuardBan = {
   actor_id?: number | null
 }
 
+/** A page of bans, newest first: `next` is the `before` of the following one, `total` counts every page. */
+export type BanPage = { data: GuardBan[]; next: number | null; total: number }
+
 /** One event a strike kept as evidence. */
 export type GuardSample = { service: string; time: string; seq: number; trace?: string; message: string; attrs: Record<string, string> }
 

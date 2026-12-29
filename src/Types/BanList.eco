@@ -4,13 +4,15 @@ use Sediment::DB::Model::Ban;
 
 /**
  * The bans a listing found, newest first, with the actor ids of their values by "kind\nvalue" (a
- * range, or a value Guard never saw, has none) and the `before` of the next page, null on the last.
+ * range, or a value Guard never saw, has none), the `before` of the next page, null on the last, and
+ * how many bans the listing matches on all its pages.
  */
 public struct BanList
 {
     public array<Ban> $bans = [];
     public map<string, int64> $ids = map<string, int64>();
     public int64? $next = null;
+    public int64 $total = 0;
 
     /**
      * `next` as an answer writes it: the id, or null on the last page.

@@ -108,6 +108,25 @@ test bans_made_by_hand_are_in_the_blocklist_with_an_etag
     $w->api->get('/v1/admin/guard/bans?limit=1')->status(200)->json('data[0].kind', 'user');
     $w->api->get('/v1/admin/guard/bans?kind=ip&q=203')->status(200)->json('data[0].value', '203.0.113.7');
     $w->api->get('/v1/admin/guard/bans?state=maybe')->status(422);
+    array<string> $paged = [];
+    int64 $before = 0;
+    while (true) {
+        json::Value $page = $w->api->get("/v1/admin/guard/bans?limit=1&before={$before}")->status(200)->json('total', 3)->document();
+        json::Value $rows = $page->get('data') ?? json::arr();
+        if ($rows->count() > 0) {
+            $paged[] = $rows[0]->get('value')?->asStr() ?? '';
+        }
+        $before = $page->get('next')?->asInt() ?? 0;
+        if ($before == 0 || $paged->count() > 3) {
+            break;
+        }
+    }
+    expect($paged)->is(['4211', '198.51.100.0/24', '203.0.113.7']);
+    $w->api->get('/v1/admin/guard/bans?kind=ip&limit=1')->status(200)->json('total', 2);
+    $w->api->get('/v1/admin/guard/bans?q=203')->status(200)->json('total', 1);
+    $w->api->get('/v1/admin/guard/bans?state=released')->status(200)->json('total', 0);
+    $w->api->get('/v1/admin/guard/bans?since=1000')->status(200)->json('total', 3);
+    $w->api->get('/v1/admin/guard/bans?since=99999999999')->status(200)->json('total', 0);
     // a release changes the list, and its ETag
     json::Value $bans = $w->api->get('/v1/admin/guard/bans?kind=ip&q=198.51')->status(200)->document();
     int64 $range = ($bans->get('data') ?? json::arr())[0]->get('id')?->asInt() ?? 0;

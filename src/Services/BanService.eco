@@ -2,6 +2,7 @@ namespace Sediment::Services;
 
 use std::time;
 use Sediment::DB::Model::{Ban, BanTable};
+use Sediment::DB::Query::BanQuery;
 use Sediment::DB::Repository::BanRepository;
 use Sediment::Guard::Actors;
 use Sediment::Inputs::BanListing;
@@ -138,6 +139,26 @@ public class BanService
      */
     public function list(const BanListing& $f) : result<array<Ban>, nexus::Problem>
     {
+        $q = $this->wanted($f);
+        if ($f->before > 0) {
+            $q = $q->where(BanTable::$id < $f->before);
+        }
+        array<Ban> $out = try $q->order(desc: BanTable::$id)->limit($f->limit as uint64)->get();
+        return .ok($out);
+    }
+
+    /**
+     * How many bans `$f` matches on all its pages.
+     */
+    public function matching(const BanListing& $f) : result<int64, nexus::Problem>
+    {
+        uint64 $n = try $this->wanted($f)->count();
+        return .ok($n as int64);
+    }
+
+    // the bans `$f` filters for, whatever its page
+    private function wanted(const BanListing& $f) : BanQuery
+    {
         $q = $this->bans->find()->readonly();
         if ($f->state == Ban::ACTIVE || $f->state == Ban::RELEASED) {
             $q = $q->where(BanTable::$state == $f->state);
@@ -148,11 +169,10 @@ public class BanService
         if (!$f->q->empty()) {
             $q = $q->matching($f->q);
         }
-        if ($f->before > 0) {
-            $q = $q->where(BanTable::$id < $f->before);
+        if ($f->since > 0) {
+            $q = $q->where(BanTable::$bannedAt >= $f->since);
         }
-        array<Ban> $out = try $q->order(desc: BanTable::$id)->limit($f->limit as uint64)->get();
-        return .ok($out);
+        return $q;
     }
 
     /**

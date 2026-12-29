@@ -124,15 +124,16 @@ public class ActorService
     }
 
     /**
-     * The bans `$f` asks for, newest first, with the ids of their actors and the `before` of the
-     * next page.
+     * The bans `$f` asks for, newest first, with the ids of their actors, the `before` of the
+     * next page and how many there are on all pages.
      */
     public function bans(const BanListing& $f) : result<BanList, nexus::Problem>
     {
         array<Ban> $found = try $this->bans->list($f);
         map<string, int64> $ids = try $this->ids($found);
         int64? $next = BanService::next($found, $f);
-        return .ok(BanList(mv $found, mv $ids, $next));
+        int64 $total = try $this->bans->matching($f);
+        return .ok(BanList(mv $found, mv $ids, $next, $total));
     }
 
     /**

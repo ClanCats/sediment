@@ -207,6 +207,17 @@ curl -X POST https://logs.example.com/v1/admin/guard/bans \
 
 A range is written with its host bits cleared, so `198.51.100.7/24` becomes `198.51.100.0/24`, and goes into the list as one line. Without `release_after`, a ban made by hand lasts until someone releases it.
 
+### Listing bans
+
+`GET /v1/admin/guard/bans` lists the bans, newest first, 100 at a time or up to 1000 with `limit`. `total` says how many match on all pages, and `next` is the id to pass as `before` for the following page, `null` on the last one:
+
+```bash
+curl "https://logs.example.com/v1/admin/guard/bans?state=active&limit=1000&before=4211" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+`state` is `active` (the default), `released` or `all`. `kind`, `q` (part of a value) and `since` (Unix seconds) narrow it further.
+
 ## The allow list
 
 Some actors must never be banned by a rule: your office, your monitoring, your own servers, a partner's crawler. Put them on the allow list, under **Guard**, then **Allow list**, as single actors or, for `ip`, as ranges:

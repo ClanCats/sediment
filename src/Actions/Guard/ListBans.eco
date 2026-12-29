@@ -6,8 +6,9 @@ use Sediment::Transformers::BanTransformer;
 use Sediment::Types::BanList;
 
 /**
- * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&before=<id>&limit=100`:
- * bans, newest first. `next` is the `before` of the next page, null on the last.
+ * `GET /v1/admin/guard/bans?state=active|released|all&kind=ip&q=203.0&since=<unix>&before=<id>&limit=100`:
+ * bans, newest first. `next` is the `before` of the next page, null on the last; `total` is how
+ * many bans match on all pages.
  */
 #[nexus::through: ["Sediment::Middleware::RequireUser", "Sediment::Middleware::RequireAdmin"]]
 public class ListBans : nexus::Action
@@ -26,6 +27,7 @@ public class ListBans : nexus::Action
         BanList $found = try $this->actors->bans($q->value);
         $meta = nexus::rest::Meta();
         $meta->with('next', $found->nextValue());
+        $meta->with('total', json::Value::int($found->total));
         return $this->transformer->createCollectionResponse($payload, $found->bans, $meta, BanTransformer::listed($found));
     }
 }
